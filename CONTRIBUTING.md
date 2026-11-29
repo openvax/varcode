@@ -67,6 +67,8 @@ See [tests/README.md](tests/README.md) for fixture provenance and regeneration.
 
 Create a feature branch before editing; land changes through a reviewed PR.
 Use [PEP 8](https://peps.python.org/pep-0008/) and NumPy-style docstrings.
+Follow the [documentation style guide](docs/dev/documentation-style.md) when
+writing or updating user-facing guides and reference pages.
 Include a focused regression for a bug fix and keep the fixture construction
 or reproducible source acquisition alongside the tests. Scientific expected
 values should have an independent basis, rather than comparing a function

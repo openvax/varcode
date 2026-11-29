@@ -1,5 +1,22 @@
 # Change Log
 
+## v13.4.2
+
+### Adopt the mhctools documentation style
+
+- **Adopted mhctools typography and theme configuration (`#570`)**: switched
+  `mkdocs.yml` to the quiet Material white/blue palette with system fonts
+  (`font: false`), added `docs/stylesheets/docs.css`, enabled MkDocs nav and
+  link/anchor validation alongside `strict: true`, aligned `mkdocstrings`
+  display options, and added `workflow_dispatch` to `.github/workflows/docs.yml`.
+- **Shortened the site entry path (`docs/index.md`)**: added installation and
+  the executable CFTR single-variant + VCF quickstart directly on the home page
+  with scientific uncertainty beside the output and a compact guide table.
+- **Added contributor documentation guidance**: added
+  `docs/dev/documentation-style.md`, linked it from `CONTRIBUTING.md` and
+  `docs/dev/api-quality.md`, and included `docs/**/*.css` in `MANIFEST.in` and
+  source-distribution tests.
+
 ## v13.4.1
 
 ### Remove standalone `varcode-genes` console script and enable strict MkDocs builds

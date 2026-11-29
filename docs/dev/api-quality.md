@@ -72,7 +72,7 @@ defined; their base-class None defaults do not mean they are always absent.
 | First | Type effect sequence/coordinate properties and nullable/tri-state results | Consumer checks distinguish unavailable sequence, false change flags, and unresolved alternatives |
 | Next | Type optional ORF, phase, RNA and germline inputs and complete their parameter/return docstrings | Supported duck-typed integrations remain valid; invalid shapes are rejected without requiring unnecessary optional imports |
 | Next | Reconcile result-model availability and composition | Address [cDNA access #179](https://github.com/openvax/varcode/issues/179) and [uncertainty composition #421](https://github.com/openvax/varcode/issues/421) with behavior tests, not aliases that hide differences |
-| Next | Complete documentation style and integration-guide upkeep | Follow [#570](https://github.com/openvax/varcode/issues/570), check examples/links and rendered pages, and date downstream compatibility claims |
+| Done | Documentation style adoption | Adopted mhctools typography, short entry path, and contributor writing guide in [documentation style](documentation-style.md) ([#570](https://github.com/openvax/varcode/issues/570)) |
 
 Dependency work in [#640](https://github.com/openvax/varcode/issues/640) remains
 separate. Correcting an installation paragraph does not consolidate optional
@@ -95,6 +95,9 @@ dependencies. This pass does not make every method statically checked.
    negative checks fail if an API silently becomes untyped.
 
 ## Writing docstrings and guides
+
+Follow the [documentation style guide](documentation-style.md) for site
+structure, quiet typography, inline code conventions, and rendered-page checks.
 
 Use NumPy-style Parameters, Returns/Yields, Raises, and Notes sections where
 they add information. Explain units, interval endpoints, None/empty behavior,

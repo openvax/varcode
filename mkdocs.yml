@@ -8,28 +8,31 @@ strict: true
 
 theme:
   name: material
+  font: false
+  palette:
+    scheme: default
+    primary: white
+    accent: blue
   features:
     - navigation.instant
     - navigation.tracking
     - navigation.sections
     - navigation.top
+    - search.suggest
     - content.code.copy
     - content.action.edit
-  palette:
-    - media: "(prefers-color-scheme: light)"
-      scheme: default
-      primary: indigo
-      accent: indigo
-      toggle:
-        icon: material/weather-sunny
-        name: Switch to dark mode
-    - media: "(prefers-color-scheme: dark)"
-      scheme: slate
-      primary: indigo
-      accent: indigo
-      toggle:
-        icon: material/weather-night
-        name: Switch to light mode
+
+extra_css:
+  - stylesheets/docs.css
+
+validation:
+  nav:
+    omitted_files: warn
+    not_found: warn
+  links:
+    not_found: warn
+    anchors: warn
+    unrecognized_links: warn
 
 nav:
   - Home: index.md
@@ -67,6 +70,7 @@ nav:
       - Writing an annotator: annotator_contract.md
   - Project:
       - Changelog: changelog.md
+      - Documentation style: dev/documentation-style.md
       - API & documentation maintenance: dev/api-quality.md
 
 markdown_extensions:
@@ -93,11 +97,13 @@ plugins:
       handlers:
         python:
           options:
-            show_source: true
+            show_source: false
             show_root_heading: true
+            show_root_full_path: false
             heading_level: 3
+            separate_signature: true
             show_signature_annotations: true
             members_order: source
             docstring_style: numpy
-            docstring_section_style: spacy
+            docstring_section_style: list
             merge_init_into_class: true
