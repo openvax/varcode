@@ -43,7 +43,7 @@ def input_directory(tmp_path, monkeypatch):
 @pytest.mark.parametrize("path,count", [
     ("README.md", 2),
     ("docs/getting_started.md", 6),
-    ("docs/index.md", 1),
+    ("docs/index.md", 2),
     ("docs/effect_annotation.md", 4),
     ("docs/structural_variants.md", 1),
     ("docs/transforms.md", 1),
@@ -56,7 +56,7 @@ def test_documentation_first_steps(path, count, input_directory):
         assert len(namespace["paired"]) == len(namespace["normalized"]) == 1
     else:
         assert len(namespace["effects"]) > 0
-    if path in ("README.md", "docs/getting_started.md"):
+    if path in ("README.md", "docs/getting_started.md", "docs/index.md"):
         assert namespace["protein"][158] == "M"
     if path == "docs/getting_started.md":
         assert (input_directory / "effects.csv").is_file()

@@ -5,53 +5,102 @@ transcripts, and proteins. For each variant on each overlapping transcript, it
 reports the predicted consequence and, where it can be determined, the mutant
 protein sequence.
 
-**New here?** [Getting started](getting_started.md) walks through installing
-reference data, annotating a variant and a VCF, reading the predicted protein,
-and saving results.
+In the OpenVax tools, Varcode reads annotations through
+[PyEnsembl](https://github.com/openvax/pyensembl);
+[Isovar](https://github.com/openvax/isovar) reconstructs variant sequences from
+RNA reads, and [Topiary](https://github.com/openvax/topiary) and
+[Vaxrank](https://github.com/openvax/vaxrank) use predicted proteins to rank
+candidate peptides. See [how the libraries fit together](library_roles.md).
 
-## Annotate a VCF
+## Install
+
+Requires Python 3.11 or later. Install Varcode and the Ensembl release used in
+the example below (Ensembl 81, GRCh38):
+
+```bash
+pip install varcode
+pyensembl install --release 81 --species human
+```
+
+For your own data, select an annotation release that matches your input genome
+build; see [reference setup](getting_started.md#reference-data).
+
+## Quickstart
+
+Predict the consequence of a single GRCh38 variant on a CFTR transcript:
 
 ```python
-import varcode
+from varcode import Variant
 
-# Use an annotation release matching your VCF's genome build.
-variants = varcode.load_vcf("variants.vcf", genome=81)  # GRCh38
+variant = Variant("7", 117_531_100, "T", "A", genome=81)
+transcript = variant.genome.transcript_by_id("ENST00000003084")
+effect = variant.effect_on_transcript(transcript)
+
+print(effect.gene.name, effect.short_description)
+protein = effect.mutant_protein_sequence
+print(protein[158])  # Python offsets start at zero
+```
+
+```text
+CFTR p.L159M
+M
+```
+
+Annotate every variant in a VCF on every overlapping transcript, then print the
+most severe effect per variant:
+
+```python
+from varcode import load_vcf
+
+variants = load_vcf("variants.vcf", genome=81)
 effects = variants.effects()
 for variant, effect in effects.top_priority_effect_per_variant().items():
     print(variant.short_description, effect.short_description)
 ```
 
-The [setup instructions](getting_started.md#reference-data) install the
-reference data for this example. Before relying on the output, read
-[how to read results](getting_started.md#how-to-read-results): predictions are
-per transcript, and "top priority" means most severe, not most likely.
+Before relying on a summary, keep four rules in mind:
+
+- Predictions are per transcript; a variant can have different consequences on
+  different isoforms.
+- `top_priority_effect_per_variant()` orders by Varcode's severity ranking, not
+  by biological likelihood or clinical pathogenicity. For splice variants,
+  structural variants, and unphased haplotypes, inspect `effect.candidates` to
+  see alternative outcomes rather than keeping only the top summary.
+- `None` for `mutant_protein_sequence` or `modifies_protein_sequence` means
+  unknown, not unchanged.
+- A predicted protein is not evidence that the transcript or protein is
+  expressed.
+
+The [getting started guide](getting_started.md) walks through reference data,
+command-line usage, coordinate conventions, and saving results.
 
 <a id="find-your-next-task"></a>
 
-## Guides
+## Choose a guide
 
-**Everyday tasks**
-
-- [Read effects and protein sequences](effect_annotation.md)
-- [Select variants for a sample or compare tumor and normal](genotype.md)
-- [Save and reload tables](csv.md)
-- [Fix reference, allele, and sample-name errors](errors.md)
-
-**Specific variant types and evidence**
-
-- [Splice variants and their possible outcomes](splice_variants.md)
-- [Structural variants and gene fusions](structural_variants.md)
-- [Include patient germline variants](germline.md) or [phase linked variants](phasing.md)
-- [Pair breakends or left-align indels](transforms.md)
-- [Effects on upstream and other reference ORFs](uorf_annotations.md)
+| Task | Guide |
+|---|---|
+| Install references, annotate a VCF, and save CSVs | [Getting started](getting_started.md) |
+| Inspect protein sequences, transcripts, and alternatives | [Effect annotation](effect_annotation.md) |
+| Filter multi-sample VCFs and tumor/normal genotypes | [Genotypes & sample queries](genotype.md) |
+| Save and reload tables with provenance | [Saving & reloading results](csv.md) |
+| Export FASTA and proteome collections | [Protein collections & FASTA](proteome.md) |
+| Inspect candidate splice outcomes and RNA evidence | [Splice variants](splice_variants.md) |
+| Load and filter SVs, deletions, and gene fusions | [Structural variants](structural_variants.md) |
+| Include germline context or phase linked variants | [Germline-aware annotation](germline.md) and [Phasing](phasing.md) |
+| Pair breakends or left-align indels | [VariantCollection transforms](transforms.md) |
+| Annotate noncanonical ORFs or variant-created starts | [ncORF annotation](uorf_annotations.md) and [Created ORF starts](created_orfs.md) |
+| Use native mouse, dog, or T2T references | [Native references](native_references.md) |
+| Fix genome-build, allele, and sample-name errors | [Troubleshooting](errors.md) |
 
 <a id="go-deeper"></a>
 
-## Reference and extensions
+## Start here
 
-- [Varcode, Isovar, and Vaxrank](library_roles.md): which library does what.
-- [Transcript models](transcript_models.md): cDNA, partial structures, and missing sequence.
-- [Effect types](effect_types.md) and [API reference](api.md): classes and parameters.
-- [Annotation pipeline and compatibility](experimental_annotators.md): the default pipeline and explicit alternatives.
-- [Writing an annotator](annotator_contract.md): plugging in your own model.
-- [Changelog](changelog.md): release history.
+Read [how to read results](getting_started.md#how-to-read-results) and
+[transcript models](transcript_models.md) when interpreting partial or
+unresolved sequences. Use [effect types](effect_types.md) and the
+[API reference](api.md) for complete class and function contracts,
+[annotation pipeline and compatibility](experimental_annotators.md) to compare
+annotators, [writing an annotator](annotator_contract.md) for custom extensions,
+and the [changelog](changelog.md) for release history.

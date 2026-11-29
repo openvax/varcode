@@ -39,7 +39,7 @@ def test_source_distribution_contains_test_support(tmp_path):
         "AGENTS.md", "CHANGELOG.md", "CONTRIBUTING.md", "RELEASING.md",
         "develop.sh", "lint.sh", "test.sh", "deploy.sh", "mkdocs.yml", ".gitignore", "varcode/py.typed",
     )}
-    for pattern in ("tests/**/*.py", "tests/**/*.md", "docs/**/*.md", "examples/**/*.py"):
+    for pattern in ("tests/**/*.py", "tests/**/*.md", "docs/**/*.md", "docs/**/*.css", "examples/**/*.py"):
         required.update(ROOT.glob(pattern))
     required.update(path for path in DATA.rglob("*") if path.is_file())
 
