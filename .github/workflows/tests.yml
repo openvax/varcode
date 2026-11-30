@@ -118,3 +118,13 @@ jobs:
         with:
           parallel: true
           file: coverage.xml
+
+  coveralls-finish:
+    needs: build
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Finalize Coveralls
+        uses: coverallsapp/github-action@v2.3.6
+        with:
+          parallel-finished: true
