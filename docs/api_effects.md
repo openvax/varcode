@@ -68,9 +68,22 @@ for terminal comparisons, provenance paths and unresolved states.
 
 ## Splice effects and candidates
 
-See [splice variants](splice_variants.md) for the distinction between signal
-disruption and candidate consequences. The scores below are sequence heuristics,
-not probabilities that a candidate is expressed.
+See [splice variants](splice_variants.md) for exon-level splice discovery,
+dual rankings, and the distinction between signal disruption and candidate
+consequences. The scores below are sequence heuristics, not probabilities that
+a candidate is expressed.
+
+::: varcode.SpliceEventCollection
+
+::: varcode.SpliceEvent
+
+::: varcode.ExonRef
+
+::: varcode.SpliceJunctionRef
+
+::: varcode.AffectedSpliceSite
+
+::: varcode.discover_splice_events
 
 ::: varcode.SpliceSite
     options:
