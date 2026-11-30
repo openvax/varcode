@@ -453,7 +453,8 @@ def structural_effect_from_dict(
     """Reconstruct a validated native effect graph from ``state``."""
     from ..structural_variant import StructuralVariant
     from ..variant import Variant
-    from .base import HypothesisLimit, MutationEffect, Unresolved, normalize_legacy_hypothesis_limit_state
+    from .base import MutationEffect, Unresolved, normalize_legacy_hypothesis_limit_state
+    from .hypothesis_limit import HypothesisLimit
 
     if schema == "orf_comparison_schema":
         raise ValueError("Comparison projections are inert, not reconstructable effect graphs")

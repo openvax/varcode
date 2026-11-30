@@ -223,6 +223,12 @@ Legacy event-type classes remain importable; the default annotator emits
 
 ## Unknown results
 
+When an annotation exceeds its hypothesis cap, the result is an `Unresolved`
+with `mechanism == "hypothesis_limit"`. Its `details` contain `max_hypotheses`
+and `phase`. Older code can still construct this result through
+`HypothesisLimit(variant, transcript, max_hypotheses, phase)` and identify it
+with `isinstance(effect, HypothesisLimit)`.
+
 ::: varcode.effects.effect_classes.Unresolved
 
 ::: varcode.effects.effect_classes.IncompleteTranscript

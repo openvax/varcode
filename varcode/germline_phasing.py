@@ -21,6 +21,7 @@ from typing import Optional, Tuple
 
 from serializable import DataclassSerializable
 
+from .effects.hypothesis_limit import unresolved_hypothesis_limit as unresolved_hypothesis_limit
 from .effects.transcript_helpers import has_complete_coding_sequence
 from .errors import HypothesisLimitError
 from .germline import (
@@ -331,26 +332,6 @@ def classify_against_patient_baseline(
         length_delta=somatic_length_delta,
         mutant_transcript=joint,
         baseline_transcript=baseline)
-
-
-def unresolved_hypothesis_limit(
-    variant,
-    transcript,
-    max_hypotheses: int,
-    phase: PhasePartition,
-    reference_effect=None,
-):
-    """Build an ``Unresolved`` effect when outcomes exceed ``max_hypotheses``."""
-    from .effects.base import Unresolved, hypothesis_limit_reason
-
-    return Unresolved(
-        variant,
-        transcript,
-        mechanism="hypothesis_limit",
-        reason=hypothesis_limit_reason(max_hypotheses, phase),
-        reference_effect=reference_effect,
-        details={"max_hypotheses": max_hypotheses, "phase": phase},
-    )
 
 
 def predict_germline_aware_effect(

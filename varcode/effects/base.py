@@ -634,23 +634,6 @@ def hypothesis_limit_reason(max_hypotheses, phase):
     return reason
 
 
-class _HypothesisLimitType(type):
-    def __instancecheck__(cls, effect):
-        return isinstance(effect, Unresolved) and effect.mechanism == "hypothesis_limit"
-
-    def __call__(cls, variant, transcript, max_hypotheses, phase, reference_effect=None):
-        from ..germline_phasing import unresolved_hypothesis_limit
-        return unresolved_hypothesis_limit(variant, transcript, max_hypotheses, phase, reference_effect)
-
-
-class HypothesisLimit(Unresolved, metaclass=_HypothesisLimitType):
-    """Historical constructor and type check for capped Unresolved effects."""
-
-    @classmethod
-    def from_dict(cls, state_dict):
-        return Unresolved.from_dict(state_dict)
-
-
 class NoncodingTranscript(TranscriptMutationEffect):
     """
     Any mutation to a transcript with a non-coding biotype
@@ -739,3 +722,11 @@ __all__ = [
     "Intronic",
     "Exonic",
 ]
+
+
+def __getattr__(name: str):
+    # Pickle uses the class's defining module in 13.2–13.3.
+    if name == "HypothesisLimit":
+        from .hypothesis_limit import HypothesisLimit
+        return HypothesisLimit
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

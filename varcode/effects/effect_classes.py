@@ -25,7 +25,6 @@ from .base import (
     Failure,
     FivePrimeUTR,
     GermlineAlleleOverlap,
-    HypothesisLimit as HypothesisLimit,
     IncompleteTranscript,
     Intergenic,
     Intragenic,
@@ -37,6 +36,7 @@ from .base import (
     TranscriptMutationEffect,
     Unresolved,
 )
+from .hypothesis_limit import HypothesisLimit as HypothesisLimit
 from .coding_effects import (
     AlternateStartCodon,
     CodingMutation,

@@ -90,6 +90,7 @@ files = [
     "varcode/effects/base.py",
     "varcode/effects/coding_effects.py",
     "varcode/effects/effect_classes.py",
+    "varcode/effects/hypothesis_limit.py",
     "varcode/effects/effect_collection.py",
     "varcode/effects/splice_effects.py",
     "varcode/effects/structural_effects.py",
