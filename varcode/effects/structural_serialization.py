@@ -453,14 +453,14 @@ def structural_effect_from_dict(
     """Reconstruct a validated native effect graph from ``state``."""
     from ..structural_variant import StructuralVariant
     from ..variant import Variant
-    from .effect_classes import MutationEffect
+    from .base import HypothesisLimit, MutationEffect, Unresolved, normalize_legacy_hypothesis_limit_state
 
     if schema == "orf_comparison_schema":
         raise ValueError("Comparison projections are inert, not reconstructable effect graphs")
     if state.get(schema) != 1:
         raise ValueError("Unsupported effect serialization schema")
     nodes = state["nodes"]
-    if not nodes or nodes[0][0] is not root_class:
+    if not nodes:
         raise ValueError("Effect root class does not match archive")
     model_types = _model_types()
     special_types: tuple[type, ...] = (Variant, StructuralVariant)
@@ -471,13 +471,19 @@ def structural_effect_from_dict(
         from ..orf_serialization import orf_graph_types
         model_types += orf_graph_types()
         special_types = (ReferenceORF, ORFTranscriptView, Variant, StructuralVariant)
+    objects: list[Any] = []
     for cls, _, attached in nodes:
+        # Pickle resolves the old Python name directly, outside the JSON registry.
+        if cls is HypothesisLimit:
+            cls = Unresolved
+        if not objects and cls is not root_class:
+            raise ValueError("Effect root class does not match archive")
         if not isinstance(cls, type) or not (
                 issubclass(cls, MutationEffect) or cls in model_types + special_types):
             raise ValueError("Effect graph contains an unsupported class")
         if cls in model_types and attached:
             raise ValueError("Unexpected transcript-model attachment")
-    objects = [object.__new__(cls) for cls, _, _ in nodes]
+        objects.append(object.__new__(cls))
     started: set[int] = set()
 
     def decode(value: Any) -> Any:
@@ -487,15 +493,14 @@ def structural_effect_from_dict(
                 raise ValueError("Invalid effect graph reference")
             if index not in started:
                 started.add(index)
-                cls, node_fields, attached = nodes[index]
+                _, node_fields, attached = nodes[index]
+                cls = type(objects[index])
                 values = decode(node_fields)
                 if schema == "orf_effect_schema" and cls is ReferenceORF and "snapshot" in values:
                     restored = cls.from_dict(values["snapshot"], values["transcript"])
                     for name, item in restored.__dict__.items():
                         object.__setattr__(objects[index], name, item)
                 else:
-                    from .base import Unresolved, normalize_legacy_hypothesis_limit_state
-
                     if (
                         cls is Unresolved
                         and "mechanism" not in values

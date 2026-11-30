@@ -66,6 +66,7 @@ if TYPE_CHECKING:
         EffectCollection as EffectCollection,
         EffectReference as EffectReference,
         GermlineAlleleOverlap as GermlineAlleleOverlap,
+        HypothesisLimit as HypothesisLimit,
         MultiOutcomeEffect as MultiOutcomeEffect,
         MutationEffect as MutationEffect,
         NonsilentCodingMutation as NonsilentCodingMutation,
@@ -323,6 +324,7 @@ _LAZY_EXPORTS: dict[str, tuple[str, str]] = {
     "MutationEffect": (".effects", "MutationEffect"),
     "NonsilentCodingMutation": (".effects", "NonsilentCodingMutation"),
     "Unresolved": (".effects", "Unresolved"),
+    "HypothesisLimit": (".effects", "HypothesisLimit"),
     "GermlineAlleleOverlap": (".effects", "GermlineAlleleOverlap"),
     # proteome & protocols
     "to_proteome": (".proteome", "to_proteome"),
@@ -548,8 +550,6 @@ def __getattr__(name: str) -> Any:
         value = getattr(module, attr_name)
         globals()[name] = value
         return value
-    if name == "HypothesisLimit":
-        return importlib.import_module(".effects", __name__).Unresolved
     if name in _LAZY_SUBMODULES:
         module = importlib.import_module(f".{name}", __name__)
         globals()[name] = module

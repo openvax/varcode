@@ -341,16 +341,13 @@ def unresolved_hypothesis_limit(
     reference_effect=None,
 ):
     """Build an ``Unresolved`` effect when outcomes exceed ``max_hypotheses``."""
-    from .effects.effect_classes import Unresolved
+    from .effects.base import Unresolved, hypothesis_limit_reason
 
-    reason = "More than %d alternative outcomes" % max_hypotheses
-    if phase.unphased:
-        reason += " (%d unphased germline variants)" % len(phase.unphased)
     return Unresolved(
         variant,
         transcript,
         mechanism="hypothesis_limit",
-        reason=reason,
+        reason=hypothesis_limit_reason(max_hypotheses, phase),
         reference_effect=reference_effect,
         details={"max_hypotheses": max_hypotheses, "phase": phase},
     )

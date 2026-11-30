@@ -510,9 +510,7 @@ def test_legacy_hypothesis_limit_archives_and_alias_resolve_to_unresolved():
     assert "HypothesisLimit" not in varcode.__all__
     assert "HypothesisLimit" not in varcode.effects.__all__
     assert "HypothesisLimit" not in effect_classes.__all__
-    assert getattr(varcode, "HypothesisLimit") is Unresolved
-    assert getattr(varcode.effects, "HypothesisLimit") is Unresolved
-    assert getattr(effect_classes, "HypothesisLimit") is Unresolved
+    assert varcode.HypothesisLimit is varcode.effects.HypothesisLimit is effect_classes.HypothesisLimit
 
     classes = effect_serialization_classes()
     assert classes[("varcode.effects.base", "HypothesisLimit")] is Unresolved

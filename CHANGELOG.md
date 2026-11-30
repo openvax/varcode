@@ -1,5 +1,13 @@
 # Change Log
 
+## v13.4.4
+
+- Restore the legacy `HypothesisLimit` constructor, cap-specific type checks, and
+  access to `phase` and `max_hypotheses`. Current annotations and restored
+  13.3 effect pickles use `Unresolved` with structured details (#789, #791).
+- Allow direct imports of `varcode.germline_phasing` and loading standalone
+  phase pickles in a fresh Python process (#790).
+
 ## v13.4.3
 
 ### Trim source distribution and archive older changelog history
