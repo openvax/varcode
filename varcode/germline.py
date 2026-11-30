@@ -710,9 +710,10 @@ def default_germline_window(somatic_variant, transcript) -> Tuple[str, int, int]
                 if abs(boundary - pos) <= 6:
                     start = min(start, boundary - 6)
                     end = max(end, boundary + 6)
-    except Exception:
-        # Hand-built transcripts in tests may not have exons; the
-        # default codon window is a fine fallback.
+    except (AttributeError, TypeError, ValueError, NotImplementedError):
+        # Hand-built transcripts in tests, adapter stubs, or missing genome
+        # data files (MissingGenomeDataFile subclasses ValueError) may not
+        # provide exons; the default codon window is a fine fallback.
         pass
     return contig, max(1, start), end
 

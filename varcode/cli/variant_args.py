@@ -10,6 +10,8 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+"""Shared CLI argument parsing and variant-loading helpers for ``varcode`` commands."""
+
 from contextlib import contextmanager
 import os
 import sys
@@ -211,6 +213,24 @@ def download_and_install_reference_data(variant_collections):
 
 
 def variant_collection_from_args(args, required=True):
+    """Build a `VariantCollection` from parsed CLI arguments.
+
+    Loads and combines variants from `--vcf`, `--maf`, `--variant`, and
+    `--json-variants` inputs, optionally attaching `--genome-fasta`.
+
+    Parameters
+    ----------
+    args : argparse.Namespace
+        Parsed CLI namespace produced by a parser configured with
+        `add_variant_args()`.
+    required : bool, default True
+        If True, raise `ValueError` when no variant sources are specified.
+
+    Returns
+    -------
+    VariantCollection
+        Combined collection of loaded variants.
+    """
     from ..maf import load_maf
     from ..variant import Variant
     from ..variant_collection import VariantCollection

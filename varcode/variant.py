@@ -10,6 +10,8 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+"""Genomic point and indel variant representation (`Variant`)."""
+
 from __future__ import annotations
 
 from typing import TYPE_CHECKING
@@ -42,6 +44,18 @@ from .effects import (
 )
 
 class Variant(Serializable):
+    """Genomic sequence variant on a reference assembly.
+
+    Represents a single-nucleotide substitution, multi-nucleotide variant,
+    insertion, or deletion at 1-based inclusive genomic coordinates, normalized
+    by trimming shared flanking reference and alternate bases while preserving
+    the original VCF/input alleles and contig spelling.
+
+    Provides transcript and gene overlap queries, variant-type predicates,
+    HGVS-style descriptions, and transcript effect prediction via
+    `effects()` and `effect_on_transcript()`.
+    """
+
     contig: str
 
     __slots__ = (
@@ -465,10 +479,12 @@ class Variant(Serializable):
 
     @property
     def transcript_ids(self) -> list[str]:
+        """Return Ensembl transcript IDs for all transcripts overlapping this variant."""
         return [transcript.id for transcript in self.transcripts]
 
     @property
     def transcript_names(self) -> list[str]:
+        """Return display names for all transcripts overlapping this variant."""
         return [transcript.name for transcript in self.transcripts]
 
     @property

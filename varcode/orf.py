@@ -298,6 +298,7 @@ class ORFOutcome:
     unresolved_reason: Optional[str] = None
 
     def to_dict(self):
+        """Export this ORF outcome as a JSON-compatible dictionary."""
         result = dict(effect=_effect(self.effect), baseline=self.baseline.to_dict(),
                       mutant=self.mutant.to_dict() if self.mutant is not None else None)
         if self.hypothesis is not None:
@@ -338,6 +339,15 @@ class ORFAnnotation:
         return self.to_dict()
 
     def to_dict(self):
+        """Export this ORF annotation as a JSON-compatible dictionary.
+
+        Returns
+        -------
+        dict
+            Schema-versioned (``varcode.orf_annotation.v1``) dictionary
+            containing model metadata, primary effect, all candidate outcomes,
+            and resolved transcript/reference context when bound.
+        """
         result = dict(
             schema="varcode.orf_annotation.v1", model=None if self.record is None else self.record.to_dict(),
             catalogue_metadata=self.catalogue_metadata, variants=plain_json_value(self.variants),
@@ -376,6 +386,7 @@ class ORFProductAnnotation:
     evidence: Mapping = field(default_factory=dict)
 
     def to_dict(self):
+        """Export this ORF product annotation as a JSON-compatible dictionary."""
         result = dict(schema="varcode.orf_product.v1", model=(None if self.reference.record is None
                                                             else self.reference.record.to_dict()),
                       reference=self.reference.to_dict(), status=self.status)

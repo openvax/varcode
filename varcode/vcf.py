@@ -10,6 +10,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+"""VCF file and URL loader returning `VariantCollection`."""
 
 import os
 from operator import index
@@ -178,6 +179,69 @@ def _check_header_reference(path, header, key, reference, assembly, chrm_is_rcrs
         % (path, key, reference, named, assembly, key))
 
 
+def _load_remote_vcf(url: str, parsed_path: urllib.parse.ParseResult, **load_kwargs) -> VariantCollection:
+    """Download a remote VCF URL to a temporary file and delegate to `load_vcf()`."""
+    # pandas.read_table nominally supports HTTP, but tends to fail on large
+    # files and does not reliably stream gzipped responses. Materialize to a
+    # temp file preserving extension, then clean up.
+    filename, _headers = urllib.request.urlretrieve(url)
+    try:
+        new_filename = "%s.%s" % (filename, parsed_path.path.split(".")[-1])
+        os.rename(filename, new_filename)
+        filename = new_filename
+        return load_vcf(filename, **load_kwargs)
+    finally:
+        logger.info("Removing temporary file: %s", filename)
+        os.unlink(filename)
+
+
+def _resolve_vcf_genome_and_header(
+        path: str,
+        header: VCFHeader,
+        genome,
+        reference_vcf_key: str | None,
+        convert_ucsc_contig_names: bool | None,
+        genome_fasta):
+    """Resolve and validate genome, UCSC contig flag, and rCRS flag from a VCF header."""
+    genome_given = genome is not None
+    if genome is None:
+        if reference_vcf_key is None or reference_vcf_key not in header.metadata:
+            raise ValueError("Unable to infer reference genome for %s" % (path,))
+        genome = header.metadata[reference_vcf_key]
+
+    # Preserve the complete UCSC selector, including any explicit release,
+    # so variants retain both their reference identity and contig convention.
+    original_genome = genome
+    genome, genome_was_ucsc = infer_genome(genome)
+    assembly = getattr(genome, "assembly", genome.reference_name)
+    chrm_is_rcrs = is_grch37(assembly) and declares_rcrs_chrm(header)
+    if chrm_is_rcrs:
+        logger.info("%s declares chrM at the rCRS length; naming it MT", path)
+    try:
+        reference = header.get_metadata(reference_vcf_key) if reference_vcf_key is not None else None
+    except ValueError:  # several values, none of them the reference
+        reference = None
+    if is_pinned_assembly(assembly):
+        # Only the file's name says which mitochondrion a T2T chrM is.
+        chrm_is_rcrs = _names_rcrs_file(original_genome, reference)
+        _check_pinned_contig_lengths(path, header, assembly, chrm_is_rcrs)
+    if genome_given:
+        _check_header_reference(path, header, reference_vcf_key, reference, assembly, chrm_is_rcrs)
+    if genome_was_ucsc:
+        genome = original_genome
+
+    if convert_ucsc_contig_names is None:
+        convert_ucsc_contig_names = genome_was_ucsc
+
+    if genome_fasta is not None:
+        # Wrap the resolved genome in varcode.Genome so the FASTA is part of
+        # the genome object rather than a side-channel attachment.
+        from .genome import Genome as VarcodeGenome
+        genome = VarcodeGenome(genome, fasta=genome_fasta)
+
+    return genome, convert_ucsc_contig_names, chrm_is_rcrs
+
+
 def load_vcf(
         path: str | os.PathLike[str],
         genome=None,
@@ -290,105 +354,43 @@ def load_vcf(
         left-alignment, sequence-aware splice prediction) fall back
         to transcript-cDNA coverage only.
     """
-
     path = os.fspath(path)
     if not isinstance(path, str):
         raise TypeError("Path or URL to VCF must resolve to str, got %s" % type(path).__name__)
     parsed_path = parse_url_or_path(path)
 
     if parsed_path.scheme and parsed_path.scheme.lower() != "file":
-        # pandas.read_table nominally supports HTTP, but it tends to crash on
-        # large files and does not support gzip. Switching to the python-based
-        # implementation of read_table (with engine="python") helps with some
-        # issues but introduces a new set of problems (e.g. the dtype parameter
-        # is not accepted). For these reasons, we're currently not attempting
-        # to load VCFs over HTTP with pandas directly, and instead download it
-        # to a temporary file and open that.
+        return _load_remote_vcf(
+            path,
+            parsed_path,
+            genome=genome,
+            reference_vcf_key=reference_vcf_key,
+            only_passing=only_passing,
+            allow_extended_nucleotides=allow_extended_nucleotides,
+            include_info=include_info,
+            genome_fasta=genome_fasta,
+            chunk_size=chunk_size,
+            max_variants=max_variants,
+            sort_key=sort_key,
+            distinct=distinct,
+            normalize_contig_names=normalize_contig_names,
+            convert_ucsc_contig_names=convert_ucsc_contig_names,
+            parse_structural_variants=parse_structural_variants,
+            warn_on_filtered=warn_on_filtered,
+        )
 
-        (filename, headers) = urllib.request.urlretrieve(path)
-        try:
-            # The downloaded file has no file extension, which confuses pyvcf
-            # for gziped files in Python 3. We rename it to have the correct
-            # file extension.
-            new_filename = "%s.%s" % (
-                filename, parsed_path.path.split(".")[-1])
-            os.rename(filename, new_filename)
-            filename = new_filename
-            return load_vcf(
-                filename,
-                genome=genome,
-                reference_vcf_key=reference_vcf_key,
-                only_passing=only_passing,
-                allow_extended_nucleotides=allow_extended_nucleotides,
-                include_info=include_info,
-                genome_fasta=genome_fasta,
-                chunk_size=chunk_size,
-                max_variants=max_variants,
-                sort_key=sort_key,
-                distinct=distinct,
-                normalize_contig_names=normalize_contig_names,
-                convert_ucsc_contig_names=convert_ucsc_contig_names,
-                parse_structural_variants=parse_structural_variants,
-                warn_on_filtered=warn_on_filtered)
-        finally:
-            logger.info("Removing temporary file: %s", filename)
-            os.unlink(filename)
-
-    # Loading a local file.
-    # The file will be opened twice: first to parse the header, then by
-    # pandas to read the data. Normalize away any file:// scheme so the
-    # opener (and pandas, below) get a plain filesystem path.
+    # Loading a local file: normalize away any file:// scheme first.
     if parsed_path.scheme and parsed_path.scheme.lower() == "file":
         path = parsed_path.path
     header = VCFHeader.from_path(path)
-
-    genome_given = genome is not None
-    if genome is None:
-        if reference_vcf_key not in header.metadata:
-            raise ValueError("Unable to infer reference genome for %s" % (path,))
-        genome = header.metadata[reference_vcf_key]
-
-    # Preserve the complete UCSC selector, including any explicit release,
-    # so variants retain both their reference identity and contig convention.
-    original_genome = genome
-    genome, genome_was_ucsc = infer_genome(genome)
-    assembly = getattr(genome, "assembly", genome.reference_name)
-    chrm_is_rcrs = is_grch37(assembly) and declares_rcrs_chrm(header)
-    if chrm_is_rcrs:
-        logger.info("%s declares chrM at the rCRS length; naming it MT", path)
-    try:
-        reference = header.get_metadata(reference_vcf_key)
-    except ValueError:  # several values, none of them the reference
-        reference = None
-    if is_pinned_assembly(assembly):
-        # Only the file's name says which mitochondrion a T2T chrM is.
-        chrm_is_rcrs = _names_rcrs_file(original_genome, reference)
-        _check_pinned_contig_lengths(path, header, assembly, chrm_is_rcrs)
-    if genome_given:
-        _check_header_reference(path, header, reference_vcf_key, reference, assembly, chrm_is_rcrs)
-    if genome_was_ucsc:
-        genome = original_genome
-
-    if convert_ucsc_contig_names is None:
-        convert_ucsc_contig_names = genome_was_ucsc
-
-    if genome_fasta is not None:
-        # Wrap the resolved genome in varcode.Genome so the FASTA is
-        # part of the genome object rather than a side-channel
-        # attachment. Late import keeps the cost on callers who opt in.
-        from .genome import Genome as VarcodeGenome
-        genome = VarcodeGenome(genome, fasta=genome_fasta)
+    genome, convert_ucsc_contig_names, chrm_is_rcrs = _resolve_vcf_genome_and_header(
+        path, header, genome, reference_vcf_key, convert_ucsc_contig_names, genome_fasta)
 
     df_iterator = read_vcf_into_dataframe(
         path,
         include_info=include_info,
         sample_names=header.samples if include_info else None,
         chunk_size=chunk_size)
-
-    if include_info:
-        sample_info_parser = header.parse_samples
-    else:
-        sample_info_parser = None
 
     variant_kwargs = {
         'genome': genome,
@@ -411,7 +413,7 @@ def load_vcf(
         only_passing=only_passing,
         max_variants=max_variants,
         sample_names=header.samples if include_info else None,
-        sample_info_parser=sample_info_parser,
+        sample_info_parser=header.parse_samples if include_info else None,
         variant_kwargs=variant_kwargs,
         variant_collection_kwargs=variant_collection_kwargs,
         parse_structural_variants=parse_structural_variants,
@@ -567,6 +569,237 @@ def _resolve_spanning_deletion_records(
     return tuple(resolved)
 
 
+def _validate_max_variants(max_variants) -> int | None:
+    """Validate and coerce ``max_variants`` to a nonnegative int or ``None``."""
+    if max_variants is None:
+        return None
+    try:
+        limit = index(max_variants)
+    except TypeError:
+        raise ValueError("max_variants must be a nonnegative integer or None") from None
+    if limit < 0:
+        raise ValueError("max_variants must be a nonnegative integer or None")
+    return limit
+
+
+def _parse_vcf_filter(flter: str, only_passing: bool) -> tuple[list[str] | None, bool]:
+    """Normalize a VCF ``FILTER`` string, returning ``(parsed_filter, skipped)``."""
+    if flter == ".":
+        return None, False
+    if flter == "PASS":
+        return [], False
+    if only_passing:
+        return None, True
+    return flter.split(";"), False
+
+
+def _emit_vcf_load_warnings(
+        source_path: str,
+        warn_on_filtered: bool,
+        n_filtered_records: int,
+        n_skipped_no_change: int,
+        n_skipped_flag_off: int,
+        n_skipped_unparseable: int,
+) -> None:
+    """Emit summary warnings for records and alleles skipped during VCF loading."""
+    if warn_on_filtered and n_filtered_records:
+        warn(
+            "Skipped %d VCF record(s) with FILTER other than PASS or '.' in %s. "
+            "Use --include-filtered on the CLI (only_passing=False in Python) "
+            "to include them." % (n_filtered_records, source_path))
+    if n_skipped_no_change:
+        warn(
+            "Skipped %d reference-identical ALT allele(s) in %s (REF == ALT); "
+            "these records do not describe a sequence change." % (
+                n_skipped_no_change, source_path))
+    if n_skipped_flag_off > 0:
+        warn(
+            "Skipped %d symbolic/breakend allele(s) in %s "
+            "(e.g. <DEL>, <CN0>, <INS:ME:ALU>, breakends). "
+            "Pass parse_structural_variants=True to load_vcf to "
+            "load these as StructuralVariant objects." % (
+                n_skipped_flag_off, source_path)
+        )
+    if n_skipped_unparseable > 0:
+        warn(
+            "Could not parse %d symbolic/breakend allele(s) in %s — "
+            "ALT did not match a recognized symbolic or VCF 4.1 "
+            "breakend shape. Tracked in openvax/varcode#264." % (
+                n_skipped_unparseable, source_path)
+        )
+
+
+class _VCFVariantCollector:
+    """Accumulates parsed variants, metadata, and skip counters across VCF chunks."""
+
+    __slots__ = (
+        "source_path",
+        "info_parser",
+        "sample_names",
+        "sample_info_parser",
+        "only_passing",
+        "max_variants",
+        "variant_kwargs",
+        "structural_variant_genome",
+        "parse_structural_variants",
+        "variants",
+        "metadata",
+        "pending_spanning_deletions",
+        "n_filtered_records",
+        "n_skipped_no_change",
+        "n_skipped_flag_off",
+        "n_skipped_unparseable",
+    )
+
+    def __init__(
+            self,
+            *,
+            source_path: str,
+            info_parser,
+            sample_names,
+            sample_info_parser,
+            only_passing: bool,
+            max_variants: int | None,
+            variant_kwargs: dict,
+            parse_structural_variants: bool,
+    ) -> None:
+        self.source_path = source_path
+        self.info_parser = info_parser
+        self.sample_names = sample_names
+        self.sample_info_parser = sample_info_parser
+        self.only_passing = only_passing
+        self.max_variants = max_variants
+        self.variant_kwargs = variant_kwargs
+        self.structural_variant_genome = variant_kwargs.get("genome")
+        self.parse_structural_variants = parse_structural_variants
+        self.variants: list[Variant] = []
+        self.metadata: dict[Variant, dict] = {}
+        self.pending_spanning_deletions: list[dict] = []
+        # Split skip counters so warnings name actionable causes (#264).
+        self.n_filtered_records = 0
+        self.n_skipped_no_change = 0
+        self.n_skipped_flag_off = 0
+        self.n_skipped_unparseable = 0
+
+    def _parse_row_info(self, tpl):
+        info = self.info_parser(tpl[8])
+        sample_info = (
+            self.sample_info_parser(list(tpl[10:]), tpl[9])
+            if self.sample_names else None)
+        return info, sample_info
+
+    def _parse_symbolic_alt(
+            self,
+            chrom,
+            pos: int,
+            ref: str,
+            alt: str,
+            alt_num: int,
+            n_alts: int,
+            info,
+    ) -> Variant | None:
+        from .sv_allele_parser import confidence_info_for_alt, parse_symbolic_alt
+        return parse_symbolic_alt(
+            contig=chrom,
+            start=pos,
+            ref=ref,
+            alt=alt,
+            info=confidence_info_for_alt(info, alt_num, n_alts),
+            genome=self.structural_variant_genome,
+            normalize_contig_names=self.variant_kwargs.get("normalize_contig_names", True),
+            convert_ucsc_contig_names=self.variant_kwargs.get("convert_ucsc_contig_names"),
+            chrm_is_rcrs=self.variant_kwargs.get("chrm_is_rcrs", False),
+        )
+
+    def add_row(self, tpl) -> bool:
+        """Process one DataFrame row from a VCF chunk; return True if `max_variants` was reached."""
+        (_i, chrom, pos, id_, ref, alts, qual, raw_filter) = tpl[:8]
+        flter, skipped_filter = _parse_vcf_filter(raw_filter, self.only_passing)
+        if skipped_filter:
+            self.n_filtered_records += 1
+            return False
+        if id_ == ".":
+            id_ = None
+        qual_val = float(qual) if qual != "." else None
+        info = sample_info = None
+        info_parsed = False
+
+        alt_alleles = tuple(alts.split(","))
+        n_alts = len(alt_alleles)
+        pos_int = int(pos)
+        for alt_num, alt in enumerate(alt_alleles):
+            # Missing ALT and spanning-deletion placeholders are not independently
+            # annotatable alleles and do not count toward max_variants.
+            if alt == ".":
+                continue
+            if alt == "*":
+                if self.info_parser is not None and not info_parsed:
+                    info, sample_info = self._parse_row_info(tpl)
+                    info_parsed = True
+                self.pending_spanning_deletions.append({
+                    "contig": _normalize_spanning_contig(chrom, self.variant_kwargs),
+                    "original_contig": str(chrom),
+                    "start": pos_int,
+                    "ref": str(ref),
+                    "alt_allele_index": alt_num,
+                    "vcf_alt_alleles": alt_alleles,
+                    "id": id_,
+                    "qual": qual_val,
+                    "filter": None if flter is None else tuple(flter),
+                    "info": info,
+                    "sample_info": sample_info,
+                    "source": self.source_path,
+                })
+                continue
+
+            is_symbolic = _is_symbolic_allele(alt)
+            if is_symbolic and not self.parse_structural_variants:
+                self.n_skipped_flag_off += 1
+                continue
+
+            if self.info_parser is not None and not info_parsed:
+                info, sample_info = self._parse_row_info(tpl)
+                info_parsed = True
+
+            if is_symbolic:
+                variant = self._parse_symbolic_alt(
+                    chrom, pos_int, ref, alt, alt_num, n_alts, info)
+                if variant is None:
+                    self.n_skipped_unparseable += 1
+                    continue
+            else:
+                variant = Variant(chrom, pos_int, ref, alt, **self.variant_kwargs)
+                # VCF ALT contains non-reference alleles. Compare normalized strings so
+                # case differences are not edits (VCF 4.4 section 1.6).
+                if variant.original_ref == variant.original_alt:
+                    self.n_skipped_no_change += 1
+                    continue
+
+            self.variants.append(variant)
+            self.metadata[variant] = {
+                'id': id_,
+                'qual': qual_val,
+                'filter': flter,
+                'info': info,
+                'sample_info': sample_info,
+                'alt_allele_index': alt_num,
+                'vcf_alt_alleles': alt_alleles,
+            }
+            if self.max_variants is not None and len(self.variants) >= self.max_variants:
+                return True
+        return False
+
+    def emit_warnings(self, warn_on_filtered: bool) -> None:
+        _emit_vcf_load_warnings(
+            source_path=self.source_path,
+            warn_on_filtered=warn_on_filtered,
+            n_filtered_records=self.n_filtered_records,
+            n_skipped_no_change=self.n_skipped_no_change,
+            n_skipped_flag_off=self.n_skipped_flag_off,
+            n_skipped_unparseable=self.n_skipped_unparseable,
+        )
+
+
 def dataframes_to_variant_collection(
         dataframes,
         source_path,
@@ -623,14 +856,7 @@ def dataframes_to_variant_collection(
     variant_collection_kwargs : dict, optional
         Additional keyword parameters to pass to VariantCollection.__init__.
     """
-
-    if max_variants is not None:
-        try:
-            max_variants = index(max_variants)
-        except TypeError:
-            raise ValueError("max_variants must be a nonnegative integer or None") from None
-        if max_variants < 0:
-            raise ValueError("max_variants must be a nonnegative integer or None")
+    max_variants = _validate_max_variants(max_variants)
     variant_kwargs = dict(variant_kwargs or {})
     if variant_collection_kwargs is None:
         variant_collection_kwargs = {}
@@ -646,22 +872,16 @@ def dataframes_to_variant_collection(
         expected_columns.append("FORMAT")
         expected_columns.extend(sample_names)
 
-    variants = []
-    metadata = {}
-    pending_spanning_deletions: list[dict] = []
-    structural_variant_genome = variant_kwargs.get("genome")
-    # Split the skip counters so the user-facing warning can name a fix.
-    # ``flag_off``: symbolic ALT seen with ``parse_structural_variants=False``
-    #   — the user can opt into SV loading by flipping the flag.
-    # ``unparseable``: flag is on but ``parse_symbolic_alt`` couldn't
-    #   recognize the ALT shape — typically a malformed or
-    #   caller-specific extension; the flag won't help.
-    # The spanning-deletion ``*`` placeholder is silent and never becomes an
-    # annotatable Variant, while retaining row-level provenance (#264).
-    n_skipped_flag_off = 0
-    n_skipped_unparseable = 0
-    n_skipped_no_change = 0
-    n_filtered_records = 0
+    collector = _VCFVariantCollector(
+        source_path=source_path,
+        info_parser=info_parser,
+        sample_names=sample_names,
+        sample_info_parser=sample_info_parser,
+        only_passing=only_passing,
+        max_variants=max_variants,
+        variant_kwargs=variant_kwargs,
+        parse_structural_variants=parse_structural_variants,
+    )
     limit_reached = max_variants == 0
     for chunk in (() if limit_reached else dataframes):
         if chunk.columns.tolist() != expected_columns:
@@ -670,133 +890,19 @@ def dataframes_to_variant_collection(
                     chunk.columns, expected_columns))
 
         for tpl in chunk.itertuples():
-            (i, chrom, pos, id_, ref, alts, qual, flter) = tpl[:8]
-            if flter == ".":
-                flter = None
-            elif flter == "PASS":
-                flter = []
-            elif only_passing:
-                n_filtered_records += 1
-                continue
-            else:
-                flter = flter.split(';')
-            if id_ == ".":
-                id_ = None
-            qual = float(qual) if qual != "." else None
-            info = sample_info = None
-            alt_alleles = tuple(alts.split(","))
-            for alt_num, alt in enumerate(alt_alleles):
-                # Missing ALT and spanning-deletion placeholders are not
-                # independently annotatable alleles and do not count toward
-                # the limit. enumerate preserves the original VCF ALT index.
-                if alt == ".":
-                    continue
-                if alt == "*":
-                    if info_parser is not None and info is None:
-                        info = info_parser(tpl[8])
-                        if sample_names:
-                            sample_info = sample_info_parser(list(tpl[10:]), tpl[9])
-                    pending_spanning_deletions.append({
-                        "contig": _normalize_spanning_contig(chrom, variant_kwargs),
-                        "original_contig": str(chrom),
-                        "start": int(pos),
-                        "ref": str(ref),
-                        "alt_allele_index": alt_num,
-                        "vcf_alt_alleles": alt_alleles,
-                        "id": id_,
-                        "qual": qual,
-                        "filter": None if flter is None else tuple(flter),
-                        "info": info,
-                        "sample_info": sample_info,
-                        "source": source_path,
-                    })
-                    continue
-                symbolic = _is_symbolic_allele(alt)
-                if symbolic and not parse_structural_variants:
-                    n_skipped_flag_off += 1
-                    continue
-                if info_parser is not None and info is None:
-                    info = info_parser(tpl[8])
-                    if sample_names:
-                        sample_info = sample_info_parser(list(tpl[10:]), tpl[9])
-
-                variant: Variant | None
-                if symbolic:
-                    from .sv_allele_parser import confidence_info_for_alt, parse_symbolic_alt
-                    variant = parse_symbolic_alt(
-                        contig=chrom,
-                        start=int(pos),
-                        ref=ref,
-                        alt=alt,
-                        info=confidence_info_for_alt(info, alt_num, len(alt_alleles)),
-                        genome=structural_variant_genome,
-                        normalize_contig_names=variant_kwargs.get(
-                            "normalize_contig_names", True),
-                        convert_ucsc_contig_names=variant_kwargs.get(
-                            "convert_ucsc_contig_names"),
-                        chrm_is_rcrs=variant_kwargs.get("chrm_is_rcrs", False),
-                    )
-                    if variant is None:
-                        n_skipped_unparseable += 1
-                        continue
-                else:
-                    variant = Variant(chrom, int(pos), ref, alt, **variant_kwargs)
-                    # VCF ALT contains non-reference alleles. Compare the
-                    # normalized strings so case differences are not edits.
-                    # https://samtools.github.io/hts-specs/VCFv4.4.pdf section 1.6
-                    if variant.original_ref == variant.original_alt:
-                        n_skipped_no_change += 1
-                        continue
-                variants.append(variant)
-                metadata[variant] = {
-                    'id': id_,
-                    'qual': qual,
-                    'filter': flter,
-                    'info': info,
-                    'sample_info': sample_info,
-                    'alt_allele_index': alt_num,
-                    'vcf_alt_alleles': alt_alleles,
-                }
-                if max_variants is not None and len(variants) >= max_variants:
-                    limit_reached = True
-                    break
-            if limit_reached:
+            if collector.add_row(tpl):
+                limit_reached = True
                 break
         if limit_reached:
             break
 
     spanning_deletion_records = _resolve_spanning_deletion_records(
-        pending_spanning_deletions, variants, metadata)
-
-    if warn_on_filtered and n_filtered_records:
-        warn(
-            "Skipped %d VCF record(s) with FILTER other than PASS or '.' in %s. "
-            "Use --include-filtered on the CLI (only_passing=False in Python) "
-            "to include them." % (n_filtered_records, source_path))
-    if n_skipped_no_change:
-        warn(
-            "Skipped %d reference-identical ALT allele(s) in %s (REF == ALT); "
-            "these records do not describe a sequence change." % (
-                n_skipped_no_change, source_path))
-    if n_skipped_flag_off > 0:
-        warn(
-            "Skipped %d symbolic/breakend allele(s) in %s "
-            "(e.g. <DEL>, <CN0>, <INS:ME:ALU>, breakends). "
-            "Pass parse_structural_variants=True to load_vcf to "
-            "load these as StructuralVariant objects." % (
-                n_skipped_flag_off, source_path)
-        )
-    if n_skipped_unparseable > 0:
-        warn(
-            "Could not parse %d symbolic/breakend allele(s) in %s — "
-            "ALT did not match a recognized symbolic or VCF 4.1 "
-            "breakend shape. Tracked in openvax/varcode#264." % (
-                n_skipped_unparseable, source_path)
-        )
+        collector.pending_spanning_deletions, collector.variants, collector.metadata)
+    collector.emit_warnings(warn_on_filtered=warn_on_filtered)
 
     return VariantCollection(
-        variants=variants,
-        source_to_metadata_dict={source_path: metadata},
+        variants=collector.variants,
+        source_to_metadata_dict={source_path: collector.metadata},
         spanning_deletion_records=spanning_deletion_records,
         **variant_collection_kwargs)
 
@@ -875,9 +981,21 @@ def read_vcf_into_dataframe(
 
 
 def parse_url_or_path(s: str) -> urllib.parse.ParseResult:
-    # urlparse will parse paths with two leading slashes (e.g. "//foo")
-    # in a strange way. We collapse these paths to start with just one
-    # slash.
+    """Parse a filesystem path or URL string with ``urllib.parse.urlparse``.
+
+    Collapses leading double slashes (e.g. ``"//foo"``) to a single slash so
+    POSIX paths are not misinterpreted as network-path URLs.
+
+    Parameters
+    ----------
+    s : str
+        Local filesystem path, ``file://`` URI, or HTTP/HTTPS URL.
+
+    Returns
+    -------
+    urllib.parse.ParseResult
+        Parsed URL/path components.
+    """
     if s.startswith("//"):
         s = "/" + s.lstrip("/")
     return urllib.parse.urlparse(s)

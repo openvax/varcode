@@ -10,6 +10,8 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+"""Mutation effect classes, prediction functions, ordering, and serialization."""
+
 from .effect_collection import EffectCollection
 from .structural_serialization import (
     EffectReference,

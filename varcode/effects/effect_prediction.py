@@ -10,6 +10,8 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+"""Transcript-level variant effect prediction entrypoints and intronic/exonic dispatch."""
+
 import logging
 from datetime import datetime, timezone
 
@@ -146,10 +148,8 @@ def predict_variant_effects(
     annotator_instance = resolve_annotator(annotator)
     annotator_name = getattr(annotator_instance, "name", None)
     annotator_version = getattr(annotator_instance, "version", None)
-    # if this variant isn't overlapping any genes, return a
-    # Intergenic effect
-    # TODO: look for nearby genes and mark those as Upstream and Downstream
-    # effects
+    # Note: variants outside all genes are classified as Intergenic rather
+    # than Upstream/Downstream of nearby genes.
     try:
         gene_ids = variant.gene_ids
         transcripts = variant.transcripts
@@ -565,9 +565,9 @@ def exonic_transcript_effect(variant, exon, exon_number, transcript):
                 and utr5_length == transcript_offset)):
         # does the variant end after the 5' UTR, within the coding region?
         if utr5_length < transcript_offset + n_ref:
-            # TODO: we *might* lose the Kozak sequence or the start codon
-            # but without looking at the modified sequence how can we tell
-            # for sure that this is a start-loss variant?
+            # Note: variants spanning the 5' UTR into the coding start are
+            # conservatively classified as StartLoss without modeling Kozak
+            # context or alternative initiation sites.
             return StartLoss(variant, transcript)
         else:
             # if variant contained within 5' UTR

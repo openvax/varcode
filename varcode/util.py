@@ -10,6 +10,8 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+"""Utility helpers for generating synthetic random coding variants."""
+
 import random
 
 from pyensembl import genome_for_reference_name

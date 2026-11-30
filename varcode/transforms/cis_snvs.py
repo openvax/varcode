@@ -302,6 +302,262 @@ def _build_combined_mnv(members):
     return combined
 
 
+def _resolve_phase_scope(vc: VariantCollection, phase_resolver, sample: str | None):
+    """Validate and resolve the phase scope for `combine_cis_snvs()`."""
+    if phase_resolver is not None and sample is not None:
+        raise ValueError(
+            "combine_cis_snvs: pass either phase_resolver or sample, not both.")
+    if phase_resolver is None and sample is None:
+        raise ValueError(
+            "combine_cis_snvs requires an explicit phase_resolver or sample.")
+
+    if phase_resolver is None:
+        if vc.has_sample_data() and sample not in vc.samples:
+            raise SampleNotFoundError(
+                "Sample %r not found. Available samples: %s" % (sample, vc.samples))
+        return VCFPhaseResolver(vc, sample), True
+    return phase_resolver, isinstance(phase_resolver, VCFPhaseResolver)
+
+
+def _collect_codon_buckets(
+        vc: VariantCollection,
+) -> tuple[
+    dict[Variant, dict[str, tuple[object, tuple]]],
+    dict[str, object],
+    dict[tuple[str, int], list[Variant]],
+] | None:
+    """Group combinable non-multiallelic SNVs by overlapping transcript codon."""
+    snvs = [v for v in vc if _is_combinable_snv(v)]
+    if len(snvs) < 2:
+        return None
+
+    # Skip same-position multi-allelic alternatives so they are never merged
+    # into synthetic MNVs or silently collapsed across alt alleles.
+    pos_counts: dict[tuple[str, int], int] = {}
+    for v in snvs:
+        key = (v.contig, v.start)
+        pos_counts[key] = pos_counts.get(key, 0) + 1
+    multiallelic_positions = {k for k, count in pos_counts.items() if count > 1}
+    eligible_snvs = [
+        v for v in snvs if (v.contig, v.start) not in multiallelic_positions
+    ]
+    if len(eligible_snvs) < 2:
+        return None
+
+    placements: dict[Variant, dict[str, tuple[object, tuple]]] = {}
+    transcripts_by_id: dict[str, object] = {}
+    codon_buckets: dict[tuple[str, int], list[Variant]] = {}
+
+    for v in eligible_snvs:
+        try:
+            overlapping = v.transcripts
+        except InvalidContigError:
+            continue
+        v_map: dict[str, tuple[object, tuple]] = {}
+        for t in overlapping:
+            if not getattr(t, "complete", False):
+                continue
+            placement = _transcript_codon_placement(t, v.start)
+            v_map[t.id] = (t, placement)
+            transcripts_by_id[t.id] = t
+            if placement[0] == "cds":
+                codon_buckets.setdefault((t.id, placement[2]), []).append(v)
+        placements[v] = v_map
+
+    return placements, transcripts_by_id, codon_buckets
+
+
+def _find_cis_codon_cliques(
+        t_id: str,
+        transcript: object,
+        bucket: list[Variant],
+        placements: dict[Variant, dict[str, tuple[object, tuple]]],
+        resolver,
+) -> tuple[set[frozenset[Variant]], set[Variant]]:
+    """Extract mutually in-cis same-exon SNV cliques for one transcript codon."""
+    proposed: set[frozenset[Variant]] = set()
+    declined: set[Variant] = set()
+
+    # Evaluate pairwise phase via the resolver (never raw PS alone).
+    n = len(bucket)
+    pair_cis: dict[tuple[int, int], bool | None] = {}
+    adj: list[list[int]] = [[] for _ in range(n)]
+    for i in range(n):
+        for j in range(i + 1, n):
+            ans = query_in_cis(resolver, bucket[i], bucket[j], transcript=transcript)
+            pair_cis[(i, j)] = ans
+            if ans is True:
+                adj[i].append(j)
+                adj[j].append(i)
+
+    visited = [False] * n
+    for start_idx in range(n):
+        if visited[start_idx]:
+            continue
+        stack = [start_idx]
+        comp_indices = []
+        while stack:
+            cur = stack.pop()
+            if visited[cur]:
+                continue
+            visited[cur] = True
+            comp_indices.append(cur)
+            for nxt in adj[cur]:
+                if not visited[nxt]:
+                    stack.append(nxt)
+        if len(comp_indices) < 2:
+            continue
+        comp_indices.sort()
+        comp_variants = [bucket[idx] for idx in comp_indices]
+
+        # Require an all-pairs cis clique (declines contradictory evidence
+        # and ambiguous 1/1 + 1|0 + 0|1 triangles).
+        is_clique = all(
+            pair_cis[(comp_indices[a_pos], comp_indices[b_pos])] is True
+            for a_pos in range(len(comp_indices))
+            for b_pos in range(a_pos + 1, len(comp_indices))
+        )
+        if not is_clique:
+            warnings.warn(
+                "combine_cis_snvs: declining %s on %s due to contradictory or "
+                "non-transitive cis/trans phase evidence."
+                % ([v.short_description for v in comp_variants], t_id),
+                stacklevel=3,
+            )
+            declined.update(comp_variants)
+            continue
+
+        if len(comp_variants) > 3 or len({v.start for v in comp_variants}) != len(comp_variants):
+            warnings.warn(
+                "combine_cis_snvs: declining %s on %s (expected 2-3 distinct positions)."
+                % ([v.short_description for v in comp_variants], t_id),
+                stacklevel=3,
+            )
+            declined.update(comp_variants)
+            continue
+
+        # Never absorb an intervening intron for a split codon crossing an
+        # exon-exon junction.
+        exon_indices = {placements[v][t_id][1][1] for v in comp_variants}
+        min_start = min(v.start for v in comp_variants)
+        max_start = max(v.start for v in comp_variants)
+        if len(exon_indices) != 1 or (max_start - min_start) > 2:
+            declined.update(comp_variants)
+            continue
+
+        proposed.add(frozenset(comp_variants))
+
+    return proposed, declined
+
+
+def _select_non_conflicting_groups(
+        proposed_groups: set[frozenset[Variant]],
+        declined_variants: set[Variant],
+) -> list[frozenset[Variant]]:
+    """Drop proposals containing declined variants or overlapping other transcripts' groups."""
+    variant_to_groups: dict[Variant, list[frozenset[Variant]]] = {}
+    for group in proposed_groups:
+        for v in group:
+            variant_to_groups.setdefault(v, []).append(group)
+
+    conflicting_groups: set[frozenset[Variant]] = set()
+    for group in proposed_groups:
+        if any(v in declined_variants for v in group):
+            conflicting_groups.add(group)
+            continue
+        if any(len(variant_to_groups[v]) > 1 for v in group):
+            conflicting_groups.add(group)
+
+    if conflicting_groups:
+        overlap_groups = [
+            g for g in conflicting_groups
+            if any(len(variant_to_groups[v]) > 1 for v in g)
+        ]
+        if overlap_groups:
+            warnings.warn(
+                "combine_cis_snvs: declining overlapping transcript codon groupings "
+                "(incompatible transcript interpretations); source SNVs preserved.",
+                stacklevel=3,
+            )
+
+    return [g for g in proposed_groups if g not in conflicting_groups]
+
+
+def _check_transcript_group_compatibility(
+        members: tuple[Variant, ...],
+        placements: dict[Variant, dict[str, tuple[object, tuple]]],
+) -> str | None:
+    """Return a conflict reason if any overlapping complete transcript disagrees on ``members``."""
+    overlapping_tids: set[str] = set()
+    for v in members:
+        overlapping_tids.update(placements.get(v, {}).keys())
+
+    for t_id in sorted(overlapping_tids):
+        t_places = [
+            placements.get(v, {}).get(t_id, (None, ("outside", None, None)))[1]
+            for v in members
+        ]
+        kinds = {p[0] for p in t_places}
+        if "cds" in kinds:
+            exons = {p[1] for p in t_places}
+            codons = {p[2] for p in t_places}
+            if kinds != {"cds"} or len(exons) != 1 or len(codons) != 1:
+                return (
+                    "transcript %s assigns incompatible CDS/codon placements %s"
+                    % (t_id, t_places)
+                )
+        else:
+            if len(kinds) != 1 or (kinds == {"utr"} and len({p[1] for p in t_places}) != 1):
+                return (
+                    "transcript %s splits %s across region/exon boundaries %s"
+                    % (t_id, [v.short_description for v in members], t_places)
+                )
+    return None
+
+
+def _emit_combined_collection(
+        vc: VariantCollection,
+        replacement: dict[Variant, tuple[Variant, dict[str, tuple[str | None, object]]]],
+) -> VariantCollection:
+    """Emit a new `VariantCollection` replacing source SNVs with combined MNVs."""
+    out_variants = []
+    emitted_combined: set[int] = set()
+    for variant in vc:
+        entry = replacement.get(variant)
+        if entry is None:
+            out_variants.append(variant)
+            continue
+        combined = entry[0]
+        if id(combined) in emitted_combined:
+            continue
+        emitted_combined.add(id(combined))
+        out_variants.append(combined)
+
+    out_metadata: dict[str, dict[Variant, object]] = {
+        path: {} for path in vc.source_to_metadata_dict
+    }
+    for path, by_variant in vc.source_to_metadata_dict.items():
+        out_by_variant = out_metadata[path]
+        for variant, meta in by_variant.items():
+            entry = replacement.get(variant)
+            if entry is None:
+                out_by_variant[variant] = meta
+            else:
+                combined, merged_gt_by_sample = entry
+                if combined not in out_by_variant:
+                    merged_meta = _merge_cis_snv_metadata(
+                        combined.source_variants, by_variant, merged_gt_by_sample)
+                    if merged_meta is not None:
+                        out_by_variant[combined] = merged_meta
+
+    return VariantCollection(
+        variants=out_variants,
+        sources=vc.sources,
+        source_to_metadata_dict=out_metadata,
+        spanning_deletion_records=vc.spanning_deletion_records,
+    )
+
+
 def combine_cis_snvs(
         vc: VariantCollection,
         phase_resolver=None,
@@ -377,172 +633,27 @@ def combine_cis_snvs(
         If ``sample`` is supplied and absent from ``vc.samples`` when sample
         data are present.
     """
-    if phase_resolver is not None and sample is not None:
-        raise ValueError(
-            "combine_cis_snvs: pass either phase_resolver or sample, not both.")
-    if phase_resolver is None and sample is None:
-        raise ValueError(
-            "combine_cis_snvs requires an explicit phase_resolver or sample.")
+    resolver, is_vcf_resolver = _resolve_phase_scope(vc, phase_resolver, sample)
 
-    if phase_resolver is None:
-        if vc.has_sample_data() and sample not in vc.samples:
-            raise SampleNotFoundError(
-                "Sample %r not found. Available samples: %s" % (sample, vc.samples))
-        resolver = VCFPhaseResolver(vc, sample)
-        is_vcf_resolver = True
-    else:
-        resolver = phase_resolver
-        is_vcf_resolver = isinstance(phase_resolver, VCFPhaseResolver)
-
-    snvs = [v for v in vc if _is_combinable_snv(v)]
-    if len(snvs) < 2:
+    collected = _collect_codon_buckets(vc)
+    if collected is None:
         return vc
-
-    # Skip same-position multi-allelic alternatives so they are never merged
-    # into synthetic MNVs or silently collapsed across alt alleles.
-    pos_counts: dict[tuple[str, int], int] = {}
-    for v in snvs:
-        key = (v.contig, v.start)
-        pos_counts[key] = pos_counts.get(key, 0) + 1
-    multiallelic_positions = {k for k, count in pos_counts.items() if count > 1}
-    eligible_snvs = [
-        v for v in snvs if (v.contig, v.start) not in multiallelic_positions
-    ]
-    if len(eligible_snvs) < 2:
-        return vc
-
-    placements: dict[Variant, dict[str, tuple[object, tuple]]] = {}
-    transcripts_by_id: dict[str, object] = {}
-    codon_buckets: dict[tuple[str, int], list[Variant]] = {}
-
-    for v in eligible_snvs:
-        try:
-            overlapping = v.transcripts
-        except InvalidContigError:
-            continue
-        v_map: dict[str, tuple[object, tuple]] = {}
-        for t in overlapping:
-            if not getattr(t, "complete", False):
-                continue
-            placement = _transcript_codon_placement(t, v.start)
-            v_map[t.id] = (t, placement)
-            transcripts_by_id[t.id] = t
-            if placement[0] == "cds":
-                codon_buckets.setdefault((t.id, placement[2]), []).append(v)
-        placements[v] = v_map
+    placements, transcripts_by_id, codon_buckets = collected
 
     proposed_groups: set[frozenset[Variant]] = set()
     declined_variants: set[Variant] = set()
-
     for (t_id, _codon_idx), bucket in codon_buckets.items():
         if len(bucket) < 2:
             continue
-        transcript = transcripts_by_id[t_id]
-        # Evaluate pairwise phase via the resolver (never raw PS alone).
-        n = len(bucket)
-        pair_cis: dict[tuple[int, int], bool | None] = {}
-        adj: list[list[int]] = [[] for _ in range(n)]
-        for i in range(n):
-            for j in range(i + 1, n):
-                ans = query_in_cis(resolver, bucket[i], bucket[j], transcript=transcript)
-                pair_cis[(i, j)] = ans
-                if ans is True:
-                    adj[i].append(j)
-                    adj[j].append(i)
-
-        visited = [False] * n
-        for start_idx in range(n):
-            if visited[start_idx]:
-                continue
-            stack = [start_idx]
-            comp_indices = []
-            while stack:
-                cur = stack.pop()
-                if visited[cur]:
-                    continue
-                visited[cur] = True
-                comp_indices.append(cur)
-                for nxt in adj[cur]:
-                    if not visited[nxt]:
-                        stack.append(nxt)
-            if len(comp_indices) < 2:
-                continue
-            comp_indices.sort()
-            comp_variants = [bucket[idx] for idx in comp_indices]
-
-            # Require an all-pairs cis clique (declines contradictory evidence
-            # and ambiguous 1/1 + 1|0 + 0|1 triangles).
-            is_clique = True
-            for a_pos in range(len(comp_indices)):
-                for b_pos in range(a_pos + 1, len(comp_indices)):
-                    i, j = comp_indices[a_pos], comp_indices[b_pos]
-                    if pair_cis[(i, j)] is not True:
-                        is_clique = False
-                        break
-                if not is_clique:
-                    break
-            if not is_clique:
-                warnings.warn(
-                    "combine_cis_snvs: declining %s on %s due to contradictory or "
-                    "non-transitive cis/trans phase evidence."
-                    % ([v.short_description for v in comp_variants], t_id),
-                    stacklevel=2,
-                )
-                declined_variants.update(comp_variants)
-                continue
-
-            if len(comp_variants) > 3 or len({v.start for v in comp_variants}) != len(comp_variants):
-                warnings.warn(
-                    "combine_cis_snvs: declining %s on %s (expected 2-3 distinct positions)."
-                    % ([v.short_description for v in comp_variants], t_id),
-                    stacklevel=2,
-                )
-                declined_variants.update(comp_variants)
-                continue
-
-            # Never absorb an intervening intron for a split codon crossing an
-            # exon-exon junction.
-            exon_indices = {placements[v][t_id][1][1] for v in comp_variants}
-            min_start = min(v.start for v in comp_variants)
-            max_start = max(v.start for v in comp_variants)
-            if len(exon_indices) != 1 or (max_start - min_start) > 2:
-                declined_variants.update(comp_variants)
-                continue
-
-            proposed_groups.add(frozenset(comp_variants))
+        groups, declined = _find_cis_codon_cliques(
+            t_id, transcripts_by_id[t_id], bucket, placements, resolver)
+        proposed_groups.update(groups)
+        declined_variants.update(declined)
 
     if not proposed_groups:
         return vc
 
-    # Drop any proposal containing a variant declined by any transcript, and
-    # drop any overlapping proposals (different transcripts grouping an SNV
-    # with different partners — never pick lexically first transcript).
-    variant_to_groups: dict[Variant, list[frozenset[Variant]]] = {}
-    for group in proposed_groups:
-        for v in group:
-            variant_to_groups.setdefault(v, []).append(group)
-
-    conflicting_groups: set[frozenset[Variant]] = set()
-    for group in proposed_groups:
-        if any(v in declined_variants for v in group):
-            conflicting_groups.add(group)
-            continue
-        if any(len(variant_to_groups[v]) > 1 for v in group):
-            conflicting_groups.add(group)
-
-    if conflicting_groups:
-        overlap_groups = [
-            g for g in conflicting_groups
-            if any(len(variant_to_groups[v]) > 1 for v in g)
-        ]
-        if overlap_groups:
-            warnings.warn(
-                "combine_cis_snvs: declining overlapping transcript codon groupings "
-                "(incompatible transcript interpretations); source SNVs preserved.",
-                stacklevel=2,
-            )
-
-    candidate_groups = [g for g in proposed_groups if g not in conflicting_groups]
+    candidate_groups = _select_non_conflicting_groups(proposed_groups, declined_variants)
 
     # Verify compatibility against ALL overlapping complete coding transcripts
     # (catches differing CDS reading frames even when only 2 SNVs are present,
@@ -550,33 +661,7 @@ def combine_cis_snvs(
     replacement: dict[Variant, tuple[Variant, dict[str, tuple[str | None, object]]]] = {}
     for group in sorted(candidate_groups, key=lambda g: min(v.start for v in g)):
         members = tuple(sorted(group, key=lambda v: v.start))
-        overlapping_tids: set[str] = set()
-        for v in members:
-            overlapping_tids.update(placements.get(v, {}).keys())
-
-        transcript_conflict = None
-        for t_id in sorted(overlapping_tids):
-            t_places = [
-                placements.get(v, {}).get(t_id, (None, ("outside", None, None)))[1]
-                for v in members
-            ]
-            kinds = {p[0] for p in t_places}
-            if "cds" in kinds:
-                exons = {p[1] for p in t_places}
-                codons = {p[2] for p in t_places}
-                if kinds != {"cds"} or len(exons) != 1 or len(codons) != 1:
-                    transcript_conflict = (
-                        "transcript %s assigns incompatible CDS/codon placements %s"
-                        % (t_id, t_places)
-                    )
-                    break
-            else:
-                if len(kinds) != 1 or (kinds == {"utr"} and len({p[1] for p in t_places}) != 1):
-                    transcript_conflict = (
-                        "transcript %s splits %s across region/exon boundaries %s"
-                        % (t_id, [v.short_description for v in members], t_places)
-                    )
-                    break
+        transcript_conflict = _check_transcript_group_compatibility(members, placements)
         if transcript_conflict is not None:
             warnings.warn(
                 "combine_cis_snvs: declining %s because %s."
@@ -604,40 +689,5 @@ def combine_cis_snvs(
     if not replacement:
         return vc
 
-    out_variants = []
-    emitted_combined: set[int] = set()
-    for variant in vc:
-        entry = replacement.get(variant)
-        if entry is None:
-            out_variants.append(variant)
-            continue
-        combined = entry[0]
-        if id(combined) in emitted_combined:
-            continue
-        emitted_combined.add(id(combined))
-        out_variants.append(combined)
-
-    out_metadata: dict[str, dict[Variant, object]] = {
-        path: {} for path in vc.source_to_metadata_dict
-    }
-    for path, by_variant in vc.source_to_metadata_dict.items():
-        out_by_variant = out_metadata[path]
-        for variant, meta in by_variant.items():
-            entry = replacement.get(variant)
-            if entry is None:
-                out_by_variant[variant] = meta
-            else:
-                combined, merged_gt_by_sample = entry
-                if combined not in out_by_variant:
-                    merged_meta = _merge_cis_snv_metadata(
-                        combined.source_variants, by_variant, merged_gt_by_sample)
-                    if merged_meta is not None:
-                        out_by_variant[combined] = merged_meta
-
-    return VariantCollection(
-        variants=out_variants,
-        sources=vc.sources,
-        source_to_metadata_dict=out_metadata,
-        spanning_deletion_records=vc.spanning_deletion_records,
-    )
+    return _emit_combined_collection(vc, replacement)
 

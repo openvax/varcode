@@ -10,6 +10,8 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+"""Generic grouping helper utilities shared across Varcode collections."""
+
 from collections import defaultdict
 
 

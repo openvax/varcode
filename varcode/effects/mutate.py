@@ -10,6 +10,8 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+"""Low-level sequence insertion, deletion, and substitution string helpers."""
+
 
 def insert_before(sequence, offset, new_residues):
     """Mutate the given sequence by inserting the string `new_residues` before

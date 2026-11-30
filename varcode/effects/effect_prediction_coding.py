@@ -10,6 +10,8 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+"""Dispatch coding-sequence edits to in-frame or frameshift protein effect predictors."""
+
 from ..errors import ReferenceMismatchError
 from .effect_prediction_coding_frameshift import predict_frameshift_coding_effect
 from .effect_prediction_coding_in_frame import predict_in_frame_coding_effect

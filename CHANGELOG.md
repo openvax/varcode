@@ -1,5 +1,18 @@
 # Change Log
 
+## v13.6.1
+
+- Decomposed long internal functions in `varcode.vcf`, `varcode.effects.classify`,
+  `varcode.effects.effect_prediction_coding_in_frame`, and
+  `varcode.transforms.cis_snvs` into focused helpers for readability and
+  maintainability.
+- Removed the unused internal module `varcode.cli.version_info`, narrowed
+  broad exception handlers where safe, and cleaned stale TODO comments.
+- Added NumPy-style docstrings across core classes and previously undocumented
+  modules.
+- Finalized parallel Coveralls uploads in `.github/workflows/tests.yml` with a
+  non-blocking `coveralls-finish` job.
+
 ## v13.6.0
 
 ### Discoverable exon-level splice events and dual rankings (#794, Wave 2)

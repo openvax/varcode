@@ -10,6 +10,8 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+"""Reference genome name normalization, UCSC/Ensembl mapping, and genome inference."""
+
 from __future__ import annotations
 
 import os
@@ -114,10 +116,6 @@ ucsc_to_ensembl_reference_names = {
     # zebrafish
     "danRer11": "GRCz11",
     "danRer10": "GRCz10",
-
-    # TODO: add cow to PyEnsembl
-    #    "bosTau9": "ARS-UCD1.2",
-    #    "bosTau8": "UMD3.1",
 
     # pig. susScr2 (Sscrofa9.2) is left out: PyEnsembl doesn't register it.
     "susScr11": "Sscrofa11.1",

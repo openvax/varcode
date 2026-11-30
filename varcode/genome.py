@@ -25,6 +25,7 @@ that calls ``genome.transcripts_at_locus(...)``,
 Tracked in openvax/varcode#372 and #488.
 """
 
+import logging
 import os
 import warnings
 from typing import Any, Optional
@@ -45,6 +46,8 @@ from .genome_sequence import (
 from .pinned_references import (
     find_pinned_name, is_pinned_assembly, names_rcrs, pinned_name, pinned_spellings)
 from .reference import infer_genome
+
+logger = logging.getLogger(__name__)
 
 
 class Genome(Serializable):
@@ -512,8 +515,15 @@ def _fasta_mitochondrion_lengths(fasta: Any, names: list) -> dict:
         if name.upper() in ("M", "CHRM"):
             try:
                 lengths[name] = len(fasta[name])
-            except Exception:
-                pass
+            except Exception as exc:
+                # pyfaidx's FetchError/FastaIndexingError inherit from
+                # Exception (not OSError), and custom FASTA wrappers may raise
+                # arbitrary errors when probing mitochondrial lengths.
+                logger.debug(
+                    "Could not read length of mitochondrial contig %r from FASTA: %s",
+                    name,
+                    exc,
+                )
     return lengths
 
 

@@ -10,6 +10,8 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+"""String prefix/suffix trimming utilities for normalizing allele and residue diffs."""
+
 
 def trim_shared_prefix(ref, alt):
     """
