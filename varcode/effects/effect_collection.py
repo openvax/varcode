@@ -458,13 +458,19 @@ class EffectCollection(Collection):
             include_archive: bool = False,
             *,
             deletion_notation: Literal["sequence", "range"] = "sequence",
+            include_summary: bool = False,
     ) -> pd.DataFrame:
         """Build a summary; optionally retain full graphs in ``effect_json``.
 
         ``deletion_notation="range"`` renders protein deletion labels using
         endpoint positions instead of the default full deleted sequence.
+        ``include_summary=True`` appends compact uncertainty-aware columns
+        (``effect_compact``, ``uncertainty``, ``feature_context``,
+        ``n_alternatives``, ``evidence_tier``, ``so_consequence``) without
+        altering the default column schema.
         See :meth:`MutationEffect.format_short_description`.
         """
+        from ..effect_summary import summarize_effect
         from ..splice_outcomes import SpliceOutcomeSet
         from .effect_classes import StartLoss
 
@@ -481,6 +487,14 @@ class EffectCollection(Collection):
             "ref_codon", "alt_codon", "ref_codon_offset", "alt_codon_offset",
             "codon_change_status", "alt_codon_amino_acid",
         ) if any(isinstance(e, StartLoss) for e in self) else ()
+        summary_columns = (
+            "effect_compact",
+            "uncertainty",
+            "feature_context",
+            "n_alternatives",
+            "evidence_tier",
+            "so_consequence",
+        ) if include_summary else ()
         # list of properties to extract from Variant objects if they're
         # not None
         variant_properties = [
@@ -522,17 +536,53 @@ class EffectCollection(Collection):
                 row['orf_id'] = annotation.orf_id
                 row['orf_source'] = annotation.record.source
                 row['orf_unresolved_reason'] = annotation.unresolved_reason
+            if include_summary:
+                summary = summarize_effect(effect)
+                row['effect_compact'] = summary.format("compact")
+                row['uncertainty'] = ",".join(summary.uncertainty_axes)
+                row['feature_context'] = summary.feature_context.short_label
+                row['n_alternatives'] = max(0, summary.total_outcomes - 1)
+                row['evidence_tier'] = summary.evidence.tier
+                row['so_consequence'] = summary.feature_context.so_consequence
             return row
         # Always emit the same column set even for empty collections so
         # CSV round-trip doesn't have to special-case len == 0.
         frame = pd.DataFrame.from_records(
             [row_from_effect(effect) for effect in self],
             columns=(self._DATAFRAME_COLUMNS + structural_columns + orf_columns
-                     + splice_columns + start_loss_columns + discovery_columns),
+                     + splice_columns + start_loss_columns + discovery_columns
+                     + summary_columns),
         )
         if include_archive and (self.orf_annotations or start_loss_columns or discovery_columns):
             frame["effect_json"] = [effect.to_json() for effect in self]
         return frame
+
+    def with_uncertainty(self, axis: str | None = None) -> Self:
+        """Select effects carrying uncertainty (or a specific uncertainty axis).
+
+        Parameters
+        ----------
+        axis : str or None, optional
+            When ``None`` (default), keep effects with any non-empty
+            :attr:`MutationEffect.uncertainty_axes`. When supplied (e.g.
+            ``"splicing"``, ``"phasing"``, ``"structural"``, ``"capped"``),
+            keep only effects whose ``uncertainty_axes`` include ``axis``.
+        """
+        if axis is None:
+            return self.filter(lambda e: bool(e.uncertainty_axes))
+        return self.filter(lambda e: axis in e.uncertainty_axes)
+
+    def summary(self, *, max_rows: int = 50) -> str:
+        """Render a compact multi-row summary table highlighting uncertainty and evidence."""
+        from ..effect_summary import summarize_effect_collection
+
+        return summarize_effect_collection(self, max_rows=max_rows)
+
+    def _repr_html_(self) -> str:
+        """Jupyter notebook HTML table summarizing effects and uncertainty flags."""
+        from ..effect_summary import render_effect_collection_html
+
+        return render_effect_collection_html(self)
 
     def to_csv(
             self,
