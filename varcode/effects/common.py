@@ -10,6 +10,8 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+"""Shared deprecation warning and deletion-notation validation helpers for effects."""
+
 
 import contextlib
 import os

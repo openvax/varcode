@@ -481,6 +481,25 @@ class PrematureStop(KnownAminoAcidChange):
 
 
 class StopLoss(KnownAminoAcidChange):
+    """Mutation that disrupts the stop codon and extends translation into the 3' UTR.
+
+    Parameters
+    ----------
+    variant : Variant
+        Variant causing loss of the stop codon.
+    transcript : Transcript
+        Affected coding transcript.
+    aa_ref : str
+        Reference C-terminal amino acids replaced immediately before the stop
+        codon (excluding ``"*"``).
+    aa_alt : str
+        Non-empty alternate amino acid sequence translated through the lost
+        stop codon into the 3' UTR.
+    original_protein_sequence : str or None, optional
+        Pre-somatic baseline protein sequence when comparing against a
+        germline-modified baseline.
+    """
+
     def __init__(
             self,
             variant,
@@ -522,6 +541,29 @@ class StopLoss(KnownAminoAcidChange):
 
 
 class FrameShift(KnownAminoAcidChange):
+    """Out-of-frame coding mutation that shifts downstream translation.
+
+    Preserves the reference protein prefix up to ``aa_mutation_start_offset``
+    and replaces the remaining sequence with the translated frameshifted tail
+    (``shifted_sequence``).
+
+    Parameters
+    ----------
+    variant : Variant
+        Variant causing the reading-frame shift.
+    transcript : Transcript
+        Affected coding transcript.
+    aa_mutation_start_offset : int
+        Zero-based amino acid index of the first residue differing from the
+        reference protein.
+    shifted_sequence : str
+        Novel amino acid tail translated in the shifted reading frame up to
+        the next stop codon.
+    original_protein_sequence : str or None, optional
+        Pre-somatic baseline protein sequence when comparing against a
+        germline-modified baseline.
+    """
+
     def __init__(
             self,
             variant,
@@ -532,7 +574,7 @@ class FrameShift(KnownAminoAcidChange):
         """Frameshift mutation preserves all the amino acids up to
         aa_mutation_start_offset and then replaces the rest of the protein with
         new (frameshifted) sequence. Unlike an insertion, where we denote with
-        aa_ref as the chracter before the variant sequence, a frameshift starts
+        aa_ref as the character before the variant sequence, a frameshift starts
         at aa_ref.
 
         ``original_protein_sequence`` is the patient baseline when supplied.

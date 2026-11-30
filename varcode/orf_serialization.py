@@ -95,6 +95,20 @@ class ReferenceTranscriptSnapshot(Serializable):
 
     @classmethod
     def capture(cls, transcript):
+        """Snapshot a transcript's sequences, exons, gene, and genome metadata.
+
+        Parameters
+        ----------
+        transcript : Transcript or SourceRNA
+            Reference transcript to archive. ``SourceRNA`` instances are
+            already self-contained and are returned unchanged.
+
+        Returns
+        -------
+        ReferenceTranscriptSnapshot or SourceRNA
+            Serializable snapshot preserving codon coordinates, exons, gene
+            boundaries, and genome context without requiring a live Ensembl DB.
+        """
         from orfdata import SourceRNA
         if isinstance(transcript, SourceRNA):
             return transcript

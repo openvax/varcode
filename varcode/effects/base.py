@@ -441,6 +441,20 @@ class Intragenic(MutationEffect):
 
 
 class TranscriptMutationEffect(Intragenic):
+    """Base class for mutation effects associated with a specific transcript.
+
+    Extends :class:`Intragenic` by binding a transcript object (and lazily
+    resolving its parent :attr:`gene`), supporting haplotype context
+    serialization when multiple cis variants are annotated together.
+
+    Parameters
+    ----------
+    variant : Variant
+        Variant whose consequence is being represented.
+    transcript : Transcript
+        Transcript affected by ``variant``.
+    """
+
     _haplotype_fields = (
         "variants", "phase_source", "annotator", "annotator_version",
         "observed_mutant_transcripts")

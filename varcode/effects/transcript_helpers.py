@@ -10,6 +10,8 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+"""Transcript coordinate, CDS completeness, and polyadenylation helper functions."""
+
 
 def interval_offset_on_transcript(start, end, transcript):
     """

@@ -10,6 +10,8 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+"""Command-line interface package for Varcode."""
+
 from .variant_args import (
     add_variant_args,
     make_variants_parser,

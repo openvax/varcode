@@ -10,6 +10,8 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+"""Severity ranking and priority heuristics for selecting representative mutation effects."""
+
 from .effect_classes import (
     MutationEffect,
     AlternateStartCodon,

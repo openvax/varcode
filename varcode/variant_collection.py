@@ -10,6 +10,8 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+"""Immutable, metadata-preserving collection of genomic variants (:class:`VariantCollection`)."""
+
 from __future__ import annotations
 
 from collections import OrderedDict
@@ -164,6 +166,15 @@ def _combine_spanning_deletion_records(
 
 
 class VariantCollection(Collection):
+    """Ordered collection of :class:`~varcode.Variant` objects with source metadata.
+
+    Supports set-like operations, gene and transcript grouping, expression and
+    zygosity filtering, CSV/JSON serialization, and batch effect prediction via
+    :meth:`effects`. Per-source VCF/MAF metadata (including sample genotypes
+    and ``*`` spanning-deletion provenance) is carried across filtering and
+    combination operations.
+    """
+
     def __init__(
             self,
             variants,
@@ -499,6 +510,13 @@ class VariantCollection(Collection):
         }
 
     def detailed_string(self) -> str:
+        """Format a multi-line summary of all variants grouped by overlapping gene.
+
+        Returns
+        -------
+        str
+            Human-readable summary header followed by per-gene variant listings.
+        """
         lines = []
         gene_groups = self.groupby_gene_id()
         for gene_id, variant_group in sorted(gene_groups.items()):
@@ -1061,5 +1079,13 @@ class VariantCollection(Collection):
     # ------------------------------------------------------------------
 
     def clone_without_ucsc_data(self) -> Self:
+        """Return a copy of this collection with UCSC reference metadata stripped.
+
+        Returns
+        -------
+        VariantCollection
+            New collection whose variants drop UCSC-specific origin tracking
+            while preserving normalized Ensembl coordinates and alleles.
+        """
         variants = [v.clone_without_ucsc_data() for v in self]
         return self.clone_with_new_elements(variants)

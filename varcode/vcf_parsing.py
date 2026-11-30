@@ -223,6 +223,23 @@ class VCFHeader:
 
     @classmethod
     def from_lines(cls, lines: Iterable[str]) -> "VCFHeader":
+        """Parse VCF header metadata, field declarations, and sample names.
+
+        Reads ``##INFO``, ``##FORMAT``, and generic ``##key=value`` lines up
+        through the ``#CHROM`` column-header row and stops once column headers
+        are consumed.
+
+        Parameters
+        ----------
+        lines : iterable of str
+            Lines from the beginning of a VCF file.
+
+        Returns
+        -------
+        VCFHeader
+            Populated header object with ``info_fields``, ``format_fields``,
+            ``metadata``, and ``samples``.
+        """
         h = cls()
         for line in lines:
             line = line.rstrip("\n").rstrip("\r")

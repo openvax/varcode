@@ -119,6 +119,32 @@ class ExtraORFInput:
 
     def effects(self, variant, *, raise_on_error=True, germline=None,
                 phase_resolver=None, rna_resolver=None, transcript_filter=None):
+        """Predict mutation effects of ``variant`` across overlapping extra ORFs.
+
+        Parameters
+        ----------
+        variant : Variant
+            Variant to annotate against bound or catalogued extra ORFs.
+        raise_on_error : bool, default True
+            If True, propagate reference-binding or annotation errors; if
+            False, capture them as :class:`~varcode.effects.Failure` effects
+            with ``orf_annotation.unresolved_reason`` populated.
+        germline : VariantCollection or iterable of Variant, optional
+            Germline variants used for baseline haplotype composition.
+        phase_resolver : PhaseResolver, optional
+            Resolver establishing cis/trans phasing for germline composition.
+        rna_resolver : RNAResolver, optional
+            Resolver supplying RNA-observed transcript evidence.
+        transcript_filter : callable, optional
+            Predicate ``(transcript) -> bool`` restricting which parent
+            transcripts are evaluated.
+
+        Returns
+        -------
+        list[MutationEffect]
+            Annotated effects (or :class:`~varcode.effects.Failure` objects
+            when ``raise_on_error=False``), each carrying ``orf_annotation``.
+        """
         self.validate(variant.genome)
         if self._index is None:
             if self.catalog is not None:

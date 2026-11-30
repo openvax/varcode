@@ -10,6 +10,8 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+"""IUPAC nucleotide sets, validation, normalization, and reverse-complement helpers."""
+
 import math
 
 # include all pseudonucleotides encoding repeats and uncertain bases
