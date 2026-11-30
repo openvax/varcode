@@ -303,7 +303,7 @@ def _build_combined_mnv(members):
 
 
 def _resolve_phase_scope(vc: VariantCollection, phase_resolver, sample: str | None):
-    """Validate and resolve the phase scope for :func:`combine_cis_snvs`."""
+    """Validate and resolve the phase scope for `combine_cis_snvs()`."""
     if phase_resolver is not None and sample is not None:
         raise ValueError(
             "combine_cis_snvs: pass either phase_resolver or sample, not both.")
@@ -519,7 +519,7 @@ def _emit_combined_collection(
         vc: VariantCollection,
         replacement: dict[Variant, tuple[Variant, dict[str, tuple[str | None, object]]]],
 ) -> VariantCollection:
-    """Emit a new :class:`VariantCollection` replacing source SNVs with combined MNVs."""
+    """Emit a new `VariantCollection` replacing source SNVs with combined MNVs."""
     out_variants = []
     emitted_combined: set[int] = set()
     for variant in vc:

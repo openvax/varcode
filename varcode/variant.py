@@ -10,7 +10,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""Genomic point and indel variant representation (:class:`Variant`)."""
+"""Genomic point and indel variant representation (`Variant`)."""
 
 from __future__ import annotations
 
@@ -53,7 +53,7 @@ class Variant(Serializable):
 
     Provides transcript and gene overlap queries, variant-type predicates,
     HGVS-style descriptions, and transcript effect prediction via
-    :meth:`effects` and :meth:`effect_on_transcript`.
+    `effects()` and `effect_on_transcript()`.
     """
 
     contig: str

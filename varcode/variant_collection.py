@@ -10,7 +10,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""Immutable, metadata-preserving collection of genomic variants (:class:`VariantCollection`)."""
+"""Immutable, metadata-preserving collection of genomic variants (`VariantCollection`)."""
 
 from __future__ import annotations
 
@@ -166,12 +166,12 @@ def _combine_spanning_deletion_records(
 
 
 class VariantCollection(Collection):
-    """Ordered collection of :class:`~varcode.Variant` objects with source metadata.
+    """Ordered collection of `Variant` objects with source metadata.
 
     Supports set-like operations, gene and transcript grouping, expression and
     zygosity filtering, CSV/JSON serialization, and batch effect prediction via
-    :meth:`effects`. Per-source VCF/MAF metadata (including sample genotypes
-    and ``*`` spanning-deletion provenance) is carried across filtering and
+    `effects()`. Per-source VCF/MAF metadata (including sample genotypes
+    and `*` spanning-deletion provenance) is carried across filtering and
     combination operations.
     """
 

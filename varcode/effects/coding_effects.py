@@ -543,9 +543,10 @@ class StopLoss(KnownAminoAcidChange):
 class FrameShift(KnownAminoAcidChange):
     """Out-of-frame coding mutation that shifts downstream translation.
 
-    Preserves the reference protein prefix up to ``aa_mutation_start_offset``
+    Preserves the reference protein prefix up to `aa_mutation_start_offset`
     and replaces the remaining sequence with the translated frameshifted tail
-    (``shifted_sequence``).
+    (`shifted_sequence`). Unlike an insertion, where `aa_ref` denotes the
+    character before the inserted sequence, a frameshift starts at `aa_ref`.
 
     Parameters
     ----------
@@ -571,14 +572,6 @@ class FrameShift(KnownAminoAcidChange):
             aa_mutation_start_offset,
             shifted_sequence,
             original_protein_sequence: str | None = None):
-        """Frameshift mutation preserves all the amino acids up to
-        aa_mutation_start_offset and then replaces the rest of the protein with
-        new (frameshifted) sequence. Unlike an insertion, where we denote with
-        aa_ref as the character before the variant sequence, a frameshift starts
-        at aa_ref.
-
-        ``original_protein_sequence`` is the patient baseline when supplied.
-        """
         if original_protein_sequence is not None:
             self._original_protein_sequence = original_protein_sequence
         protein = (original_protein_sequence if original_protein_sequence is not None

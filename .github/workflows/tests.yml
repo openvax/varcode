@@ -121,8 +121,9 @@ jobs:
 
   coveralls-finish:
     needs: build
-    if: always()
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
+    continue-on-error: true
     steps:
       - name: Finalize Coveralls
         uses: coverallsapp/github-action@v2.3.6

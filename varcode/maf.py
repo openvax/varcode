@@ -10,7 +10,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""TCGA Mutation Annotation Format (MAF) loader returning :class:`~varcode.VariantCollection`."""
+"""TCGA Mutation Annotation Format (MAF) loader returning `VariantCollection`."""
 
 from __future__ import annotations
 

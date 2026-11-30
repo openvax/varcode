@@ -515,7 +515,10 @@ def _fasta_mitochondrion_lengths(fasta: Any, names: list) -> dict:
         if name.upper() in ("M", "CHRM"):
             try:
                 lengths[name] = len(fasta[name])
-            except (KeyError, TypeError, ValueError, OSError) as exc:
+            except Exception as exc:
+                # pyfaidx's FetchError/FastaIndexingError inherit from
+                # Exception (not OSError), and custom FASTA wrappers may raise
+                # arbitrary errors when probing mitochondrial lengths.
                 logger.debug(
                     "Could not read length of mitochondrial contig %r from FASTA: %s",
                     name,

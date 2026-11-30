@@ -372,9 +372,6 @@ class EffectCollection(Collection):
         """
         return top_priority_effect(self.elements)
 
-    # Note: the per-key top-priority helpers below mirror the corresponding
-    # groupby_* methods on this collection.
-
     def top_priority_effect_per_variant(self) -> OrderedDict[Variant, MutationEffect]:
         """Highest priority effect for each unique variant"""
         return OrderedDict(

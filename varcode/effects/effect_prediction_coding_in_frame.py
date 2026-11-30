@@ -111,12 +111,18 @@ def _apply_three_prime_shift(
     """Apply the HGVS 3'-rule to ambiguous in-frame deletions and insertions.
 
     When deleted or inserted residues can slide C-terminally along a repeat run
-    without changing the mutant protein, shift ``aa_mutation_start_offset`` and
-    rotate ``aa_ref``/``aa_alt`` to the most 3' equivalent representation
+    without changing the mutant protein, shift `aa_mutation_start_offset` and
+    rotate `aa_ref`/`aa_alt` to the most 3' equivalent representation
     (#321, #538).
     """
     n_aa_ref = len(aa_ref)
     n_aa_alt = len(aa_alt)
+    # HGVS 3'-rule for ambiguous in-frame deletions: when the deleted
+    # residues can slide forward (i.e. the residue immediately after
+    # the deletion equals the first deleted residue), report the most
+    # 3' (C-terminal) equivalent representation. Example: deleting one
+    # L from PLLL (L residues at positions 100–102) is canonically
+    # p.L102del, not p.L100del. Closes #321.
     if n_aa_ref > 0 and n_aa_alt == 0:
         while (aa_mutation_start_offset + n_aa_ref < len(protein_seq)
                 and protein_seq[aa_mutation_start_offset]
@@ -125,6 +131,10 @@ def _apply_three_prime_shift(
         aa_ref = protein_seq[
             aa_mutation_start_offset:
             aa_mutation_start_offset + n_aa_ref]
+    # The same rule for in-frame insertions: while the next reference
+    # residue equals the first inserted one, the insertion can slide one
+    # residue C-terminal with its residues rotated. Example: inserting AA
+    # after M1 of MAAAAAAAT is canonically p.8insAA. Closes #538.
     elif n_aa_ref == 0 and n_aa_alt > 0 and not mutant_codons_contain_stop:
         while (aa_mutation_start_offset < len(protein_seq)
                 and protein_seq[aa_mutation_start_offset] == aa_alt[0]):
@@ -201,9 +211,22 @@ def _classify_in_frame_residue_change(
             aa_ref=aa_ref,
             aa_alt=aa_alt)
     if n_aa_alt == 0:
-        # Note: a stop-disrupting deletion on a transcript with no 3' UTR has
-        # no predictable readthrough sequence and is reported as a C-terminal
-        # Deletion rather than a StopLoss with empty aa_alt (#394).
+        # A mutation can disrupt the original stop codon (so
+        # using_three_prime_utr is True) yet add no new amino acids when the
+        # transcript has no 3' UTR sequence to translate into — e.g. MAPK3-006
+        # / ENST00000395199, whose three_prime_utr_sequence is "". With no
+        # readthrough sequence we can't predict an extended protein, so the
+        # honest classification is an in-frame deletion of the C-terminal
+        # residues rather than a StopLoss with an empty aa_alt (which the
+        # StopLoss constructor rejects). Closes #394; the earlier #246 fix
+        # only covered transcripts with a non-empty 3' UTR.
+        #
+        # This is a deliberate choice over a dedicated StopLossDeletion class:
+        # the readthrough peptide is unknowable here, so a Deletion carries
+        # all the predictable consequence. The trade-off is that it ranks at
+        # in-frame-deletion priority rather than stop-loss priority; in
+        # practice a sibling transcript with a real 3' UTR surfaces the
+        # StopLoss for top_priority_effect. See #394 discussion.
         return Deletion(
             variant,
             transcript,

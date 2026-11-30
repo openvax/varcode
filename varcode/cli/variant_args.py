@@ -213,18 +213,18 @@ def download_and_install_reference_data(variant_collections):
 
 
 def variant_collection_from_args(args, required=True):
-    """Build a :class:`~varcode.VariantCollection` from parsed CLI arguments.
+    """Build a `VariantCollection` from parsed CLI arguments.
 
-    Loads and combines variants from ``--vcf``, ``--maf``, ``--variant``, and
-    ``--json-variants`` inputs, optionally attaching ``--genome-fasta``.
+    Loads and combines variants from `--vcf`, `--maf`, `--variant`, and
+    `--json-variants` inputs, optionally attaching `--genome-fasta`.
 
     Parameters
     ----------
     args : argparse.Namespace
         Parsed CLI namespace produced by a parser configured with
-        :func:`add_variant_args`.
+        `add_variant_args()`.
     required : bool, default True
-        If True, raise ``ValueError`` when no variant sources are specified.
+        If True, raise `ValueError` when no variant sources are specified.
 
     Returns
     -------

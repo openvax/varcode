@@ -76,7 +76,7 @@ def attach_transcript_models(
     return effect
 
 
-def _pure_insertion_offset(mutant_transcript, baseline_transcript):
+def _pure_insertion_offset(*, mutant_transcript, baseline_transcript):
     """Locate a pure cDNA insertion from edits or the actual paired products."""
     if mutant_transcript is None:
         return None
@@ -103,7 +103,7 @@ def _pure_insertion_offset(mutant_transcript, baseline_transcript):
     return None
 
 
-def _same_mapped_stop(baseline, mutant, ref_protein, mut_protein):
+def _same_mapped_stop(*, baseline, mutant, ref_protein, mut_protein):
     """Whether both products terminate at the same retained reference codon."""
     stops = []
     for model, protein in ((baseline, ref_protein), (mutant, mut_protein)):
@@ -119,8 +119,8 @@ def _same_mapped_stop(baseline, mutant, ref_protein, mut_protein):
     return stops[0] == stops[1]
 
 
-def _classify_start_loss(variant, transcript, mutant_transcript, baseline_transcript):
-    """Build a :class:`StartLoss` effect, preserving baseline start-codon context."""
+def _classify_start_loss(*, variant, transcript, mutant_transcript, baseline_transcript):
+    """Build a `StartLoss` effect, preserving baseline start-codon context."""
     reference = {}
     if baseline_transcript is not None:
         from .start_loss import start_loss_details
@@ -136,6 +136,7 @@ def _classify_start_loss(variant, transcript, mutant_transcript, baseline_transc
 
 
 def _classify_frameshift(
+        *,
         variant,
         transcript,
         ref_protein,
@@ -190,7 +191,8 @@ def _classify_frameshift(
     )
 
 
-def _translation_ran_off_end(transcript, mut_protein, mutant_transcript, coding_start, stop_observed):
+def _translation_ran_off_end(
+        *, transcript, mut_protein, mutant_transcript, coding_start, stop_observed):
     """Return True if translation reached the end of available cDNA without a stop codon."""
     if stop_observed is False:
         return True
@@ -205,6 +207,7 @@ def _translation_ran_off_end(transcript, mut_protein, mutant_transcript, coding_
 
 
 def _classify_premature_stop(
+        *,
         variant,
         transcript,
         ref_protein,
@@ -214,13 +217,16 @@ def _classify_premature_stop(
         mutant_transcript,
         baseline_transcript,
         coding_start):
-    """Build a :class:`PrematureStop`, preserving codon-aligned insertion ``aa_ref`` semantics."""
+    """Build a `PrematureStop`, preserving codon-aligned insertion `aa_ref` semantics."""
     aa_ref = ref_protein[aa_offset] if aa_offset < len(ref_protein) else ref_delta
     # Whole-protein trimming can't distinguish a codon-aligned insertion that
     # introduces an early stop from a substitution of the next reference residue
     # followed by truncation. Use edit provenance when available so pure
     # insertions keep aa_ref="" (matching historical #174/#175 behavior).
-    insertion_offset = _pure_insertion_offset(mutant_transcript, baseline_transcript)
+    insertion_offset = _pure_insertion_offset(
+        mutant_transcript=mutant_transcript,
+        baseline_transcript=baseline_transcript,
+    )
     if insertion_offset is not None:
         cds_start = min(transcript.start_codon_spliced_offsets) if coding_start is None else coding_start
         if insertion_offset >= cds_start and (insertion_offset - cds_start) % 3 == 0:
@@ -236,20 +242,19 @@ def _classify_premature_stop(
 
 
 def _classify_in_frame_diff(
+        *,
         variant,
         transcript,
         ref_protein,
         mut_protein,
-        ref_delta,
-        alt_delta,
-        prefix,
-        suffix,
         mutant_transcript,
         baseline_transcript,
         stop_complete,
         coding_start,
         stop_observed):
     """Classify an in-frame protein diff into PrematureStop, StopLoss, Silent, or indel/sub."""
+    ref_delta, alt_delta, prefix, suffix = trim_shared_flanking_strings(
+        ref_protein, mut_protein)
     aa_offset = len(prefix)
     n_ref = len(ref_delta)
     n_alt = len(alt_delta)
@@ -258,22 +263,40 @@ def _classify_in_frame_diff(
     # PrematureStop if translation actually encountered a stop codon rather
     # than running off the end of a transcript lacking a 3' UTR (#394).
     mutant_translation_ran_off_end = _translation_ran_off_end(
-        transcript, mut_protein, mutant_transcript, coding_start, stop_observed)
+        transcript=transcript,
+        mut_protein=mut_protein,
+        mutant_transcript=mutant_transcript,
+        coding_start=coding_start,
+        stop_observed=stop_observed,
+    )
 
     if (len(mut_protein) < len(ref_protein)
             and aa_offset + n_alt == len(mut_protein)
             and not mutant_translation_ran_off_end
-            and not _same_mapped_stop(baseline_transcript, mutant_transcript,
-                                      ref_protein, mut_protein)):
+            and not _same_mapped_stop(
+                baseline=baseline_transcript,
+                mutant=mutant_transcript,
+                ref_protein=ref_protein,
+                mut_protein=mut_protein)):
         return _classify_premature_stop(
-            variant, transcript, ref_protein, aa_offset, ref_delta, alt_delta,
-            mutant_transcript, baseline_transcript, coding_start)
+            variant=variant,
+            transcript=transcript,
+            ref_protein=ref_protein,
+            aa_offset=aa_offset,
+            ref_delta=ref_delta,
+            alt_delta=alt_delta,
+            mutant_transcript=mutant_transcript,
+            baseline_transcript=baseline_transcript,
+            coding_start=coding_start,
+        )
 
     # Stop loss: mutant protein longer than reference, extending past the
     # original stop. Distinguish stop-codon mutation (StopLoss) from a pure
     # in-frame insertion before the stop (Insertion) via cDNA provenance (#319).
     is_cdna_pure_insertion = _pure_insertion_offset(
-        mutant_transcript, baseline_transcript) is not None
+        mutant_transcript=mutant_transcript,
+        baseline_transcript=baseline_transcript,
+    ) is not None
     if (stop_complete and len(mut_protein) > len(ref_protein)
             and aa_offset + n_ref >= len(ref_protein)
             and (n_ref > 0 or not is_cdna_pure_insertion)):
@@ -401,17 +424,31 @@ def classify_from_protein_diff(
     # Start loss: mutant protein doesn't begin with M.
     if start_complete and (not mut_protein or (mut_protein[0] != "M" and ref_protein and ref_protein[0] == "M")):
         return finish(_classify_start_loss(
-            variant, transcript, mutant_transcript, baseline_transcript))
+            variant=variant,
+            transcript=transcript,
+            mutant_transcript=mutant_transcript,
+            baseline_transcript=baseline_transcript,
+        ))
 
     if length_delta % 3 != 0:
         return finish(_classify_frameshift(
-            variant, transcript, ref_protein, mut_protein,
-            frame_change_aa_offset, stop_complete, stop_observed))
+            variant=variant,
+            transcript=transcript,
+            ref_protein=ref_protein,
+            mut_protein=mut_protein,
+            frame_change_aa_offset=frame_change_aa_offset,
+            stop_complete=stop_complete,
+            stop_observed=stop_observed,
+        ))
 
-    ref_delta, alt_delta, prefix, suffix = trim_shared_flanking_strings(
-        ref_protein, mut_protein)
     return finish(_classify_in_frame_diff(
-        variant, transcript, ref_protein, mut_protein,
-        ref_delta, alt_delta, prefix, suffix,
-        mutant_transcript, baseline_transcript,
-        stop_complete, coding_start, stop_observed))
+        variant=variant,
+        transcript=transcript,
+        ref_protein=ref_protein,
+        mut_protein=mut_protein,
+        mutant_transcript=mutant_transcript,
+        baseline_transcript=baseline_transcript,
+        stop_complete=stop_complete,
+        coding_start=coding_start,
+        stop_observed=stop_observed,
+    ))
