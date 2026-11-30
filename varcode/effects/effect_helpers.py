@@ -147,9 +147,6 @@ def changes_exonic_splice_site(
         # splicing sequence:
         #   MAG|GURAGU
         # M is A or C; R is purine; | is the exon-intron boundary
-        #
-        # TODO: check for overlap of two intervals instead of just
-        # seeing if the mutation starts inside the exonic splice site
         if variant_overlaps_interval(
                 variant_start=transcript_offset,
                 n_ref_bases=len(transcript_ref),

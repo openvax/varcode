@@ -67,8 +67,8 @@ def create_frameshift_effect(
         codon_table=codon_table_for_transcript(transcript))
 
     if mutated_codon_index == 0:
-        # TODO: scan through sequence_from_mutated_codon for
-        # Kozak sequence + start codon to choose the new start
+        # Note: Varcode does not scan downstream for a Kozak consensus or
+        # alternative start codon when the annotated start codon is disrupted.
         return StartLoss(variant=variant, transcript=transcript)
 
     # the frameshifted sequence may contain some amino acids which are
@@ -105,8 +105,6 @@ def create_frameshift_effect(
     # original amino acid at the mutated codon before the frameshift occurred
     aa_ref = original_protein_sequence[offset_to_first_different_amino_acid]
 
-    # TODO: what if all the shifted amino acids were the same and the protein
-    # ended up the same length? Add a Silent case?
     if len(mutant_protein_suffix) == 0:
         # if a frameshift doesn't create any new amino acids, then
         # it must immediately have hit a stop codon

@@ -23,7 +23,7 @@ if TYPE_CHECKING:
     from ..mutant_transcript import MutantTranscript
 
 
-class SpliceSite(object):
+class SpliceSite:
     """Marker base for the four splice-signal *disruption* effects:
     :class:`SpliceDonor`, :class:`SpliceAcceptor`,
     :class:`IntronicSpliceSite`, and :class:`ExonicSpliceSite`.
@@ -530,10 +530,11 @@ class ExonicSpliceSite(Exonic, SpliceSite, MultiOutcomeEffect):
 
     def _get_mutant_protein_sequence(self) -> str | None:
         """
-        TODO: determine when exonic splice variants cause exon skipping
-        vs. translation of the underlying modified coding sequence.
+        Return the underlying coding-sequence mutant protein prediction.
 
-        For now just pretending like there is no effect on splicing.
+        Note: without an empirical splicing model, single-effect access assumes
+        normal splicing and delegates to ``alternate_effect``. Inspect
+        ``candidates`` for multi-outcome splice hypotheses.
         """
         return self.alternate_effect.mutant_protein_sequence
 

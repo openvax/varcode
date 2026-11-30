@@ -10,6 +10,8 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+"""Ordered collection of mutation effects with filtering, grouping, and serialization."""
+
 from __future__ import annotations
 
 from collections import OrderedDict
@@ -329,9 +331,6 @@ class EffectCollection(Collection):
         grouped by gene (if a mutation affects multiple genes).
         """
         lines = []
-        # TODO: annoying to always write `groupby_result.items()`,
-        # consider makings a GroupBy class which iterates over pairs
-        # and also common helper methods like `map_values`.
         for variant, variant_effects in self.groupby_variant().items():
             lines.append("\n%s" % variant)
 
@@ -373,8 +372,8 @@ class EffectCollection(Collection):
         """
         return top_priority_effect(self.elements)
 
-    # TODO: find a way to express these kinds of methods without
-    # duplicating every single groupby_* method
+    # Note: the per-key top-priority helpers below mirror the corresponding
+    # groupby_* methods on this collection.
 
     def top_priority_effect_per_variant(self) -> OrderedDict[Variant, MutationEffect]:
         """Highest priority effect for each unique variant"""

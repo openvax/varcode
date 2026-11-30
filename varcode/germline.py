@@ -710,7 +710,7 @@ def default_germline_window(somatic_variant, transcript) -> Tuple[str, int, int]
                 if abs(boundary - pos) <= 6:
                     start = min(start, boundary - 6)
                     end = max(end, boundary + 6)
-    except Exception:
+    except (AttributeError, TypeError):
         # Hand-built transcripts in tests may not have exons; the
         # default codon window is a fine fallback.
         pass

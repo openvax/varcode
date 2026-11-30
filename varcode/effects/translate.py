@@ -104,10 +104,9 @@ def translate(
     if first_codon_is_start and (
             len(protein_sequence) == 0 or protein_sequence[0] != "M"):
         if seq[:3].upper() in codon_table.start_codons:
-            # TODO: figure out when these should be made into methionines
-            # and when left as whatever amino acid they normally code for
-            # e.g. Leucine start codons
-            # See: DOI: 10.1371/journal.pbio.0020397
+            # Note: non-AUG initiation codons (e.g. CUG leucine start codons;
+            # see DOI: 10.1371/journal.pbio.0020397) are normalized to 'M'
+            # when translating from an annotated start codon.
             return "M" + protein_sequence[1:]
         else:
             raise ValueError(
