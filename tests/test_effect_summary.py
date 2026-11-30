@@ -68,7 +68,10 @@ def test_plain_missense_summary_is_resolved_and_minimal(cftr_transcript):
     assert "[RESOLVED]" in detailed
     assert "Exon 4" in detailed
     assert "varcode-effect-summary" in effect._repr_html_()
-    assert json.loads(json.dumps(s.to_dict()))["compact"] == "p.L159M"
+    d = json.loads(json.dumps(s.to_dict()))
+    assert d["status"] == "resolved"
+    assert "compact" not in d
+    assert "oneline" not in d
 
 
 def test_exonic_donor_minus_1_surfaces_splice_risk_on_silent(cftr_transcript):

@@ -662,13 +662,9 @@ def _molecule_key(record: Mapping[str, Any]) -> tuple[Any, ...] | None:
 
 
 def _is_allele_linked_record(record: Mapping[str, Any]) -> bool:
-    if record.get("allele_linked") is True or record.get("haplotype_linked") is True:
-        return True
-    if record.get("haplotype") not in (None, "", "unknown"):
-        return True
-    if record.get("phase_state") in ("phased", "cis", "allele_linked"):
-        return True
-    return False
+    from .summary.builder import is_mutant_allele_linked_record
+
+    return is_mutant_allele_linked_record(record)
 
 
 def _candidate_junctions(cand: Any) -> set[tuple[str, int, int, str]]:

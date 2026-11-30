@@ -20,8 +20,8 @@ from typing import TYPE_CHECKING, Any, Literal
 
 from serializable import Serializable
 
-from ..effect_summary import EffectSummaryMixin
 from .common import validate_deletion_notation
+from .inspection import EffectInspectionMixin
 
 if TYPE_CHECKING:
     from ..effect_traversal import Candidate
@@ -30,7 +30,7 @@ if TYPE_CHECKING:
     from ..protocols import GeneLike, TranscriptLike
 
 
-class MutationEffect(EffectSummaryMixin, Serializable):
+class MutationEffect(EffectInspectionMixin, Serializable):
     """
     Base class for mutation effects.
     """

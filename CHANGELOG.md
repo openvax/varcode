@@ -1,5 +1,34 @@
 # Change Log
 
+## v13.7.1
+
+### Summary correctness, contig/genome fidelity, and modular decomposition (#802, #803, #804, #805)
+
+- **Removed source substring-sniffing and tightened RNA allele-linkage checks (#802)**:
+  `varcode.summary` and `varcode.prediction_refinement` now require explicit
+  structured RNA provenance instead of matching tokens like `"transcript"` in
+  `source`, only set `rna_junction_observed=True` when actual junction evidence
+  is present, and reject non-mutant haplotype values (`"ref"`, `"wt"`,
+  `"wildtype"`, `"reference"`, `"normal"`, `"unknown"`, `""`, `"0"`) or
+  `allele_linked=False` as mutant-allele linkage.
+- **Tightened invariants and `equivalence="protein"` / `"transcript"` grouping (#803)**:
+  universal invariants are emitted only for `search_status == "exhaustive"`,
+  local-scope invariants are explicitly qualified under `"certified_local"`,
+  and non-exhaustive (`"best_so_far"`, `"certified_top_k"`, `"capped"`)
+  summaries emit `None`. Grouping by `equivalence="protein"` or `"transcript"`
+  now retains patient baseline identity and evidence tier.
+- **Preserved exact contig spelling and truthful genome/annotation labels (#804)**:
+  removed blind `"chr"` prefixing in exon/junction interval formatting
+  (preserving accession, viral, and `MT` contigs verbatim) and read
+  `annotation_name` / `annotation_version` instead of hardcoding `"Ensembl"`.
+- **Decomposed `varcode/effect_summary.py` into `varcode/summary/` (#805)**:
+  split structured models (`models.py`), domain builder (`builder.py`), plain-text
+  renderers (`text.py`), and HTML renderers (`html.py`), kept
+  `varcode/effect_summary.py` as a thin compatibility facade, moved lazy
+  `MutationEffect` delegators to presentation-free `varcode/effects/inspection.py`,
+  reused `MutantTranscript.novel_junctions`, and removed eager pre-rendered
+  strings from `EffectSummary.to_dict()`.
+
 ## v13.7.0
 
 ### Bounded local phase/splice queries and iterative DNA/RNA refinement (#794, Wave 3)
