@@ -119,6 +119,210 @@ def _same_mapped_stop(baseline, mutant, ref_protein, mut_protein):
     return stops[0] == stops[1]
 
 
+def _classify_start_loss(variant, transcript, mutant_transcript, baseline_transcript):
+    """Build a :class:`StartLoss` effect, preserving baseline start-codon context."""
+    reference = {}
+    if baseline_transcript is not None:
+        from .start_loss import start_loss_details
+        baseline = start_loss_details(None, transcript, baseline_transcript)
+        reference = dict(ref_codon=baseline["alt_codon"],
+                         ref_codon_offset=baseline["alt_codon_offset"])
+    return StartLoss(
+        variant=variant,
+        transcript=transcript,
+        mutant_transcript=mutant_transcript,
+        **reference,
+    )
+
+
+def _classify_frameshift(
+        variant,
+        transcript,
+        ref_protein,
+        mut_protein,
+        frame_change_aa_offset,
+        stop_complete,
+        stop_observed):
+    """Classify an out-of-frame protein diff using prefix-only trimming."""
+    # A reading-frame change produces a NOVEL C-terminus that runs to a new stop
+    # codon, so a residue it coincidentally shares with the reference protein's own
+    # C-terminus must be kept. Derive the novel tail by trimming the shared PREFIX
+    # only -- not `alt_delta`, which also had the shared *suffix* trimmed off and so
+    # drops real novel residues (e.g. ATM p.F61fs loses its terminal V because the
+    # reference ATM protein also ends in V). See openvax/varcode#397.
+    _, fs_shifted, fs_prefix = trim_shared_prefix(ref_protein, mut_protein)
+    fs_offset = len(fs_prefix)
+    # Guard: if the mutation offset is past the end of the reference protein, the
+    # edit is in the stop-codon / 3'UTR region. That's a StopLoss, not a FrameShift.
+    if stop_complete and (fs_offset if frame_change_aa_offset is None else frame_change_aa_offset) >= len(ref_protein):
+        return StopLoss(
+            variant=variant,
+            transcript=transcript,
+            aa_ref="",
+            aa_alt=fs_shifted,
+            original_protein_sequence=ref_protein,
+        )
+    # The DNA frame-change coordinate distinguishes stop loss above;
+    # protein notation starts at the first changed amino acid, even when
+    # the first shifted codon happens to encode the same residue.
+    if (frame_change_aa_offset is not None and (
+            fs_offset >= len(ref_protein) or (stop_observed is False and not fs_shifted))):
+        # A coding frameshift can preserve every reference residue before
+        # extending past its stop. Anchor that case to its mapped coding
+        # change; there is no changed reference residue to index. A
+        # partial product running out of sequence likewise proves no stop.
+        fs_offset = min(fs_offset, frame_change_aa_offset)
+        fs_shifted = mut_protein[fs_offset:]
+    # No novel residues after the shared prefix -> an immediate stop (true truncation).
+    if len(fs_shifted) == 0:
+        return FrameShiftTruncation(
+            variant=variant,
+            transcript=transcript,
+            stop_codon_offset=fs_offset,
+            original_protein_sequence=ref_protein,
+        )
+    return FrameShift(
+        variant=variant,
+        transcript=transcript,
+        aa_mutation_start_offset=fs_offset,
+        shifted_sequence=fs_shifted,
+        original_protein_sequence=ref_protein,
+    )
+
+
+def _translation_ran_off_end(transcript, mut_protein, mutant_transcript, coding_start, stop_observed):
+    """Return True if translation reached the end of available cDNA without a stop codon."""
+    if stop_observed is False:
+        return True
+    if (stop_observed is None and mutant_transcript is not None
+            and mutant_transcript.cdna_sequence is not None):
+        cds_start = min(transcript.start_codon_spliced_offsets) if coding_start is None else coding_start
+        n_mutant_codons = (len(mutant_transcript.cdna_sequence) - cds_start) // 3
+        # translate() stops *before* the stop codon, so a protein that
+        # consumed every available codon never encountered one.
+        return len(mut_protein) >= n_mutant_codons
+    return False
+
+
+def _classify_premature_stop(
+        variant,
+        transcript,
+        ref_protein,
+        aa_offset,
+        ref_delta,
+        alt_delta,
+        mutant_transcript,
+        baseline_transcript,
+        coding_start):
+    """Build a :class:`PrematureStop`, preserving codon-aligned insertion ``aa_ref`` semantics."""
+    aa_ref = ref_protein[aa_offset] if aa_offset < len(ref_protein) else ref_delta
+    # Whole-protein trimming can't distinguish a codon-aligned insertion that
+    # introduces an early stop from a substitution of the next reference residue
+    # followed by truncation. Use edit provenance when available so pure
+    # insertions keep aa_ref="" (matching historical #174/#175 behavior).
+    insertion_offset = _pure_insertion_offset(mutant_transcript, baseline_transcript)
+    if insertion_offset is not None:
+        cds_start = min(transcript.start_codon_spliced_offsets) if coding_start is None else coding_start
+        if insertion_offset >= cds_start and (insertion_offset - cds_start) % 3 == 0:
+            aa_ref = ""
+    return PrematureStop(
+        variant=variant,
+        transcript=transcript,
+        aa_mutation_start_offset=aa_offset,
+        aa_ref=aa_ref,
+        aa_alt=alt_delta,
+        original_protein_sequence=ref_protein,
+    )
+
+
+def _classify_in_frame_diff(
+        variant,
+        transcript,
+        ref_protein,
+        mut_protein,
+        ref_delta,
+        alt_delta,
+        prefix,
+        suffix,
+        mutant_transcript,
+        baseline_transcript,
+        stop_complete,
+        coding_start,
+        stop_observed):
+    """Classify an in-frame protein diff into PrematureStop, StopLoss, Silent, or indel/sub."""
+    aa_offset = len(prefix)
+    n_ref = len(ref_delta)
+    n_alt = len(alt_delta)
+
+    # A mutant protein shorter than the reference at the tail is only a
+    # PrematureStop if translation actually encountered a stop codon rather
+    # than running off the end of a transcript lacking a 3' UTR (#394).
+    mutant_translation_ran_off_end = _translation_ran_off_end(
+        transcript, mut_protein, mutant_transcript, coding_start, stop_observed)
+
+    if (len(mut_protein) < len(ref_protein)
+            and aa_offset + n_alt == len(mut_protein)
+            and not mutant_translation_ran_off_end
+            and not _same_mapped_stop(baseline_transcript, mutant_transcript,
+                                      ref_protein, mut_protein)):
+        return _classify_premature_stop(
+            variant, transcript, ref_protein, aa_offset, ref_delta, alt_delta,
+            mutant_transcript, baseline_transcript, coding_start)
+
+    # Stop loss: mutant protein longer than reference, extending past the
+    # original stop. Distinguish stop-codon mutation (StopLoss) from a pure
+    # in-frame insertion before the stop (Insertion) via cDNA provenance (#319).
+    is_cdna_pure_insertion = _pure_insertion_offset(
+        mutant_transcript, baseline_transcript) is not None
+    if (stop_complete and len(mut_protein) > len(ref_protein)
+            and aa_offset + n_ref >= len(ref_protein)
+            and (n_ref > 0 or not is_cdna_pure_insertion)):
+        return StopLoss(
+            variant=variant,
+            transcript=transcript,
+            aa_ref=ref_delta,
+            aa_alt=alt_delta,
+            original_protein_sequence=ref_protein,
+        )
+
+    if n_ref == 0 and n_alt == 0:
+        return Silent(
+            variant=variant,
+            transcript=transcript,
+            aa_pos=aa_offset,
+            aa_ref=prefix + suffix,
+        )
+    if n_alt == 0:
+        return Deletion(
+            variant=variant,
+            transcript=transcript,
+            aa_mutation_start_offset=aa_offset,
+            aa_ref=ref_delta,
+        )
+    if n_ref == 0:
+        return Insertion(
+            variant=variant,
+            transcript=transcript,
+            aa_mutation_start_offset=aa_offset,
+            aa_alt=alt_delta,
+        )
+    if n_ref == 1 and n_alt == 1:
+        return Substitution(
+            variant=variant,
+            transcript=transcript,
+            aa_mutation_start_offset=aa_offset,
+            aa_ref=ref_delta,
+            aa_alt=alt_delta,
+        )
+    return ComplexSubstitution(
+        variant=variant,
+        transcript=transcript,
+        aa_mutation_start_offset=aa_offset,
+        aa_ref=ref_delta,
+        aa_alt=alt_delta,
+    )
+
+
 def classify_from_protein_diff(
         variant,
         transcript,
@@ -196,176 +400,18 @@ def classify_from_protein_diff(
 
     # Start loss: mutant protein doesn't begin with M.
     if start_complete and (not mut_protein or (mut_protein[0] != "M" and ref_protein and ref_protein[0] == "M")):
-        reference = {}
-        if baseline_transcript is not None:
-            from .start_loss import start_loss_details
-            baseline = start_loss_details(None, transcript, baseline_transcript)
-            reference = dict(ref_codon=baseline["alt_codon"],
-                             ref_codon_offset=baseline["alt_codon_offset"])
-        return finish(StartLoss(variant=variant, transcript=transcript,
-                         mutant_transcript=mutant_transcript, **reference))
+        return finish(_classify_start_loss(
+            variant, transcript, mutant_transcript, baseline_transcript))
+
+    if length_delta % 3 != 0:
+        return finish(_classify_frameshift(
+            variant, transcript, ref_protein, mut_protein,
+            frame_change_aa_offset, stop_complete, stop_observed))
 
     ref_delta, alt_delta, prefix, suffix = trim_shared_flanking_strings(
         ref_protein, mut_protein)
-
-    aa_offset = len(prefix)
-    n_ref = len(ref_delta)
-    n_alt = len(alt_delta)
-
-    # Frameshift: cDNA length change not divisible by 3.
-    if length_delta % 3 != 0:
-        # A reading-frame change produces a NOVEL C-terminus that runs to a new stop
-        # codon, so a residue it coincidentally shares with the reference protein's own
-        # C-terminus must be kept. Derive the novel tail by trimming the shared PREFIX
-        # only -- not `alt_delta`, which also had the shared *suffix* trimmed off and so
-        # drops real novel residues (e.g. ATM p.F61fs loses its terminal V because the
-        # reference ATM protein also ends in V). See openvax/varcode#397.
-        _, fs_shifted, fs_prefix = trim_shared_prefix(ref_protein, mut_protein)
-        fs_offset = len(fs_prefix)
-        # Guard: if the mutation offset is past the end of the reference protein, the
-        # edit is in the stop-codon / 3'UTR region. That's a StopLoss, not a FrameShift.
-        if stop_complete and (fs_offset if frame_change_aa_offset is None else frame_change_aa_offset) >= len(ref_protein):
-            return finish(StopLoss(
-                variant=variant,
-                transcript=transcript,
-                aa_ref="",
-                aa_alt=fs_shifted, original_protein_sequence=ref_protein))
-        # The DNA frame-change coordinate distinguishes stop loss above;
-        # protein notation starts at the first changed amino acid, even when
-        # the first shifted codon happens to encode the same residue.
-        if (frame_change_aa_offset is not None and (
-                fs_offset >= len(ref_protein) or (stop_observed is False and not fs_shifted))):
-            # A coding frameshift can preserve every reference residue before
-            # extending past its stop. Anchor that case to its mapped coding
-            # change; there is no changed reference residue to index. A
-            # partial product running out of sequence likewise proves no stop.
-            fs_offset = min(fs_offset, frame_change_aa_offset)
-            fs_shifted = mut_protein[fs_offset:]
-        # No novel residues after the shared prefix -> an immediate stop (true truncation).
-        if len(fs_shifted) == 0:
-            return finish(FrameShiftTruncation(
-                variant=variant,
-                transcript=transcript,
-                stop_codon_offset=fs_offset, original_protein_sequence=ref_protein))
-        return finish(FrameShift(
-            variant=variant,
-            transcript=transcript,
-            aa_mutation_start_offset=fs_offset,
-            shifted_sequence=fs_shifted, original_protein_sequence=ref_protein))
-
-    # A mutant protein that is shorter than the reference and truncated
-    # at the tail is only a PrematureStop if the mutant CDS actually
-    # contains a stop codon. When an in-frame deletion removes the stop
-    # codon of a transcript with no 3' UTR to read into, translation
-    # simply runs off the end of the available sequence — there is no
-    # stop codon at all, so the shortened protein is a C-terminal
-    # Deletion (a stop-loss with no predictable readthrough), not a
-    # PrematureStop. Mirror the in-frame predictor, which reports a
-    # Deletion here. See #394. (When mutant_transcript is unavailable —
-    # e.g. the splice-outcome builder — we can't tell, so fall back to
-    # the historical PrematureStop classification.)
-    mutant_translation_ran_off_end = stop_observed is False
-    if (stop_observed is None and mutant_transcript is not None
-            and mutant_transcript.cdna_sequence is not None):
-        cds_start = min(transcript.start_codon_spliced_offsets) if coding_start is None else coding_start
-        n_mutant_codons = (
-            len(mutant_transcript.cdna_sequence) - cds_start) // 3
-        # translate() stops *before* the stop codon, so a protein that
-        # consumed every available codon never encountered one.
-        mutant_translation_ran_off_end = len(mut_protein) >= n_mutant_codons
-
-    # Premature stop: mutant protein shorter than reference and the
-    # change is at the tail (the trimmed alt runs to the end of the
-    # mutant protein). Use the single reference residue at the stop-
-    # creation point as aa_ref (matching fast's convention, which
-    # shows the codon that became a stop rather than the entire
-    # truncated tail).
-    if (len(mut_protein) < len(ref_protein)
-            and aa_offset + n_alt == len(mut_protein)
-            and not mutant_translation_ran_off_end
-            and not _same_mapped_stop(baseline_transcript, mutant_transcript,
-                                      ref_protein, mut_protein)):
-        aa_ref = ref_protein[aa_offset] if aa_offset < len(ref_protein) else ref_delta
-
-        # Whole-protein trimming can't distinguish a codon-aligned
-        # insertion that introduces an early stop from a substitution
-        # of the next reference residue followed by truncation. Use
-        # edit provenance when available so pure insertions keep
-        # aa_ref="" (matching the historical #174/#175 behaviour
-        # preserved by the fast annotator).
-        insertion_offset = _pure_insertion_offset(mutant_transcript, baseline_transcript)
-        if insertion_offset is not None:
-            cds_start = min(transcript.start_codon_spliced_offsets) if coding_start is None else coding_start
-            if insertion_offset >= cds_start and (insertion_offset - cds_start) % 3 == 0:
-                aa_ref = ""
-        return finish(PrematureStop(
-            variant=variant,
-            transcript=transcript,
-            aa_mutation_start_offset=aa_offset,
-            aa_ref=aa_ref,
-            aa_alt=alt_delta, original_protein_sequence=ref_protein))
-
-    # Stop loss: mutant protein longer than reference, the change
-    # extends past the original stop. Two routes into this branch:
-    #   1. Reference residues were replaced (n_ref > 0) — the
-    #      mutation clearly disrupted residues at/adjacent to the
-    #      stop codon.
-    #   2. n_ref == 0 after aa-level shared-flank trimming, but the
-    #      underlying cDNA edit is NOT a pure insertion — a
-    #      substitution or deletion of the stop codon itself
-    #      produces zero aa-level ref because the shared prefix
-    #      absorbs the entire reference protein. Fall back to the
-    #      cDNA edit kind via ``mutant_transcript`` to distinguish
-    #      "stop codon mutated → StopLoss" from "in-frame insertion
-    #      before stop → Insertion". Closes #319.
-    is_cdna_pure_insertion = _pure_insertion_offset(
-        mutant_transcript, baseline_transcript) is not None
-    if (stop_complete and len(mut_protein) > len(ref_protein)
-            and aa_offset + n_ref >= len(ref_protein)
-            and (n_ref > 0 or not is_cdna_pure_insertion)):
-        return finish(StopLoss(
-            variant=variant,
-            transcript=transcript,
-            aa_ref=ref_delta,
-            aa_alt=alt_delta, original_protein_sequence=ref_protein))
-
-    # Silent (after trimming — all changes cancelled out).
-    if n_ref == 0 and n_alt == 0:
-        return finish(Silent(
-            variant=variant,
-            transcript=transcript,
-            aa_pos=aa_offset,
-            aa_ref=prefix + suffix))
-
-    # Deletion.
-    if n_alt == 0:
-        return finish(Deletion(
-            variant=variant,
-            transcript=transcript,
-            aa_mutation_start_offset=aa_offset,
-            aa_ref=ref_delta))
-
-    # Insertion.
-    if n_ref == 0:
-        return finish(Insertion(
-            variant=variant,
-            transcript=transcript,
-            aa_mutation_start_offset=aa_offset,
-            aa_alt=alt_delta))
-
-    # Substitution (simple 1:1).
-    if n_ref == 1 and n_alt == 1:
-        return finish(Substitution(
-            variant=variant,
-            transcript=transcript,
-            aa_mutation_start_offset=aa_offset,
-            aa_ref=ref_delta,
-            aa_alt=alt_delta))
-
-    # Complex substitution (multi-residue edit).
-    return finish(ComplexSubstitution(
-        variant=variant,
-        transcript=transcript,
-        aa_mutation_start_offset=aa_offset,
-        aa_ref=ref_delta,
-        aa_alt=alt_delta))
+    return finish(_classify_in_frame_diff(
+        variant, transcript, ref_protein, mut_protein,
+        ref_delta, alt_delta, prefix, suffix,
+        mutant_transcript, baseline_transcript,
+        stop_complete, coding_start, stop_observed))
