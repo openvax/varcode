@@ -62,6 +62,8 @@ jobs:
           python -m pip install "$RUNNER_TEMP/varcode-sdist" --group "$RUNNER_TEMP/varcode-sdist/pyproject.toml:test" --group "$RUNNER_TEMP/varcode-sdist/pyproject.toml:lint"
           python -m pip check
           python -m pip show pandas pyensembl gtfparse
+          # Smoke-check the installed sdist outside both the checkout and unpacked sdist.
+          (cd "$RUNNER_TEMP" && python -c "import importlib.resources as r, varcode; assert (r.files('varcode') / 'data/genetic_codes.json').is_file(); assert (r.files('varcode') / 'cli/logging.conf').is_file(); assert (r.files('varcode') / 'py.typed').is_file(); print(varcode.__version__, varcode.__file__)")
       - name: Run default linting script
         run: |
           ./lint.sh
@@ -99,8 +101,7 @@ jobs:
           pyensembl install --release 99 --species dog
           pyensembl install --release 2020_10 --species dog
           echo "After installing Ensembl releases" && df -h
-      - name: Run unit tests from the source distribution
-        working-directory: ${{ runner.temp }}/varcode-sdist
+      - name: Run unit tests
         run: |
           ./test.sh --cov-report=xml:coverage.xml
       # Experimental annotators may decline inputs. Compare protein_diff on
@@ -108,7 +109,6 @@ jobs:
       # SV refusal, partial plugins, and explicit dual-annotator regressions.
       - name: Cross-annotator parity gate (shared point-edit domain)
         if: matrix.python-version == '3.11' && matrix.pandas == 'pandas>=3,<4'
-        working-directory: ${{ runner.temp }}/varcode-sdist
         env:
           COVERAGE_FILE: .coverage.parity
         run: |
@@ -117,5 +117,4 @@ jobs:
         uses: coverallsapp/github-action@v2.3.6
         with:
           parallel: true
-          file: ${{ runner.temp }}/varcode-sdist/coverage.xml
-          base-path: ${{ runner.temp }}/varcode-sdist
+          file: coverage.xml
