@@ -79,6 +79,7 @@ files = [
     "varcode/protocols.py",
     "varcode/effect_traversal.py",
     "varcode/effect_candidates.py",
+    "varcode/effect_summary.py",
     "varcode/contigs.py",
     "varcode/nucleotides.py",
     "varcode/reference.py",

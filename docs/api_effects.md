@@ -29,6 +29,28 @@ See [effect annotation](effect_annotation.md) for result access and the
 
 ::: varcode.candidates_from_effects
 
+## Multi-resolution summaries
+
+See [effect summaries](effect_annotation.md#reading-summaries) for compact,
+one-line, detailed, and Jupyter notebook displays that keep uncertainty,
+reference anchors, and evidence provenance visible.
+
+::: varcode.EffectSummary
+
+::: varcode.OutcomeSummary
+
+::: varcode.ReferenceAnchor
+
+::: varcode.FeatureContext
+
+::: varcode.ProteinPreview
+
+::: varcode.EvidenceSummary
+
+::: varcode.InvariantSummary
+
+::: varcode.summarize_effect
+
 ## Candidate traversal
 
 See [traversing candidates](experimental_annotators.md#traversing-candidates)

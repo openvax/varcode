@@ -55,6 +55,16 @@ if TYPE_CHECKING:
         EffectCandidate as EffectCandidate,
         candidates_from_effects as candidates_from_effects,
     )
+    from .effect_summary import (
+        EffectSummary as EffectSummary,
+        EvidenceSummary as EvidenceSummary,
+        FeatureContext as FeatureContext,
+        InvariantSummary as InvariantSummary,
+        OutcomeSummary as OutcomeSummary,
+        ProteinPreview as ProteinPreview,
+        ReferenceAnchor as ReferenceAnchor,
+        summarize_effect as summarize_effect,
+    )
     from .effect_traversal import (
         Candidate as Candidate,
         CandidatePath as CandidatePath,
@@ -260,6 +270,15 @@ _LAZY_EXPORTS: dict[str, tuple[str, str]] = {
     # effect candidates & traversal
     "EffectCandidate": (".effect_candidates", "EffectCandidate"),
     "candidates_from_effects": (".effect_candidates", "candidates_from_effects"),
+    # multi-resolution effect summaries
+    "EffectSummary": (".effect_summary", "EffectSummary"),
+    "EvidenceSummary": (".effect_summary", "EvidenceSummary"),
+    "FeatureContext": (".effect_summary", "FeatureContext"),
+    "InvariantSummary": (".effect_summary", "InvariantSummary"),
+    "OutcomeSummary": (".effect_summary", "OutcomeSummary"),
+    "ProteinPreview": (".effect_summary", "ProteinPreview"),
+    "ReferenceAnchor": (".effect_summary", "ReferenceAnchor"),
+    "summarize_effect": (".effect_summary", "summarize_effect"),
     "Candidate": (".effect_traversal", "Candidate"),
     "CandidatePath": (".effect_traversal", "CandidatePath"),
     "get_effect_candidates": (".effect_traversal", "get_effect_candidates"),
@@ -539,6 +558,16 @@ __all__ = [
 
     # default DNA annotator
     "DNAEffectAnnotator",
+
+    # multi-resolution effect summaries
+    "EffectSummary",
+    "EvidenceSummary",
+    "FeatureContext",
+    "InvariantSummary",
+    "OutcomeSummary",
+    "ProteinPreview",
+    "ReferenceAnchor",
+    "summarize_effect",
 ]
 
 
