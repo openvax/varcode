@@ -1,4 +1,4 @@
-"""The source archive must carry the inputs needed to reproduce its tests."""
+"""Source-distribution packaging and bundled-fixture integrity checks."""
 
 import hashlib
 from pathlib import Path
@@ -6,12 +6,17 @@ import subprocess
 import sys
 import tarfile
 
+import pytest
+
 
 ROOT = Path(__file__).resolve().parents[1]
 DATA = ROOT / "tests/data"
+MAX_SDIST_BYTES = 2 * 1024 * 1024
 
 
 def test_bundled_fixture_checksums():
+    if not DATA.exists():
+        pytest.skip("tests/data is excluded from source distributions")
     lines = (DATA / "SHA256SUMS").read_text().splitlines()
     expected = {name: digest for digest, name in
                 (line.split("  ", 1) for line in lines)}
@@ -23,7 +28,7 @@ def test_bundled_fixture_checksums():
         assert hashlib.sha256(path.read_bytes()).hexdigest() == expected[name], name
 
 
-def test_source_distribution_contains_test_support(tmp_path):
+def test_source_distribution_contents(tmp_path):
     # Run the configured backend without downloads. This also works from an
     # extracted sdist, which has no Git metadata or surrounding checkout.
     result = subprocess.run(
@@ -33,23 +38,43 @@ def test_source_distribution_contains_test_support(tmp_path):
     assert result.returncode == 0, result.stdout + result.stderr
     archives = list(tmp_path.glob("*.tar.gz"))
     assert len(archives) == 1
+    archive_path = archives[0]
+    assert archive_path.stat().st_size < MAX_SDIST_BYTES, (
+        "Source distribution unexpectedly large: %d bytes" % archive_path.stat().st_size
+    )
 
     required = {ROOT / name for name in (
         "README.md", "LICENSE", "pyproject.toml", "requirements.txt", "MANIFEST.in",
         "AGENTS.md", "CHANGELOG.md", "CONTRIBUTING.md", "RELEASING.md",
-        "develop.sh", "lint.sh", "test.sh", "deploy.sh", "mkdocs.yml", ".gitignore", "varcode/py.typed",
+        "develop.sh", "lint.sh", "test.sh", "deploy.sh", "mkdocs.yml", ".gitignore",
+        "varcode/py.typed", "varcode/data/genetic_codes.json", "varcode/cli/logging.conf",
     )}
-    for pattern in ("tests/**/*.py", "tests/**/*.md", "docs/**/*.md", "docs/**/*.css", "examples/**/*.py"):
-        required.update(ROOT.glob(pattern))
-    required.update(path for path in DATA.rglob("*") if path.is_file())
+    for pattern in (
+        "varcode/**/*.py",
+        "tests/**/*.py",
+        "tests/**/*.md",
+        "docs/**/*.md",
+        "docs/**/*.css",
+        "examples/**/*.py",
+    ):
+        required.update(
+            path for path in ROOT.glob(pattern)
+            if not path.is_relative_to(DATA)
+        )
 
-    with tarfile.open(archives[0]) as archive:
-        members = {Path(member.name).relative_to(archives[0].name[:-7]).as_posix(): member
+    with tarfile.open(archive_path) as archive:
+        members = {Path(member.name).relative_to(archive_path.name[:-7]).as_posix(): member
                    for member in archive.getmembers() if member.isfile()}
         missing = {path.relative_to(ROOT).as_posix() for path in required} - members.keys()
-        assert not missing, "Missing source-distribution test support: %s" % sorted(missing)
+        assert not missing, "Missing source-distribution files: %s" % sorted(missing)
         for path in required:
             name = path.relative_to(ROOT).as_posix()
             assert archive.extractfile(members[name]).read() == path.read_bytes(), name
-        assert not any("__pycache__" in Path(name).parts or name.endswith(".pyc")
-                       for name in members)
+        bundled_test_data = sorted(name for name in members if name.startswith("tests/data/"))
+        assert not bundled_test_data, (
+            "Bulky tests/data/ fixtures must be excluded from sdist: %s" % bundled_test_data[:10]
+        )
+        assert not any(
+            "__pycache__" in Path(name).parts or name.endswith((".pyc", ".pyo"))
+            for name in members
+        )
