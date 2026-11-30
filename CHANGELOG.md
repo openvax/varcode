@@ -1,6 +1,6 @@
 # Change Log
 
-## v13.5.1
+## v13.6.1
 
 - Decomposed long internal functions in `varcode.vcf`, `varcode.effects.classify`,
   `varcode.effects.effect_prediction_coding_in_frame`, and
@@ -12,6 +12,29 @@
   modules.
 - Finalized parallel Coveralls uploads in `.github/workflows/tests.yml` with a
   non-blocking `coveralls-finish` job.
+
+## v13.6.0
+
+### Discoverable exon-level splice events and dual rankings (#794, Wave 2)
+
+- **Added `varcode.splice_events` and `MutationEffect.splice_events`**: callers
+  can now discover affected splice sites (`AffectedSpliceSite`), exon identities
+  (`ExonRef` with annotation exon ID, transcript ID, source/release, assembly,
+  1-based inclusive interval, strand, and transcript-local ordinal), junctions
+  (`SpliceJunctionRef`), and ranked exon-skipping events
+  (`effect.splice_events.exon_skips()`) directly from a variant without knowing
+  an exon number in advance.
+- **Added orthogonal dual rankings without protein-candidate inflation**: every
+  `SpliceEvent` exposes both `within_mechanism_rank` (best exon conditional on
+  skipping) and `overall_rank` (skipping vs preserved splicing, intron
+  retention, cryptic sites, or novel RNA junctions), with ties preserved and
+  multiple phased protein candidates collapsed into `protein_candidates` on one
+  event.
+- **Secondary exon filtering and novel RNA junctions**: `exon_skips(exon=...)`,
+  `intron_retentions(exon=...)`, `cryptic_sites(exon=...)`, and
+  `all_events(exon=...)` filter by returned `ExonRef`, `exon_id`, genomic locus,
+  or ordinal; novel RNA junctions report explicit boundaries with
+  `exon_id=None` and `is_novel=True`.
 
 ## v13.5.0
 
