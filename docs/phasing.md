@@ -192,6 +192,17 @@ The inputs apply in order:
 `EffectCandidate.evidence["haplotype"]` links the three: an RNA observation
 tagged with the same haplotype aligns with the matching germline-aware outcome.
 
+## Bounded local queries and iterative refinement
+
+When a transcript carries many unphased germline blocks, full-transcript
+enumeration can hit `hypothesis_limit` even when only one germline variant
+shares the somatic codon. Use `effect.query_outcomes(max_outcomes=3, max_work=64)`
+to partition locally interacting blocks from independent distant blocks and
+retrieve certified local outcomes (`search_status="certified_local"`), or
+`effect.refine(phase_resolver=..., rna_resolver=...)` to apply phased DNA or
+allele-linked RNA evidence iteratively while retaining still-open distant
+blocks across JSON serialization (`to_json()` / `effect_from_json()`).
+
 ## Known deletion haplotypes in RNA alignments
 
 Splice-aware aligners can encode a known deletion's RNA sequence with `N`

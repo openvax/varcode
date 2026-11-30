@@ -18,6 +18,8 @@ from varcode import (
     ProteinPreview, ReferenceAnchor, summarize_effect,
     AffectedSpliceSite, ExonRef, SpliceEvent, SpliceEventCollection,
     SpliceJunctionRef, discover_splice_events,
+    LocalPhaseSplit, OutcomeQueryResult, PhaseSummary,
+    partition_local_phase_blocks, query_effect_outcomes, refine_effect, summarize_phase,
     GeneLike, Genotype, InvalidContigError, MutationEffect, MutantTranscript,
     ORFAnnotation, SpanningDeletionRecord, TranscriptLike,
     Unresolved, Variant, VariantCollection, Zygosity,
@@ -64,6 +66,14 @@ def check_candidate_traversal(effect: MutationEffect) -> None:
         assert_type(skips[0].within_mechanism_rank, int)
         assert_type(skips[0].overall_rank, int)
     se.format("bogus")  # type: ignore[arg-type]
+    ps = effect.phase_summary
+    assert_type(ps, PhaseSummary)
+    assert_type(summarize_phase(effect), PhaseSummary)
+    qr = effect.query_outcomes(max_outcomes=3, max_work=32)
+    assert_type(qr, OutcomeQueryResult)
+    assert_type(query_effect_outcomes(effect), OutcomeQueryResult)
+    assert_type(effect.refine(), MutationEffect)
+    assert_type(refine_effect(effect), MutationEffect)
     for terminal, path in iter_candidate_paths(effect):
         assert_type(terminal, MutationEffect | None)
         assert_type(path, CandidatePath)

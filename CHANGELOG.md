@@ -1,5 +1,23 @@
 # Change Log
 
+## v13.7.0
+
+### Bounded local phase/splice queries and iterative DNA/RNA refinement (#794, Wave 3)
+
+- **Added local-relevance phase partitioning and bounded queries (`varcode.prediction_refinement`)**:
+  `effect.query_outcomes(max_outcomes=3, max_work=64)` and `effect.phase_summary`
+  partition germline phase blocks into locally interacting blocks vs independent
+  distant blocks so dozens of irrelevant blocks do not prevent answering local
+  codon/splice queries. Explicitly distinguishes `exhaustive`, `certified_local`,
+  `best_so_far`, and `capped` search states while retaining residual open blocks.
+- **Added iterative serializable refinement (`effect.refine(...)`)**: applies
+  `phase_resolver`, `rna_resolver`, or `germline` updates without mutating the
+  original effect, distinguishes unphased sample RNA junctions from allele-linked
+  RNA support, preserves co-expressed isoforms and conflicting observations,
+  deduplicates shared molecules, keeps missing coverage unknown, and preserves
+  `open_phase_blocks`, `search_status`, and `refinement_conflicts` across JSON
+  round-trips (`to_json()` / `from_json()`).
+
 ## v13.6.1
 
 - Decomposed long internal functions in `varcode.vcf`, `varcode.effects.classify`,
