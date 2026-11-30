@@ -16,6 +16,8 @@ from varcode import (
     DNAEffectAnnotator, EffectAnnotator, EffectCandidate, EffectCollection, EffectReference,
     EffectSummary, EvidenceSummary, FeatureContext, InvariantSummary, OutcomeSummary,
     ProteinPreview, ReferenceAnchor, summarize_effect,
+    AffectedSpliceSite, ExonRef, SpliceEvent, SpliceEventCollection,
+    SpliceJunctionRef, discover_splice_events,
     GeneLike, Genotype, InvalidContigError, MutationEffect, MutantTranscript,
     ORFAnnotation, SpanningDeletionRecord, TranscriptLike,
     Unresolved, Variant, VariantCollection, Zygosity,
@@ -50,6 +52,18 @@ def check_candidate_traversal(effect: MutationEffect) -> None:
         assert_type(summary.outcomes[0].protein, ProteinPreview)
     effect.format_summary("bogus")  # type: ignore[arg-type]
     effect.summary(equivalence="bogus")  # type: ignore[arg-type]
+    se = effect.splice_events
+    assert_type(se, SpliceEventCollection)
+    assert_type(discover_splice_events(effect), SpliceEventCollection)
+    assert_type(se.affected_sites, tuple[AffectedSpliceSite, ...])
+    skips = se.exon_skips()
+    assert_type(skips, tuple[SpliceEvent, ...])
+    if skips:
+        assert_type(skips[0].exons, tuple[ExonRef, ...])
+        assert_type(skips[0].predicted_junctions, tuple[SpliceJunctionRef, ...])
+        assert_type(skips[0].within_mechanism_rank, int)
+        assert_type(skips[0].overall_rank, int)
+    se.format("bogus")  # type: ignore[arg-type]
     for terminal, path in iter_candidate_paths(effect):
         assert_type(terminal, MutationEffect | None)
         assert_type(path, CandidatePath)

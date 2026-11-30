@@ -65,6 +65,14 @@ if TYPE_CHECKING:
         ReferenceAnchor as ReferenceAnchor,
         summarize_effect as summarize_effect,
     )
+    from .splice_events import (
+        AffectedSpliceSite as AffectedSpliceSite,
+        ExonRef as ExonRef,
+        SpliceEvent as SpliceEvent,
+        SpliceEventCollection as SpliceEventCollection,
+        SpliceJunctionRef as SpliceJunctionRef,
+        discover_splice_events as discover_splice_events,
+    )
     from .effect_traversal import (
         Candidate as Candidate,
         CandidatePath as CandidatePath,
@@ -279,6 +287,13 @@ _LAZY_EXPORTS: dict[str, tuple[str, str]] = {
     "ProteinPreview": (".effect_summary", "ProteinPreview"),
     "ReferenceAnchor": (".effect_summary", "ReferenceAnchor"),
     "summarize_effect": (".effect_summary", "summarize_effect"),
+    # discoverable splice events
+    "AffectedSpliceSite": (".splice_events", "AffectedSpliceSite"),
+    "ExonRef": (".splice_events", "ExonRef"),
+    "SpliceEvent": (".splice_events", "SpliceEvent"),
+    "SpliceEventCollection": (".splice_events", "SpliceEventCollection"),
+    "SpliceJunctionRef": (".splice_events", "SpliceJunctionRef"),
+    "discover_splice_events": (".splice_events", "discover_splice_events"),
     "Candidate": (".effect_traversal", "Candidate"),
     "CandidatePath": (".effect_traversal", "CandidatePath"),
     "get_effect_candidates": (".effect_traversal", "get_effect_candidates"),
@@ -568,6 +583,14 @@ __all__ = [
     "ProteinPreview",
     "ReferenceAnchor",
     "summarize_effect",
+
+    # discoverable splice events
+    "AffectedSpliceSite",
+    "ExonRef",
+    "SpliceEvent",
+    "SpliceEventCollection",
+    "SpliceJunctionRef",
+    "discover_splice_events",
 ]
 
 

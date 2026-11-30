@@ -47,6 +47,7 @@ from typing import TYPE_CHECKING, Any, Literal
 if TYPE_CHECKING:
     from .effects.base import MutationEffect
     from .effects.effect_collection import EffectCollection
+    from .splice_events import SpliceEventCollection
 
 SummaryStyle = Literal["compact", "oneline", "detailed"]
 EquivalenceUnit = Literal["effect", "protein", "transcript"]
@@ -1816,7 +1817,9 @@ def _render_detailed(s: EffectSummary) -> str:
     # Band 4: Drilldown hints
     hints: list[str] = ["effect.candidates"]
     if "splicing" in s.uncertainty_axes:
-        hints.insert(0, "effect.summary(max_outcomes=%d)" % s.total_outcomes)
+        hints.insert(0, "effect.splice_events.exon_skips()")
+        if s.omitted_outcomes:
+            hints.insert(1, "effect.summary(max_outcomes=%d)" % s.total_outcomes)
     lines.append("Inspect     %s" % " · ".join(hints))
 
     return "\n".join(lines)
@@ -2086,6 +2089,13 @@ class EffectSummaryMixin:
     def _repr_html_(self) -> str:
         """Jupyter notebook HTML representation of this effect and its alternatives."""
         return self.summary()._repr_html_()
+
+    @property
+    def splice_events(self) -> SpliceEventCollection:
+        """Discoverable exon-level splice sites and dual-ranked splice events."""
+        from .splice_events import discover_splice_events
+
+        return discover_splice_events(self)  # type: ignore[arg-type]
 
 
 __all__ = [
