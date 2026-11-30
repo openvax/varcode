@@ -574,18 +574,19 @@ class Unresolved(TranscriptMutationEffect):
         self.reference_effect = reference_effect
         self.details: dict[str, Any] = dict(details) if details else {}
 
+    def __getattr__(self, name: str):
+        # Older callers read these fields after matching HypothesisLimit.
+        if name in ("max_hypotheses", "phase") and self.mechanism == "hypothesis_limit":
+            if name in self.details:
+                return self.details[name]
+        raise AttributeError(name)
+
     def __hash__(self) -> int:
         return hash((type(self), self.variant, self.transcript, self.mechanism, self.reason))
 
     @classmethod
     def from_dict(cls, state_dict):
-        if (
-            "orf_effect_schema" not in state_dict
-            and "effect_graph_schema" not in state_dict
-            and "structural_effect_schema" not in state_dict
-            and "mechanism" not in state_dict
-            and ("max_hypotheses" in state_dict or "phase" in state_dict)
-        ):
+        if "mechanism" not in state_dict and ("max_hypotheses" in state_dict or "phase" in state_dict):
             state_dict = normalize_legacy_hypothesis_limit_state(state_dict)
         return super().from_dict(state_dict)
 
@@ -618,14 +619,19 @@ def normalize_legacy_hypothesis_limit_state(
     if phase is not None:
         details.setdefault("phase", phase)
     if "reason" not in normalized and max_hypotheses is not None:
-        reason = "More than %d alternative outcomes" % max_hypotheses
-        unphased = getattr(phase, "unphased", None)
-        if unphased:
-            reason += " (%d unphased germline variants)" % len(unphased)
-        normalized["reason"] = reason
+        normalized["reason"] = hypothesis_limit_reason(max_hypotheses, phase)
     normalized.setdefault("mechanism", "hypothesis_limit")
     normalized["details"] = details
     return normalized
+
+
+def hypothesis_limit_reason(max_hypotheses, phase):
+    """Describe the cap for both newly predicted and restored effects."""
+    reason = "More than %d alternative outcomes" % max_hypotheses
+    unphased = getattr(phase, "unphased", ())
+    if unphased:
+        reason += " (%d unphased germline variants)" % len(unphased)
+    return reason
 
 
 class NoncodingTranscript(TranscriptMutationEffect):
@@ -716,3 +722,11 @@ __all__ = [
     "Intronic",
     "Exonic",
 ]
+
+
+def __getattr__(name: str):
+    # Pickle uses the class's defining module in 13.2–13.3.
+    if name == "HypothesisLimit":
+        from .hypothesis_limit import HypothesisLimit
+        return HypothesisLimit
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

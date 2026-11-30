@@ -766,16 +766,25 @@ def check_max_hypotheses(value, name="max_hypotheses"):
 
 
 
-# Re-export phasing hypothesis and germline-aware prediction APIs so existing
-# ``from varcode.germline import ...`` imports remain unbroken.
-from .germline_phasing import (  # noqa: E402
-    PhaseHypothesis,
-    PhasePartition,
-    classify_against_patient_baseline,
-    enumerate_phase_hypotheses,
-    partition_germline_by_phase,
-    predict_germline_aware_effect,
-)
+# Resolve the historical import paths on demand: germline_phasing imports
+# its input types and default window from this module.
+if TYPE_CHECKING:
+    from .germline_phasing import (
+        PhaseHypothesis, PhasePartition, classify_against_patient_baseline,
+        enumerate_phase_hypotheses, partition_germline_by_phase, predict_germline_aware_effect,
+    )
+
+
+def __getattr__(name: str):
+    if name in __all__:
+        from . import germline_phasing
+        return getattr(germline_phasing, name)
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+
+def __dir__() -> list[str]:
+    return sorted(set(globals()) | set(__all__))
+
 
 __all__ = [
     "DEFAULT_MAX_PHASE_HYPOTHESES",

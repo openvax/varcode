@@ -36,6 +36,7 @@ from .base import (
     TranscriptMutationEffect,
     Unresolved,
 )
+from .hypothesis_limit import HypothesisLimit as HypothesisLimit
 from .coding_effects import (
     AlternateStartCodon,
     CodingMutation,
@@ -139,9 +140,3 @@ __all__ = [
     "HaplotypeEffect",
     "PhaseCandidateSet",
 ]
-
-
-def __getattr__(name: str):
-    if name == "HypothesisLimit":
-        return Unresolved
-    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

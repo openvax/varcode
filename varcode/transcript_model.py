@@ -36,7 +36,7 @@ from .circular_origin import TranscriptFrame
 from .genomic_layout import GenomicLayout, NonlocalStructuralEdit
 from .germline import (
     check_max_hypotheses, detect_germline_overlap, partition_germline_by_phase)
-from .germline_phasing import unresolved_hypothesis_limit
+from .effects.hypothesis_limit import unresolved_hypothesis_limit
 from .nucleotides import reverse_complement
 from .splice_graph import disrupted_splice_sites, enumerate_paired_splice_plans
 from .transcript_layout import (
