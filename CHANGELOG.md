@@ -1,6 +1,6 @@
 # Change Log
 
-## v13.4.5
+## v13.5.1
 
 - Decomposed long internal functions in `varcode.vcf`, `varcode.effects.classify`,
   `varcode.effects.effect_prediction_coding_in_frame`, and
@@ -12,6 +12,27 @@
   modules.
 - Finalized parallel Coveralls uploads in `.github/workflows/tests.yml` with a
   non-blocking `coveralls-finish` job.
+
+## v13.5.0
+
+### Universal multi-resolution effect summaries and uncertainty views (#794, Wave 1)
+
+- **Added `varcode.effect_summary` and `MutationEffect.summary()`**: every
+  effect (coding, splice-adjacent, germline-phased, structural, extra-ORF, or
+  unresolved) now exposes a structured `EffectSummary` with
+  `effect.uncertainty_axes`, `effect.format_summary("compact" | "oneline" | "detailed")`,
+  and Jupyter `_repr_html_()` cards while keeping `short_description`,
+  `__str__`, and existing DataFrame columns backwards-compatible.
+- **Surfaced hidden splice and phase uncertainty**: splice-adjacent `Silent`
+  and `Intronic` effects immediately report their disrupted exon/site geometry,
+  Sequence Ontology compound tags (e.g.
+  `synonymous_variant&splice_region_variant`), reference anchor conditional on
+  preserved splicing, protein length/flank previews (using range notation
+  instead of raw multi-residue dumps), unavailable-product reasons, and
+  distinct DNA heuristic vs unphased RNA vs allele-linked RNA provenance.
+- **Added `EffectCollection` summary and uncertainty discovery**: added
+  `effects.summary()`, `effects._repr_html_()`, `effects.with_uncertainty(axis=...)`,
+  and opt-in `effects.to_dataframe(include_summary=True)`.
 
 ## v13.4.4
 

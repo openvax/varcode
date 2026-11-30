@@ -170,6 +170,35 @@ result. Use `effect.add_candidates(...)` to attach external observations (for
 example from RNA or custom splice scorers) without wrapping or mutating private
 attributes.
 
+<a id="reading-summaries"></a>
+
+## Multi-resolution summaries
+
+A bare effect label such as `p.K163=` or `intronic` describes the top-ranked
+comparison, which can hide splice or phase uncertainty. Call `effect.summary()`
+or `effect.format_summary(...)` to inspect any effect at three text densities
+plus a Jupyter `_repr_html_()` card without breaking existing `short_description`
+callers:
+
+```python
+print(effect.format_summary("compact"))   # table/cell badge, e.g. "p.K163= [splice?: skip ex4 (-72aa)]"
+print(effect.format_summary("oneline"))   # single-line summary with feature and evidence tier
+print(effect.summary())                   # 4-band card: feature, reference anchor, ranked outcomes, flanks
+```
+
+Every `EffectSummary` separates the reference-relative annotation (labeled
+*if splicing preserved* for splice-adjacent variants) from the ranked sample
+outcomes, surfaces Sequence Ontology compound terms (such as
+`synonymous_variant&splice_region_variant`), reports invariants and ties, and
+distinguishes deterministic DNA predictions, DNA ordinal preferences, unphased
+RNA junctions, and allele-linked RNA support without labeling predicted or
+RNA-translated sequences as observed proteins.
+
+On collections, use `effects.summary()`, `effects.with_uncertainty("splicing")`,
+and `effects.to_dataframe(include_summary=True)` to surface splice, phase, and
+structural uncertainty across a full VCF while keeping the default DataFrame
+columns unchanged.
+
 <a id="choose-a-deeper-topic"></a>
 
 ## Related guides

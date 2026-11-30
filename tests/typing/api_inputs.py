@@ -14,6 +14,8 @@ from varcode import (
     iter_candidate_effects, iter_candidate_paths,
     ContigResolution, ContigResolver, CrypticSplicePolicy,
     DNAEffectAnnotator, EffectAnnotator, EffectCandidate, EffectCollection, EffectReference,
+    EffectSummary, EvidenceSummary, FeatureContext, InvariantSummary, OutcomeSummary,
+    ProteinPreview, ReferenceAnchor, summarize_effect,
     GeneLike, Genotype, InvalidContigError, MutationEffect, MutantTranscript,
     ORFAnnotation, SpanningDeletionRecord, TranscriptLike,
     Unresolved, Variant, VariantCollection, Zygosity,
@@ -32,6 +34,22 @@ from varcode.vcf import read_vcf_into_dataframe
 
 def check_candidate_traversal(effect: MutationEffect) -> None:
     assert_type(get_effect_candidates(effect), tuple[Candidate, ...])
+    assert_type(effect.uncertainty_axes, tuple[str, ...])
+    summary = effect.summary()
+    assert_type(summary, EffectSummary)
+    assert_type(summarize_effect(effect, max_outcomes=2, equivalence="protein"), EffectSummary)
+    assert_type(summary.format("compact"), str)
+    assert_type(effect.format_summary("oneline"), str)
+    assert_type(effect._repr_html_(), str)
+    assert_type(summary.feature_context, FeatureContext)
+    assert_type(summary.reference, ReferenceAnchor | None)
+    assert_type(summary.invariant, InvariantSummary | None)
+    assert_type(summary.evidence, EvidenceSummary)
+    assert_type(summary.outcomes, tuple[OutcomeSummary, ...])
+    if summary.outcomes:
+        assert_type(summary.outcomes[0].protein, ProteinPreview)
+    effect.format_summary("bogus")  # type: ignore[arg-type]
+    effect.summary(equivalence="bogus")  # type: ignore[arg-type]
     for terminal, path in iter_candidate_paths(effect):
         assert_type(terminal, MutationEffect | None)
         assert_type(path, CandidatePath)
@@ -103,6 +121,10 @@ def check_annotation_workflow(
     assert_type(effects.filter(lambda e: e.modifies_protein_sequence is True), EffectCollection)
     assert_type(effects.groupby(lambda e: e.transcript_id), dict[str | None, EffectCollection])
     assert_type(effects.clone_with_new_elements([]), EffectCollection)
+    assert_type(effects.with_uncertainty(), EffectCollection)
+    assert_type(effects.with_uncertainty("splicing"), EffectCollection)
+    assert_type(effects.summary(), str)
+    assert_type(effects._repr_html_(), str)
     effects[0].not_a_real_field  # type: ignore[attr-defined]
     assert_type(effects.drop_silent_and_noncoding(), EffectCollection)
     assert_type(effects.top_priority_effect(), MutationEffect)
