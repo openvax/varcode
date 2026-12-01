@@ -48,7 +48,7 @@ from .effect_summary import (
     summarize_effect,
 )
 
-from .rna_evidence import is_mutant_allele_linked_record
+from .rna_evidence import rna_observation_record, is_mutant_allele_linked_record
 
 if TYPE_CHECKING:
     from .effect_candidates import EffectCandidate
@@ -663,23 +663,19 @@ def _molecule_key(record: Mapping[str, Any]) -> tuple[Any, ...] | None:
     return None
 
 
-def _candidate_junctions(cand: Any) -> set[tuple[str, int, int, str]]:
-    mt = getattr(cand.effect, "mutant_transcript", None)
-    ev = getattr(cand, "evidence", None) or {}
-    mt_ev = (getattr(mt, "evidence", None) or {}) if mt is not None else {}
+def _junctions(evidence: Mapping[str, Any]) -> set[tuple[str, int, int, str]]:
     out: set[tuple[str, int, int, str]] = set()
-    for src in (ev, mt_ev):
-        for key in ("novel_junctions", "junctions", "observed_junctions"):
-            raw = src.get(key) or ()
-            for item in raw:
-                if isinstance(item, (tuple, list)) and len(item) == 4:
-                    out.add((str(item[0]), int(item[1]), int(item[2]), str(item[3])))
+    for key in ("novel_junctions", "junctions", "observed_junctions"):
+        for item in evidence.get(key) or ():
+            if isinstance(item, (tuple, list)) and len(item) == 4:
+                out.add((str(item[0]), int(item[1]), int(item[2]), str(item[3])))
     return out
 
 
 def _matches_rna_observation(
     dna_cand: "EffectCandidate",
     obs_cand: "EffectCandidate",
+    observed_junctions: set[tuple[str, int, int, str]],
 ) -> bool:
     """True when an RNA observation matches ``dna_cand`` by cDNA, protein, junction, or phase."""
     obs_mt = getattr(obs_cand.effect, "mutant_transcript", None)
@@ -696,10 +692,12 @@ def _matches_rna_observation(
         return True
 
     # 2. Observed junction matches candidate's predicted novel junction
-    obs_j = _candidate_junctions(obs_cand)
-    dna_j = _candidate_junctions(dna_cand)
-    if obs_j and dna_j and (obs_j & dna_j):
-        return True
+    if observed_junctions:
+        predicted = _junctions(dna_cand.evidence)
+        if dna_mt is not None:
+            predicted.update(_junctions(dna_mt.evidence or {}))
+        if observed_junctions.intersection(predicted):
+            return True
 
     # 3. Exact protein sequence + mechanism match (e.g. allele-linked RNA assembly matching p.S159T in cis)
     obs_prot = obs_cand.effect.mutant_protein_sequence
@@ -739,23 +737,6 @@ def _apply_rna_observations(
     """Reconcile RNA observations onto ``effect`` preserving co-expression, provenance, and conflicts."""
     from .effect_candidates import EffectCandidate
 
-    # Filter out missing-coverage / zero-read non-evidence entries (missing coverage = unknown!)
-    valid_obs: list[EffectCandidate] = []
-    for obs in observations:
-        ev = getattr(obs, "evidence", None) or {}
-        rc = ev.get("read_count")
-        mt = getattr(obs.effect, "mutant_transcript", None)
-        has_seq = bool(mt and (mt.cdna_sequence or mt.mutant_protein_sequence)) or bool(
-            obs.effect.mutant_protein_sequence
-        )
-        has_j = bool(_candidate_junctions(obs))
-        if rc == 0 and not has_seq and not has_j:
-            continue
-        valid_obs.append(obs)
-
-    if not valid_obs:
-        return effect
-
     current_cands = list(effect.candidates)
     if not current_cands:
         current_cands = [
@@ -770,16 +751,16 @@ def _apply_rna_observations(
     updated_cands: list[Any] = list(current_cands)
     changed = False
 
-    for obs in valid_obs:
-        obs_mt = getattr(obs.effect, "mutant_transcript", None)
-        obs_mt_ev = (getattr(obs_mt, "evidence", None) or {}) if obs_mt is not None else {}
-        record: dict[str, Any] = {
-            **obs_mt_ev,
-            **(getattr(obs, "evidence", None) or {}),
-            "source": obs.source,
-        }
+    for obs in observations:
+        record = rna_observation_record(obs)
+        observed_junctions = _junctions(record)
+        if record.get("read_count") == 0 and not observed_junctions:
+            model = obs.effect.mutant_transcript
+            if not (model and model.cdna_sequence) and not obs.effect.mutant_protein_sequence:
+                continue
         matched_indices = [
-            i for i, cand in enumerate(updated_cands) if _matches_rna_observation(cand, obs)
+            i for i, cand in enumerate(updated_cands)
+            if _matches_rna_observation(cand, obs, observed_junctions)
         ]
 
         if matched_indices:

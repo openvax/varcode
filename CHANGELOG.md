@@ -1,5 +1,9 @@
 # Change Log
 
+## v13.7.2
+
+- Preserve the distinction between predicted splice junctions and junctions observed by an RNA producer during refinement and serialization (#808).
+
 ## v13.7.1
 
 ### Summary correctness, contig/genome fidelity, and modular decomposition (#802, #803, #804, #805)

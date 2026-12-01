@@ -49,6 +49,20 @@ from typing import Any, Iterable, Mapping, Optional, Protocol, Sequence, runtime
 from .effect_candidates import EffectCandidate
 
 
+def rna_observation_record(candidate: EffectCandidate) -> dict[str, Any]:
+    """Copy producer evidence, including model metadata explicitly marked as RNA."""
+    model = candidate.effect.mutant_transcript
+    model_evidence = model.evidence if model is not None else {}
+    record = {}
+    if model_evidence and (
+        model_evidence.get("evidence_kind") == "rna" or model_evidence.get("is_rna") is True
+    ):
+        record.update(model_evidence)
+    record.update(candidate.evidence)
+    record["source"] = candidate.source
+    return record
+
+
 def is_mutant_allele_linked_record(record: Mapping[str, Any]) -> bool:
     """Whether an RNA observation explicitly identifies the alternate allele.
 

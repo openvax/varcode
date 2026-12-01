@@ -160,6 +160,7 @@ def refine_transcript_model_effect(effect, observed):
     from .dna_annotator import finalize_dna_effect
     from .effect_candidates import EffectCandidate
     from .mutant_transcript import MutantTranscript
+    from .rna_evidence import rna_observation_record
 
     observed = tuple(observed)
     if not observed:
@@ -207,13 +208,13 @@ def refine_transcript_model_effect(effect, observed):
     for observation in observed:
         model = observation.effect.mutant_transcript
         model_evidence = model.evidence or {} if model is not None else {}
-        record = {**model_evidence, **observation.evidence, "source": observation.source,
-                  "variant": observation.effect.variant}
+        record = rna_observation_record(observation)
+        record["variant"] = observation.effect.variant
         partial = any(status in ("junction_fragment", "retained_reference_fragment")
                       or isinstance(status, str) and status.startswith("partial")
                       for status in (model_evidence.get("sequence_status"),
                                      observation.evidence.get("sequence_status")))
-        completed = ("reference_completion" in record
+        completed = ("reference_completion" in model_evidence or "reference_completion" in record
                      or observation.source == "varcode_reference_completion")
         matches = [i for i, outcome in enumerate(outcomes)
                    if model is not None and model.cdna_sequence and not partial and not completed
