@@ -77,29 +77,28 @@ def _normalize_contig(contig: str) -> str:
 
 
 def _display_contig(contig: str) -> str:
-    text = str(contig)
-    return text if text.lower().startswith("chr") else "chr%s" % text
+    """Preserve exact contig spelling without blindly prepending ``chr`` (#804)."""
+    return str(contig)
 
 
 def _genome_annotation_meta(
     effect: "MutationEffect",
 ) -> tuple[str | None, int | str | None, str | None]:
-    """Return ``(annotation_source, annotation_release, assembly)``."""
+    """Return ``(annotation_source, annotation_release, assembly)`` without hardcoding Ensembl (#804)."""
     genome = getattr(effect.variant, "genome", None) or getattr(
         effect.reference_transcript, "genome", None
     )
     if genome is None:
         return None, None, None
+    ann_name = getattr(genome, "annotation_name", None)
+    ann_version = getattr(genome, "annotation_version", None)
     release = getattr(genome, "release", None)
     assembly = getattr(genome, "reference_name", None)
-    source = getattr(genome, "annotation_name", None)
-    if source is None:
-        cls_name = type(genome).__name__.lower()
-        if "ensembl" in cls_name or release is not None:
-            source = "Ensembl"
+    source = ann_name
+    version = ann_version if ann_version is not None else release
     return (
         str(source) if source is not None else None,
-        release,
+        version,
         str(assembly) if assembly is not None else None,
     )
 
@@ -877,13 +876,7 @@ def _extract_novel_junction_tuples(effect: "MutationEffect") -> tuple[tuple[str,
     mt = getattr(effect, "mutant_transcript", None)
     if mt is None:
         return ()
-    ev = getattr(mt, "evidence", None) or {}
-    raw = ev.get("novel_junctions") or ()
-    out: list[tuple[str, int, int, str]] = []
-    for item in raw:
-        if isinstance(item, (tuple, list)) and len(item) == 4:
-            out.append((str(item[0]), int(item[1]), int(item[2]), str(item[3])))
-    return tuple(out)
+    return tuple(mt.novel_junctions)
 
 
 def _match_exon_by_junction_span(

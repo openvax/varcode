@@ -48,6 +48,8 @@ from .effect_summary import (
     summarize_effect,
 )
 
+from .rna_evidence import is_mutant_allele_linked_record
+
 if TYPE_CHECKING:
     from .effect_candidates import EffectCandidate
     from .effects.base import MutationEffect
@@ -661,16 +663,6 @@ def _molecule_key(record: Mapping[str, Any]) -> tuple[Any, ...] | None:
     return None
 
 
-def _is_allele_linked_record(record: Mapping[str, Any]) -> bool:
-    if record.get("allele_linked") is True or record.get("haplotype_linked") is True:
-        return True
-    if record.get("haplotype") not in (None, "", "unknown"):
-        return True
-    if record.get("phase_state") in ("phased", "cis", "allele_linked"):
-        return True
-    return False
-
-
 def _candidate_junctions(cand: Any) -> set[tuple[str, int, int, str]]:
     mt = getattr(cand.effect, "mutant_transcript", None)
     ev = getattr(cand, "evidence", None) or {}
@@ -802,11 +794,11 @@ def _apply_rna_observations(
                     changed = True
 
             # Record explicit conflict if allele-linked RNA supports contradictory phase states
-            if _is_allele_linked_record(record):
+            if is_mutant_allele_linked_record(record):
                 linked_phases = set()
                 for cand in updated_cands:
                     sup = tuple((cand.evidence or {}).get("rna_support") or ())
-                    if any(_is_allele_linked_record(r) for r in sup):
+                    if any(is_mutant_allele_linked_record(r) for r in sup):
                         for pv, st in getattr(cand, "phase", ()) or ():
                             linked_phases.add((str(pv), st))
                 # If same germline partner has both cis and trans allele-linked RNA support
@@ -847,7 +839,7 @@ def _apply_rna_observations(
         obs_rec = ev.get("rna_observation")
         if isinstance(obs_rec, Mapping):
             records.append(obs_rec)
-        if any(_is_allele_linked_record(r) for r in records):
+        if any(is_mutant_allele_linked_record(r) for r in records):
             return 0
         if records:
             return 1

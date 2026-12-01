@@ -85,7 +85,7 @@ class TestMakeRNAOutcome:
     def test_minimal_call_marks_source_rna(self):
         o = make_rna_outcome(effect=Substitution)  # placeholder effect
         assert o.source == "rna"
-        assert o.evidence == {}
+        assert o.evidence == {"evidence_kind": "rna"}
 
     def test_well_known_fields_land_in_evidence(self):
         o = make_rna_outcome(

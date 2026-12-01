@@ -1,0 +1,121 @@
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+"""Presentation-free lazy inspection and refinement delegators for :class:`~varcode.MutationEffect`."""
+
+from __future__ import annotations
+
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from ..prediction_refinement import OutcomeQueryResult, PhaseSummary
+    from ..splice_events import SpliceEventCollection
+    from ..summary.models import EffectSummary, EquivalenceUnit, SummaryStyle
+    from .base import MutationEffect
+
+
+class EffectInspectionMixin:
+    """Lazy inspection, summary, and refinement methods mixed onto :class:`~varcode.MutationEffect`.
+
+    Does not import summary, text, or HTML rendering modules at class-definition time.
+    """
+
+    @property
+    def uncertainty_axes(self) -> tuple[str, ...]:
+        """Sorted axes of unresolved uncertainty for this effect."""
+        from ..summary.builder import infer_uncertainty_axes
+
+        return infer_uncertainty_axes(self)  # type: ignore[arg-type]
+
+    def summary(
+        self,
+        *,
+        max_outcomes: int = 3,
+        equivalence: EquivalenceUnit = "effect",
+    ) -> EffectSummary:
+        """Return a structured, multi-resolution :class:`~varcode.EffectSummary`."""
+        from ..summary.builder import summarize_effect
+
+        return summarize_effect(
+            self, max_outcomes=max_outcomes, equivalence=equivalence  # type: ignore[arg-type]
+        )
+
+    def format_summary(
+        self,
+        style: SummaryStyle = "oneline",
+        *,
+        max_outcomes: int = 3,
+        equivalence: EquivalenceUnit = "effect",
+    ) -> str:
+        """Render a human-readable summary at ``"compact"``, ``"oneline"``, or ``"detailed"`` density."""
+        return self.summary(
+            max_outcomes=max_outcomes, equivalence=equivalence
+        ).format(style)
+
+    def _repr_html_(self) -> str:
+        """Jupyter notebook HTML representation of this effect and its alternatives."""
+        from ..summary.html import render_effect_html
+
+        return render_effect_html(self.summary())
+
+    @property
+    def splice_events(self) -> SpliceEventCollection:
+        """Discoverable exon-level splice sites and dual-ranked splice events."""
+        from ..splice_events import discover_splice_events
+
+        return discover_splice_events(self)  # type: ignore[arg-type]
+
+    @property
+    def phase_summary(self) -> PhaseSummary:
+        """Structured summary of resolved, locally unphased, and open distant phase blocks."""
+        from ..prediction_refinement import summarize_phase
+
+        return summarize_phase(self)  # type: ignore[arg-type]
+
+    def query_outcomes(
+        self,
+        *,
+        max_outcomes: int = 3,
+        max_work: int = 64,
+        equivalence: EquivalenceUnit = "effect",
+    ) -> OutcomeQueryResult:
+        """Request bounded ranked outcomes without exhaustive enumeration of distant blocks."""
+        from ..prediction_refinement import query_effect_outcomes
+
+        return query_effect_outcomes(
+            self,  # type: ignore[arg-type]
+            max_outcomes=max_outcomes,
+            max_work=max_work,
+            equivalence=equivalence,
+        )
+
+    def refine(
+        self,
+        *,
+        phase_resolver: Any = None,
+        rna_resolver: Any = None,
+        germline: Any = None,
+        max_work: int = 64,
+    ) -> MutationEffect:
+        """Return a fresh, serializable effect refined with phased DNA or RNA evidence."""
+        from ..prediction_refinement import refine_effect
+
+        return refine_effect(
+            self,  # type: ignore[arg-type]
+            phase_resolver=phase_resolver,
+            rna_resolver=rna_resolver,
+            germline=germline,
+            max_work=max_work,
+        )
+
+
+__all__ = ["EffectInspectionMixin"]
