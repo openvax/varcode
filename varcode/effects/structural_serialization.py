@@ -60,6 +60,7 @@ _ATTACHED_FIELDS = (
     "probability", "splice_signal", "germline_unknown",
     "germline_phase_state", "germline_variants_in_window",
     "orf_annotation",
+    "open_phase_blocks", "search_status", "refinement_conflicts",
 )
 
 # Legacy attachment keys written by pre-13.1 archives; still accepted on decode

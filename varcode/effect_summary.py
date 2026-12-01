@@ -47,6 +47,7 @@ from typing import TYPE_CHECKING, Any, Literal
 if TYPE_CHECKING:
     from .effects.base import MutationEffect
     from .effects.effect_collection import EffectCollection
+    from .prediction_refinement import OutcomeQueryResult, PhaseSummary
     from .splice_events import SpliceEventCollection
 
 SummaryStyle = Literal["compact", "oneline", "detailed"]
@@ -1820,6 +1821,10 @@ def _render_detailed(s: EffectSummary) -> str:
         hints.insert(0, "effect.splice_events.exon_skips()")
         if s.omitted_outcomes:
             hints.insert(1, "effect.summary(max_outcomes=%d)" % s.total_outcomes)
+    if s.search_status == "capped":
+        hints.insert(0, "effect.query_outcomes()")
+    elif "phasing" in s.uncertainty_axes:
+        hints.insert(0, "effect.phase_summary")
     lines.append("Inspect     %s" % " · ".join(hints))
 
     return "\n".join(lines)
@@ -2096,6 +2101,49 @@ class EffectSummaryMixin:
         from .splice_events import discover_splice_events
 
         return discover_splice_events(self)  # type: ignore[arg-type]
+
+    @property
+    def phase_summary(self) -> PhaseSummary:
+        """Structured summary of resolved, locally unphased, and open distant phase blocks."""
+        from .prediction_refinement import summarize_phase
+
+        return summarize_phase(self)  # type: ignore[arg-type]
+
+    def query_outcomes(
+        self,
+        *,
+        max_outcomes: int = 3,
+        max_work: int = 64,
+        equivalence: EquivalenceUnit = "effect",
+    ) -> OutcomeQueryResult:
+        """Request bounded ranked outcomes without exhaustive enumeration of distant blocks."""
+        from .prediction_refinement import query_effect_outcomes
+
+        return query_effect_outcomes(
+            self,  # type: ignore[arg-type]
+            max_outcomes=max_outcomes,
+            max_work=max_work,
+            equivalence=equivalence,
+        )
+
+    def refine(
+        self,
+        *,
+        phase_resolver: Any = None,
+        rna_resolver: Any = None,
+        germline: Any = None,
+        max_work: int = 64,
+    ) -> MutationEffect:
+        """Return a fresh, serializable effect refined with phased DNA or RNA evidence."""
+        from .prediction_refinement import refine_effect
+
+        return refine_effect(
+            self,  # type: ignore[arg-type]
+            phase_resolver=phase_resolver,
+            rna_resolver=rna_resolver,
+            germline=germline,
+            max_work=max_work,
+        )
 
 
 __all__ = [

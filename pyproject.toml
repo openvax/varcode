@@ -81,6 +81,7 @@ files = [
     "varcode/effect_candidates.py",
     "varcode/effect_summary.py",
     "varcode/splice_events.py",
+    "varcode/prediction_refinement.py",
     "varcode/contigs.py",
     "varcode/nucleotides.py",
     "varcode/reference.py",

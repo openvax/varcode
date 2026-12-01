@@ -73,6 +73,15 @@ if TYPE_CHECKING:
         SpliceJunctionRef as SpliceJunctionRef,
         discover_splice_events as discover_splice_events,
     )
+    from .prediction_refinement import (
+        LocalPhaseSplit as LocalPhaseSplit,
+        OutcomeQueryResult as OutcomeQueryResult,
+        PhaseSummary as PhaseSummary,
+        partition_local_phase_blocks as partition_local_phase_blocks,
+        query_effect_outcomes as query_effect_outcomes,
+        refine_effect as refine_effect,
+        summarize_phase as summarize_phase,
+    )
     from .effect_traversal import (
         Candidate as Candidate,
         CandidatePath as CandidatePath,
@@ -294,6 +303,14 @@ _LAZY_EXPORTS: dict[str, tuple[str, str]] = {
     "SpliceEventCollection": (".splice_events", "SpliceEventCollection"),
     "SpliceJunctionRef": (".splice_events", "SpliceJunctionRef"),
     "discover_splice_events": (".splice_events", "discover_splice_events"),
+    # bounded local queries & iterative refinement
+    "LocalPhaseSplit": (".prediction_refinement", "LocalPhaseSplit"),
+    "OutcomeQueryResult": (".prediction_refinement", "OutcomeQueryResult"),
+    "PhaseSummary": (".prediction_refinement", "PhaseSummary"),
+    "partition_local_phase_blocks": (".prediction_refinement", "partition_local_phase_blocks"),
+    "query_effect_outcomes": (".prediction_refinement", "query_effect_outcomes"),
+    "refine_effect": (".prediction_refinement", "refine_effect"),
+    "summarize_phase": (".prediction_refinement", "summarize_phase"),
     "Candidate": (".effect_traversal", "Candidate"),
     "CandidatePath": (".effect_traversal", "CandidatePath"),
     "get_effect_candidates": (".effect_traversal", "get_effect_candidates"),
@@ -591,6 +608,15 @@ __all__ = [
     "SpliceEventCollection",
     "SpliceJunctionRef",
     "discover_splice_events",
+
+    # bounded local queries & iterative refinement
+    "LocalPhaseSplit",
+    "OutcomeQueryResult",
+    "PhaseSummary",
+    "partition_local_phase_blocks",
+    "query_effect_outcomes",
+    "refine_effect",
+    "summarize_phase",
 ]
 
 
