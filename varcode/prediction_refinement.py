@@ -48,7 +48,7 @@ from .effect_summary import (
     summarize_effect,
 )
 
-from .rna_evidence import _rna_observation_record, is_mutant_allele_linked_record
+from .rna_evidence import rna_observation_record, is_mutant_allele_linked_record
 
 if TYPE_CHECKING:
     from .effect_candidates import EffectCandidate
@@ -752,7 +752,7 @@ def _apply_rna_observations(
     changed = False
 
     for obs in observations:
-        record = _rna_observation_record(obs)
+        record = rna_observation_record(obs)
         observed_junctions = _junctions(record)
         if record.get("read_count") == 0 and not observed_junctions:
             model = obs.effect.mutant_transcript
