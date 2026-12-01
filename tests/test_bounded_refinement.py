@@ -302,3 +302,24 @@ def test_conflicting_allele_linked_rna_preserves_conflicts_and_truncated_search_
     assert truncated.work_explored == 2
     assert truncated.residual_effect.probability is None
     assert truncated.summary.search_status == "best_so_far"
+
+
+@pytest.mark.parametrize("observed", [False, True])
+def test_refine_preserves_junction_provenance_in_archives(cftr_transcript, observed):
+    from varcode import make_rna_outcome
+
+    variant = Variant("7", 117_531_115, "G", "A", genome=ensembl_grch38)
+    base = variant.effect_on_transcript(cftr_transcript)
+    skip = base.splice_events.exon_skips()[0].protein_candidates[0]
+    predicted = skip.effect.mutant_transcript.novel_junctions
+    assert predicted
+    observation = make_rna_outcome(
+        skip.effect, source="reads", read_count=12,
+        extra_evidence={"observed_junctions": predicted} if observed else {},
+    )
+    refined = base.refine(rna_resolver=[observation])
+    for effect in (refined, effect_from_json(refined.to_json())):
+        outcome = effect.summary().outcomes[0]
+        assert outcome.novel_junctions == predicted
+        assert outcome.evidence.short_tag == ("RNA junction" if observed else "RNA")
+        assert outcome.evidence.rna_junction_observed is observed
