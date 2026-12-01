@@ -1,5 +1,12 @@
 # Change Log
 
+## v13.8.0
+
+- Expose typed protein completeness on mutant transcripts. Missing producer metadata gives `ProteinCompleteness.UNKNOWN` (#798).
+- Add candidate-local protein change flags and zero-based altered protein intervals. For mapped fusions, use the frame and coordinates of both retained partners (#800).
+- Export paired candidate provenance from either annotator with `candidate_provenance` and provide a native effect-graph class registry for archive consumers (#799).
+- Encode cDNA coordinate vectors as lossless runs in candidate exports and native effect archives. Historical arrays remain readable (#797).
+
 ## v13.7.2
 
 - Preserve the distinction between predicted splice junctions and junctions observed by an RNA producer during refinement and serialization (#808).

@@ -4,7 +4,7 @@ from collections import OrderedDict
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 from types import NotImplementedType
-from typing import assert_type
+from typing import Any, assert_type
 
 from pyensembl import Transcript
 
@@ -15,7 +15,7 @@ from varcode import (
     ContigResolution, ContigResolver, CrypticSplicePolicy,
     DNAEffectAnnotator, EffectAnnotator, EffectCandidate, EffectCollection, EffectReference,
     EffectSummary, EvidenceSummary, FeatureContext, InvariantSummary, OutcomeSummary,
-    ProteinPreview, ReferenceAnchor, summarize_effect,
+    ProteinCompleteness, candidate_provenance, ProteinPreview, ReferenceAnchor, summarize_effect,
     AffectedSpliceSite, ExonRef, SpliceEvent, SpliceEventCollection,
     SpliceJunctionRef, discover_splice_events,
     LocalPhaseSplit, OutcomeQueryResult, PhaseSummary,
@@ -39,6 +39,14 @@ from varcode.vcf import read_vcf_into_dataframe
 def check_candidate_traversal(effect: MutationEffect) -> None:
     assert_type(get_effect_candidates(effect), tuple[Candidate, ...])
     assert_type(effect.uncertainty_axes, tuple[str, ...])
+    assert_type(effect.local_modifies_protein_sequence, bool | None)
+    assert_type(effect.altered_protein_interval, tuple[int, int] | None)
+    if effect.mutant_transcript is not None:
+        assert_type(effect.mutant_transcript.protein_completeness, ProteinCompleteness)
+    for candidate in get_effect_candidates(effect):
+        assert_type(candidate.has_enumerated_outcomes, bool)
+        assert_type(candidate_provenance(candidate), dict[str, Any])
+    assert_type(effect_serialization_classes(effect_graph_only=True), Mapping[tuple[str, str], type])
     summary = effect.summary()
     assert_type(summary, EffectSummary)
     assert_type(summarize_effect(effect, max_outcomes=2, equivalence="protein"), EffectSummary)

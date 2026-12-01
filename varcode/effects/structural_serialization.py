@@ -30,6 +30,7 @@ from serializable.helpers import (
 )
 
 from ..effect_candidates import EffectCandidate
+from ..product_coordinates import compact_product_fields, restore_product_fields
 
 if TYPE_CHECKING:
     from .effect_classes import MutationEffect
@@ -159,15 +160,19 @@ def _model_types() -> tuple[type, ...]:
     )
 
 
-def _all_subclasses(base: type) -> set[type]:
-    found: set[type] = {base}
-    pending: list[type] = list(base.__subclasses__())
-    while pending:
-        cls = pending.pop()
-        if cls not in found:
-            found.add(cls)
-            pending.extend(cls.__subclasses__())
-    return found
+@lru_cache(maxsize=1)
+def _effect_graph_types() -> frozenset[type]:
+    """Reviewed effect classes and the records used inside candidate graphs."""
+    from . import effect_classes
+    from ..effect_hypotheses import SpliceAxis
+    from ..germline import PhasePartition
+    from ..splice_outcomes import SpliceOutcomeSet
+
+    return frozenset({
+        *(getattr(effect_classes, name) for name in effect_classes.__all__),
+        effect_classes.HypothesisLimit, SpliceOutcomeSet, EffectReference,
+        EffectCandidate, SpliceAxis, PhasePartition, *_model_types(),
+    })
 
 
 @lru_cache(maxsize=1)
@@ -215,7 +220,6 @@ def _registry_bundle() -> tuple[
     from ..structural_variant import Breakend, StructuralVariant
     from ..variant import Variant
     from ..variant_collection import VariantCollection
-    from .effect_classes import MutationEffect
     from .effect_collection import EffectCollection
 
     reviewed: set[type] = {
@@ -259,8 +263,7 @@ def _registry_bundle() -> tuple[
         ReferenceGenomeSnapshot,
         TranscriptFeatureSnapshot,
         ReferenceTranscriptSnapshot,
-        *_model_types(),
-        *_all_subclasses(MutationEffect),
+        *_effect_graph_types(),
         *orf_graph_types(),
     }
 
@@ -321,8 +324,15 @@ def _registry_bundle() -> tuple[
     return MappingProxyType(by_key), frozenset(by_key.values()), MappingProxyType(allowed_callables)
 
 
-def effect_serialization_classes() -> Mapping[tuple[str, str], type]:
+def effect_serialization_classes(*, effect_graph_only: bool = False) -> Mapping[tuple[str, str], type]:
     """Return the read-only finite allowlist of classes for native effect archives.
+
+    Parameters
+    ----------
+    effect_graph_only : bool
+        Limit the registry to native effects and their candidate records, including
+        historical aliases. Useful for consumers that register variants, genomes,
+        transcripts, and ORF types separately.
 
     Returns
     -------
@@ -336,13 +346,19 @@ def effect_serialization_classes() -> Mapping[tuple[str, str], type]:
         ``_AssembledAllele``). No functions or dynamic module imports are
         permitted.
     """
-    return _registry_bundle()[0]
+    registry = _registry_bundle()[0]
+    if effect_graph_only:
+        graph_types = _effect_graph_types()
+        return MappingProxyType({key: cls for key, cls in registry.items() if cls in graph_types})
+    return registry
 
 
 def structural_effect_to_dict(
         root: Any, *, schema: str = "structural_effect_schema",
 ) -> dict[str, Any]:
     """Archive a native graph, or project one inert ``orf_comparison_schema`` outcome."""
+    from ..effect_hypotheses import RealizedTranscriptProduct
+    from ..mutant_transcript import MutantTranscript
     from ..structural_variant import StructuralVariant
     from ..variant import Variant
     from .effect_classes import MutationEffect, PhaseCandidateSet
@@ -404,6 +420,8 @@ def structural_effect_to_dict(
                     state = record_fields(value) if orf else {
                         f.name: getattr(value, f.name) for f in fields(value)
                     }
+                    if isinstance(value, (RealizedTranscriptProduct, MutantTranscript)):
+                        state = compact_product_fields(state)
                     nodes[indices[key]] = (type(value), encode(state), {})
                     return EffectReference(indices[key])
                 state = {}
@@ -452,6 +470,8 @@ def structural_effect_from_dict(
         root_class: type, state: Mapping[str, Any], *, schema: str = "structural_effect_schema",
 ) -> Any:
     """Reconstruct a validated native effect graph from ``state``."""
+    from ..effect_hypotheses import RealizedTranscriptProduct
+    from ..mutant_transcript import MutantTranscript
     from ..structural_variant import StructuralVariant
     from ..variant import Variant
     from .base import MutationEffect, Unresolved, normalize_legacy_hypothesis_limit_state
@@ -498,6 +518,8 @@ def structural_effect_from_dict(
                 _, node_fields, attached = nodes[index]
                 cls = type(objects[index])
                 values = decode(node_fields)
+                if cls in (RealizedTranscriptProduct, MutantTranscript):
+                    values = restore_product_fields(values)
                 if schema == "orf_effect_schema" and cls is ReferenceORF and "snapshot" in values:
                     restored = cls.from_dict(values["snapshot"], values["transcript"])
                     for name, item in restored.__dict__.items():

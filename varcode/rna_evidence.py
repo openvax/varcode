@@ -190,6 +190,7 @@ def make_fusion_outcome(
         protein = "M" + translate_sequence(coding[3:stop], codon_table=table)
         evidence.update(cds_start=cds_start, cds_end=cds_start + stop + 3,
                         protein_status="predicted_from_observed_rna")
+        evidence.setdefault("protein_completeness", "start_to_stop")
     evidence.update(transcript_model_id=str(transcript_model_id))
     if read_count is not None:
         evidence["read_count"] = read_count

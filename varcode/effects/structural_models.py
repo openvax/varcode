@@ -21,6 +21,7 @@ from dataclasses import dataclass, replace
 
 from ..circular_origin import TranscriptFrame, feature_overlaps, transcript_exons
 from ..mutant_transcript import AssembledAllele, MutantTranscript, ReferenceSegment
+from ..protein_completeness import ProteinCompleteness, translated_completeness
 from ..structural_variant import affected_span, junction_span_details
 from ..sv_allele_parser import breakend_local_side
 from .effect_helpers import exon_length
@@ -407,19 +408,25 @@ def translate_fused_cdna(
         fused_cdna, five_prime_transcript, five_prime_len,
         selenocysteine=(), three_prime_transcript=None):
     """Translate ``fused_cdna`` from the 5' partner's retained CDS start (#336, #701)."""
+    return _translate_fusion(fused_cdna, five_prime_transcript, five_prime_len,
+                             selenocysteine, three_prime_transcript)[0]
+
+
+def _translate_fusion(fused_cdna, five_prime_transcript, five_prime_len,
+                      selenocysteine, three_prime_transcript):
     from .codon_tables import (
         codon_table_for_transcript,
         initiator_as_met,
         translate_sequence,
     )
     if not has_complete_coding_sequence(five_prime_transcript):
-        return None
+        return None, ProteinCompleteness.UNKNOWN
     try:
         cds_start = min(five_prime_transcript.start_codon_spliced_offsets)
     except (AttributeError, ValueError):
-        return None
+        return None, ProteinCompleteness.UNKNOWN
     if cds_start >= five_prime_len:
-        return None
+        return None, ProteinCompleteness.UNKNOWN
     codon_table = codon_table_for_transcript(five_prime_transcript)
     coding = fused_cdna[cds_start:]
     if three_prime_transcript is not None:
@@ -430,8 +437,9 @@ def translate_fused_cdna(
             truncated, codon_table=codon_table, to_stop=True,
             selenocysteine={pos - cds_start for pos in selenocysteine})
     except ValueError:
-        return None
-    return initiator_as_met(protein, coding[:3], codon_table)
+        return None, ProteinCompleteness.UNKNOWN
+    protein = initiator_as_met(protein, coding[:3], codon_table)
+    return protein, translated_completeness(coding, protein, codon_table)
 
 
 def build_fusion_mutant_transcript(
@@ -481,12 +489,14 @@ def build_fusion_mutant_transcript(
         annotator_name="structural_variant",
     )
     decoded, uncertain, _ = segment_selenocysteine(model) or (set(), set(), set())
-    return replace(
-        model,
-        mutant_protein_sequence=translate_fused_cdna(
-            fused_cdna, five_prime_transcript, five_prime_end, decoded | uncertain,
-            three_prime_transcript=three_prime_transcript),
-    )
+    protein, completeness = _translate_fusion(
+        fused_cdna, five_prime_transcript, five_prime_end, decoded | uncertain,
+        three_prime_transcript)
+    evidence = {**evidence, "protein_completeness": completeness.value}
+    if protein is not None and completeness is ProteinCompleteness.PARTIAL_END:
+        start = min(five_prime_transcript.start_codon_spliced_offsets)
+        evidence.update(cds_start=start, cds_end=start + 3 * len(protein))
+    return replace(model, mutant_protein_sequence=protein, evidence=evidence)
 
 
 def build_translocation_mutant_transcript(variant, transcript):

@@ -4,6 +4,7 @@ import operator
 
 from ..effect_traversal import get_effect_candidates
 from ..mutant_transcript import retained_cds_start
+from ..protein_completeness import ProteinCompleteness
 from ..structural_variant import affected_span
 
 from .codon_tables import codon_table_for_transcript, translate_sequence
@@ -167,7 +168,8 @@ def _complete_sequence_changes(model, transcript, initiator):
         # An observed internal Met-to-stop ORF may only be missing 5' coverage.
         # Keep its ORF boundaries; use mapped codons to establish any change.
         return _partial_sequence_changes(model, transcript, table, initiator=initiator)
-    if (protein is not None and reference_protein is not None
+    if (model.protein_completeness is ProteinCompleteness.START_TO_STOP
+            and protein is not None and reference_protein is not None
             and "X" not in protein and "X" not in reference_protein
             # Ending exactly at a Sec residue is a decoding choice, not a change.
             and not (reference_protein.startswith(protein)
@@ -431,8 +433,8 @@ def structural_sequence_changes(effect):
     model = effect.mutant_transcript
     initiator = getattr(effect, "five_prime_transcript", transcript)
     coding_status = protein_status = None
-    if model is not None and (model.evidence or {}).get(
-            "protein_completeness", "start_to_stop") != "start_to_stop":
+    if (model is not None and "protein_completeness" in (model.evidence or {})
+            and model.protein_completeness is not ProteinCompleteness.START_TO_STOP):
         # A fragment is not a full-length protein; a shorter one isn't truncated.
         coding_status, protein_status = _partial_sequence_changes(
             model, transcript, codon_table_for_transcript(initiator),

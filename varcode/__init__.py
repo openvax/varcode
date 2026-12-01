@@ -20,12 +20,14 @@ Public imports below include compatibility names retained for existing callers.
 
 from __future__ import annotations
 
-import importlib
-from typing import TYPE_CHECKING, Any
+import importlib as _importlib
+from typing import TYPE_CHECKING as _TYPE_CHECKING, Any as _Any
 
 from .version import __version__
 
-if TYPE_CHECKING:
+if _TYPE_CHECKING:
+    from .provenance import candidate_provenance as candidate_provenance
+    from .protein_completeness import ProteinCompleteness as ProteinCompleteness
     from .annotators import (
         EffectAnnotator as EffectAnnotator,
         FastEffectAnnotator as FastEffectAnnotator,
@@ -274,6 +276,8 @@ _LAZY_EXPORTS: dict[str, tuple[str, str]] = {
     "Zygosity": (".genotype", "Zygosity"),
     # mutant_transcript
     "AssembledAllele": (".mutant_transcript", "AssembledAllele"),
+    "ProteinCompleteness": (".protein_completeness", "ProteinCompleteness"),
+    "candidate_provenance": (".provenance", "candidate_provenance"),
     "MutantTranscript": (".mutant_transcript", "MutantTranscript"),
     "ReferenceSegment": (".mutant_transcript", "ReferenceSegment"),
     "TranscriptEdit": (".mutant_transcript", "TranscriptEdit"),
@@ -475,7 +479,7 @@ __all__ = [
 
     # MutantTranscript data model + pluggable annotators (openvax/varcode#271)
     "AssembledAllele",
-    "MutantTranscript",
+    "MutantTranscript", "ProteinCompleteness", "candidate_provenance",
     "ReferenceSegment",
     "TranscriptEdit",
     "apply_variant_to_transcript",
@@ -620,16 +624,16 @@ __all__ = [
 ]
 
 
-def __getattr__(name: str) -> Any:
+def __getattr__(name: str) -> _Any:
     target = _LAZY_EXPORTS.get(name)
     if target is not None:
         module_name, attr_name = target
-        module = importlib.import_module(module_name, __name__)
+        module = _importlib.import_module(module_name, __name__)
         value = getattr(module, attr_name)
         globals()[name] = value
         return value
     if name in _LAZY_SUBMODULES:
-        module = importlib.import_module(f".{name}", __name__)
+        module = _importlib.import_module(f".{name}", __name__)
         globals()[name] = module
         return module
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

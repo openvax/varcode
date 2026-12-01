@@ -78,6 +78,10 @@ python_version = "3.11"
 files = [
     "varcode/protocols.py",
     "varcode/effect_traversal.py",
+    "varcode/provenance.py",
+    "varcode/product_coordinates.py",
+    "varcode/protein_completeness.py",
+    "varcode/effects/protein_interval.py",
     "varcode/effect_candidates.py",
     "varcode/effect_summary.py",
     "varcode/summary/__init__.py",

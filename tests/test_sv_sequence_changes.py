@@ -44,6 +44,10 @@ def _effect(transcript, cdna=None, protein=None, segments=None, evidence=None):
     return StructuralVariantEffect(variant, transcript, mutant_transcript=model)
 
 
+def _complete_protein(transcript, protein):
+    return _effect(transcript, protein=protein, evidence={"protein_completeness": "start_to_stop"})
+
+
 def _identity_segments(transcript):
     return (ReferenceSegment(transcript, 0, len(transcript.sequence)),)
 
@@ -58,9 +62,37 @@ def test_seven_audited_fusion_proteins_survive_filter():
     assert len(fusions) == 7
     assert all(f.mutant_protein_sequence != transcript.protein_sequence for f in fusions)
     assert all(f.modifies_protein_sequence is True for f in fusions)
+    assert all(f.local_modifies_protein_sequence is True for f in fusions)
+    # The mapped, in-frame partner starts immediately after residue 678.
+    in_frame = next(f for f in fusions if f.three_prime_transcript.id == "ENST00000324666")
+    assert in_frame.altered_protein_interval == (678, 678)
     assert all(f.modifies_coding_sequence is True for f in fusions)
     assert len(EffectCollection(fusions).drop_silent_and_noncoding()) == 7
     assert list(EffectCollection([effect]).drop_silent_and_noncoding()) == [effect]
+
+
+@pytest.mark.parametrize("inserted", ["", "GGC", "G"])
+def test_fusion_interval_follows_both_partners_and_inserted_bases(cftr, inserted):
+    partner = cftr.genome.transcript_by_id("ENST00000357654")
+    cut = min(cftr.start_codon_spliced_offsets) + 30
+    resume = min(partner.start_codon_spliced_offsets) + 30
+    segments = [ReferenceSegment(cftr, 0, cut)]
+    if inserted:
+        segments.append(ReferenceSegment(AssembledAllele(inserted), 0, len(inserted)))
+    segments.append(ReferenceSegment(partner, resume, len(partner.sequence)))
+    cdna = _render_segments(segments)
+    protein = structural.translate_fused_cdna(cdna, cftr, cut, three_prime_transcript=partner)
+    model = MutantTranscript(
+        reference_transcript=cftr, cdna_sequence=cdna, reference_segments=tuple(segments),
+        mutant_protein_sequence=protein, evidence={"protein_completeness": "start_to_stop"})
+    variant = StructuralVariant(cftr.contig, cftr.start, "BND", genome=cftr.genome)
+    end = len(protein) if len(inserted) % 3 else 10 + len(inserted) // 3
+    for primary, other in ((cftr, partner), (partner, cftr)):
+        effect = GeneFusion(variant, primary, other, mutant_transcript=model,
+                            five_prime_transcript=cftr, three_prime_transcript=partner)
+        assert effect.altered_protein_interval == (10, end)
+        effect.mutant_transcript = replace(model, reference_segments=())
+        assert effect.altered_protein_interval is None
 
 
 @pytest.mark.parametrize("transcript_id", ["ENST00000003084", "ENST00000357654"])
@@ -379,7 +411,7 @@ def test_unknown_completeness_preserves_mapped_changes_and_annotated_start(cftr,
 
 def test_reference_suffix_without_cdna_needs_transcript_completeness(cftr):
     protein = cftr.protein_sequence[cftr.protein_sequence.index("M", 1):]
-    complete = _effect(cftr, protein=protein)
+    complete = _complete_protein(cftr, protein)
     assert complete.modifies_protein_sequence is True
     unknown = _effect(cftr, protein=protein, evidence={
         "sequence_status": "observed_model_completeness_unknown"})
@@ -431,13 +463,15 @@ def test_complete_protein_and_partial_alternative_remain_unknown(cftr):
 
 @pytest.mark.parametrize("primary_status", [False, None])
 def test_later_changed_candidate_controls_flags_and_filter(cftr, primary_status):
-    primary = _effect(cftr, protein=cftr.protein_sequence if primary_status is False else None)
-    changed = _effect(cftr, protein=cftr.protein_sequence + "A")
+    primary = _complete_protein(cftr, cftr.protein_sequence) if primary_status is False else _effect(cftr)
+    changed = _complete_protein(cftr, cftr.protein_sequence + "A")
     primary.add_candidates((EffectCandidate(changed, source="rna", evidence={"reads": 3}),))
     before = primary.candidates
     assert primary.modifies_coding_sequence is True
     assert primary.modifies_protein_sequence is True
     assert list(EffectCollection([primary]).drop_silent_and_noncoding(False)) == [primary]
+    assert primary.local_modifies_protein_sequence is primary_status
+    assert changed.local_modifies_protein_sequence is True
     assert primary.candidates == before
     assert primary.candidates[1].evidence == {"reads": 3}
     # Self references and back edges must not recurse indefinitely.
@@ -446,7 +480,7 @@ def test_later_changed_candidate_controls_flags_and_filter(cftr, primary_status)
 
 
 def test_unchanged_plus_unknown_is_unknown(cftr):
-    unchanged = _effect(cftr, protein=cftr.protein_sequence)
+    unchanged = _complete_protein(cftr, cftr.protein_sequence)
     unknown = _effect(cftr)
     unchanged.add_primary_effects([unknown])
     assert unchanged.modifies_protein_sequence is None
@@ -454,8 +488,14 @@ def test_unchanged_plus_unknown_is_unknown(cftr):
     assert len(EffectCollection([unchanged]).drop_silent_and_noncoding(False)) == 0
 
 
+def test_unknown_protein_boundary_does_not_imply_truncation(cftr):
+    effect = _effect(cftr, protein=cftr.protein_sequence[:20])
+    assert effect.local_modifies_protein_sequence is None
+    assert effect.altered_protein_interval is None
+
+
 def test_explicit_protein_without_cds_does_not_prove_cds_unchanged(cftr):
-    effect = _effect(cftr, protein=cftr.protein_sequence)
+    effect = _complete_protein(cftr, cftr.protein_sequence)
     assert effect.modifies_protein_sequence is False
     assert effect.modifies_coding_sequence is None
     assert len(EffectCollection([effect]).drop_silent_and_noncoding()) == 0
@@ -474,7 +514,7 @@ def test_local_duplication_is_changed(cftr, isolate_span):
 
 def test_replacement_primary_effects_do_not_include_local_unknown(cftr):
     wrapper = _effect(cftr)
-    unchanged = _effect(cftr, protein=cftr.protein_sequence)
+    unchanged = _complete_protein(cftr, cftr.protein_sequence)
     wrapper.primary_effects = (unchanged,)
     assert wrapper.modifies_protein_sequence is False
     assert len(EffectCollection([wrapper]).drop_silent_and_noncoding()) == 0
@@ -512,6 +552,7 @@ def test_fusion_after_stop_is_unchanged_for_five_prime_partner(cftr):
                        five_prime_transcript=cftr, three_prime_transcript=partner)
     assert other.modifies_coding_sequence is True
     assert other.modifies_protein_sequence is True
+    assert other.altered_protein_interval is None
 
 
 @pytest.mark.parametrize("region", ["5utr", "3utr"])
@@ -558,7 +599,7 @@ def test_unresolved_and_cryptic_alternatives_are_not_known_unchanged(cftr):
         lambda p: Unresolved(p.variant, cftr, mechanism="missing_sequence"),
         lambda p: CrypticExonCandidate(p.variant, cftr.contig, cftr.start, cftr.start + 20),
     ):
-        primary = _effect(cftr, protein=cftr.protein_sequence)
+        primary = _complete_protein(cftr, cftr.protein_sequence)
         alternative = make_alt(primary)
         assert alternative.modifies_coding_sequence is None
         assert alternative.modifies_protein_sequence is None
