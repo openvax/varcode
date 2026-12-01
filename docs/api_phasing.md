@@ -32,10 +32,6 @@ for input requirements and examples.
 
 ::: varcode.partition_germline_by_phase
 
-::: varcode.PhasePartition
-
-::: varcode.PhaseHypothesis
-
 ::: varcode.enumerate_phase_hypotheses
 
 ::: varcode.detect_germline_overlap
@@ -45,8 +41,6 @@ for input requirements and examples.
 ::: varcode.default_germline_window
 
 ## Bounded local queries and iterative refinement
-
-::: varcode.LocalPhaseSplit
 
 ::: varcode.PhaseSummary
 

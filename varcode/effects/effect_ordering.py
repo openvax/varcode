@@ -419,13 +419,15 @@ def multi_gene_effect_sort_key(effect):
 
 def select_between_exonic_splice_site_and_alternate_effect(effect):
     """
-    Select the higher-priority consequence of a raw ExonicSpliceSite.
+    Select the higher-priority consequence of a bare ExonicSpliceSite.
 
-    SpliceOutcomeSet objects remain intact. Their priority_class already
-    accounts for the coding consequence conditional on normal splicing,
-    and selecting that consequence alone would discard other candidates.
+    ExonicSpliceSite objects with enumerated splice candidates remain intact
+    so their splice alternatives are preserved; their ``priority_class``
+    already accounts for the coding consequence conditional on normal splicing.
     """
     if effect.__class__ is not ExonicSpliceSite:
+        return effect
+    if effect._has_splice_candidates():
         return effect
     if effect.alternate_effect is None:
         return effect

@@ -11,7 +11,7 @@
 # limitations under the License.
 
 from pyensembl import ensembl_grch37 as ensembl
-from varcode import Variant, SpliceOutcomeSet
+from varcode import Variant
 from varcode.effects import (
     Substitution,
     Deletion,
@@ -35,8 +35,6 @@ def _get_effect(chrom, pos, dna_ref, dna_alt, transcript_id):
     # ExonicSpliceSite default shape and the SpliceOutcomeSet wrapper
     # (compat alias resolves to NormalSplicing.coding_effect).
     if isinstance(effect, ExonicSpliceSite):
-        return effect.alternate_effect
-    if isinstance(effect, SpliceOutcomeSet):
         return effect.alternate_effect
     return effect
 

@@ -44,10 +44,6 @@ class EffectReference(DataclassSerializable):
     index: int
 
 
-# Backwards-compatible alias for legacy serialized archives.
-_EffectReference = EffectReference
-
-
 # Explicit post-construction annotation state. Do not archive caches, logger
 # handles, or arbitrary implementation attributes from __dict__.
 _ATTACHED_FIELDS = (
@@ -63,16 +59,6 @@ _ATTACHED_FIELDS = (
     "orf_annotation",
     "open_phase_blocks", "search_status", "refinement_conflicts",
 )
-
-# Legacy attachment keys written by pre-13.1 archives; still accepted on decode
-# so older serialized archives remain readable without retaining private slots.
-_LEGACY_ATTACHED_FIELDS = frozenset({
-    "_cryptic_candidates",
-    "_splice_candidates",
-    "_extra_candidates",
-    "most_likely_candidate",
-    "highest_priority_candidate",
-})
 
 # A comparison describes one outcome, independently of candidate containers
 # and back-references to an enclosing annotation. Its inert projection retains
@@ -110,9 +96,7 @@ def needs_effect_graph_serialization(effect: Any) -> bool:
     attachments (``candidates``, ``realized_candidates``, ``mutant_transcript``,
     ``germline_*``, etc.) are never silently dropped by ``to_dict()``.
     """
-    from .effect_classes import PhaseCandidateSet
-
-    if isinstance(effect, PhaseCandidateSet):
+    if "_lazy_splice_state" in effect.__dict__:
         return True
     init_names = _init_param_names(type(effect))
     return any(
@@ -127,7 +111,6 @@ def _model_types() -> tuple[type, ...]:
     from ..effect_hypotheses import (
         ClassifiedOutcome,
         EffectHypothesis,
-        RealizedEffectCandidate,
         RealizedTranscriptProduct,
         SpliceOption,
         SplicePlan,
@@ -152,7 +135,6 @@ def _model_types() -> tuple[type, ...]:
         AssembledAllele,
         ClassifiedOutcome,
         EffectHypothesis,
-        RealizedEffectCandidate,
         RealizedTranscriptProduct,
         SpliceOption,
         SplicePlan,
@@ -165,13 +147,15 @@ def _effect_graph_types() -> frozenset[type]:
     """Reviewed effect classes and the records used inside candidate graphs."""
     from . import effect_classes
     from ..effect_hypotheses import SpliceAxis
-    from ..germline import PhasePartition
-    from ..splice_outcomes import SpliceOutcomeSet
+    from ..germline_phasing import PhasePartition
 
     return frozenset({
         *(getattr(effect_classes, name) for name in effect_classes.__all__),
-        effect_classes.HypothesisLimit, SpliceOutcomeSet, EffectReference,
-        EffectCandidate, SpliceAxis, PhasePartition, *_model_types(),
+        EffectReference,
+        EffectCandidate,
+        SpliceAxis,
+        PhasePartition,
+        *_model_types(),
     })
 
 
@@ -197,10 +181,8 @@ def _registry_bundle() -> tuple[
     from ..germline import (
         Completeness,
         GermlineContext,
-        PhaseHypothesis,
-        PhasePartition,
     )
-    from ..mutant_transcript import AssembledAllele
+    from ..germline_phasing import PhasePartition
     from ..orf import (
         ORFAnnotation,
         ORFOutcome,
@@ -216,7 +198,6 @@ def _registry_bundle() -> tuple[
         orf_graph_types,
     )
     from ..rna_evidence import RNAEvidence
-    from ..splice_outcomes import SpliceCandidateRNAEvidence, SpliceOutcomeSet  # noqa: F401
     from ..structural_variant import Breakend, StructuralVariant
     from ..variant import Variant
     from ..variant_collection import VariantCollection
@@ -251,10 +232,8 @@ def _registry_bundle() -> tuple[
         ORFDiscoveryAssessment,
         Completeness,
         GermlineContext,
-        PhaseHypothesis,
         PhasePartition,
         RNAEvidence,
-        SpliceCandidateRNAEvidence,
         ORFAnnotation,
         ORFOutcome,
         ORFProduct,
@@ -268,7 +247,7 @@ def _registry_bundle() -> tuple[
     }
 
     try:
-        from orfdata import PinnedEnsemblGenome, ReferenceORF
+        from orfdata import ReferenceORF
         from orfdata.catalog import CatalogStatus
         from orfdata.rna import ProteinProduct, RNAFeature
         reviewed.update({
@@ -276,10 +255,6 @@ def _registry_bundle() -> tuple[
             CatalogStatus,
             ProteinProduct,
             RNAFeature,
-            # Legacy pinned-genome subclass (orfdata>=0.53.0 returns plain
-            # pyensembl.Genome; retain PinnedEnsemblGenome so pre-0.53 archives
-            # still decode through the finite allowlist).
-            PinnedEnsemblGenome,
         })
     except ImportError:
         pass
@@ -287,37 +262,12 @@ def _registry_bundle() -> tuple[
     by_key: dict[tuple[str, str], type] = {
         (cls.__module__, cls.__qualname__): cls for cls in reviewed
     }
-    # Retain legacy ("varcode.effects.effect_classes", Name) keys for pre-13.2
-    # archives written before effect_classes was split into domain modules.
-    from . import effect_classes
-
-    for export_name in effect_classes.__all__:
-        exported_cls = getattr(effect_classes, export_name)
-        if isinstance(exported_cls, type) and exported_cls in reviewed:
-            by_key.setdefault(("varcode.effects.effect_classes", exported_cls.__qualname__), exported_cls)
-    # Explicit legacy aliases for archives written under earlier 11.x-13.3 names.
-    by_key.update({
-        ("varcode.effects.base", "HypothesisLimit"): effect_classes.Unresolved,
-        ("varcode.effects.effect_classes", "HypothesisLimit"): effect_classes.Unresolved,
-        ("varcode.germline", "PhaseHypothesis"): PhaseHypothesis,
-        ("varcode.germline", "PhasePartition"): PhasePartition,
-        ("varcode.effects.structural_serialization", "_EffectReference"): EffectReference,
-        ("varcode.mutant_transcript", "_AssembledAllele"): AssembledAllele,
-        ("varcode.effects.structural", "_AssembledAllele"): AssembledAllele,
-        ("varcode.orf", "_ORFTranscript"): ORFTranscriptView,
-        ("varcode.uorf", "UORFAnnotation"): ORFAnnotation,
-        ("varcode.uorf", "ORFTranscript"): ORFTranscriptView,
-        ("varcode.orf_serialization", "_ReferenceGenome"): ReferenceGenomeSnapshot,
-        ("varcode.orf_serialization", "_Feature"): TranscriptFeatureSnapshot,
-        ("varcode.orf_serialization", "_ReferenceTranscript"): ReferenceTranscriptSnapshot,
-    })
     from ..variant import variant_ascending_position_sort_key
     from .effect_collection import default_effect_sort_key
     from .effect_ordering import multi_gene_effect_sort_key
 
     allowed_callables: dict[tuple[str, str], Any] = {
         ("varcode.effects.effect_collection", "default_effect_sort_key"): default_effect_sort_key,
-        ("varcode.effects.effect_collection", "_default_effect_sort_key"): default_effect_sort_key,
         ("varcode.effects.effect_ordering", "multi_gene_effect_sort_key"): multi_gene_effect_sort_key,
         ("varcode.variant", "variant_ascending_position_sort_key"): variant_ascending_position_sort_key,
     }
@@ -361,7 +311,7 @@ def structural_effect_to_dict(
     from ..mutant_transcript import MutantTranscript
     from ..structural_variant import StructuralVariant
     from ..variant import Variant
-    from .effect_classes import MutationEffect, PhaseCandidateSet
+    from .effect_classes import MutationEffect
 
     indices: dict[int, int] = {}
     nodes: list[Any] = []
@@ -424,6 +374,8 @@ def structural_effect_to_dict(
                         state = compact_product_fields(state)
                     nodes[indices[key]] = (type(value), encode(state), {})
                     return EffectReference(indices[key])
+                if "_lazy_splice_state" in value.__dict__:
+                    _ = value.candidates
                 state = {}
                 for name, parameter in signature(type(value).__init__).parameters.items():
                     if name == "self" or parameter.kind in (
@@ -431,11 +383,7 @@ def structural_effect_to_dict(
                         continue
                     if comparison and name in _ALTERNATIVE_FIELDS:
                         continue
-                    if isinstance(value, PhaseCandidateSet) and name == "candidates":
-                        state[name] = value.candidate_effects
-                    elif name == "candidates" and hasattr(value, "_candidates"):
-                        state[name] = value._candidates
-                    elif hasattr(value, name):
+                    if hasattr(value, name):
                         state[name] = getattr(value, name)
                     elif parameter.default is Parameter.empty:
                         raise ValueError("Missing effect constructor field: %s" % name)
@@ -474,8 +422,7 @@ def structural_effect_from_dict(
     from ..mutant_transcript import MutantTranscript
     from ..structural_variant import StructuralVariant
     from ..variant import Variant
-    from .base import MutationEffect, Unresolved, normalize_legacy_hypothesis_limit_state
-    from .hypothesis_limit import HypothesisLimit
+    from .base import MutationEffect
 
     if schema == "orf_comparison_schema":
         raise ValueError("Comparison projections are inert, not reconstructable effect graphs")
@@ -495,9 +442,6 @@ def structural_effect_from_dict(
         special_types = (ReferenceORF, ORFTranscriptView, Variant, StructuralVariant)
     objects: list[Any] = []
     for cls, _, attached in nodes:
-        # Pickle resolves the old Python name directly, outside the JSON registry.
-        if cls is HypothesisLimit:
-            cls = Unresolved
         if not objects and cls is not root_class:
             raise ValueError("Effect root class does not match archive")
         if not isinstance(cls, type) or not (
@@ -525,36 +469,15 @@ def structural_effect_from_dict(
                     for name, item in restored.__dict__.items():
                         object.__setattr__(objects[index], name, item)
                 else:
-                    if (
-                        cls is Unresolved
-                        and "mechanism" not in values
-                        and ("max_hypotheses" in values or "phase" in values)
-                    ):
-                        values = normalize_legacy_hypothesis_limit_state(values)
                     cls.__init__(objects[index], **values)
                 decoded_attached = decode(attached)
                 for name, item in decoded_attached.items():
-                    if name in _LEGACY_ATTACHED_FIELDS:
-                        continue
                     if name not in _ATTACHED_FIELDS:
                         raise ValueError("Unknown effect attachment: %s" % name)
                     if name == "extra_candidates":
                         objects[index].add_candidates(item)
                     else:
                         setattr(objects[index], name, item)
-                for name, item in decoded_attached.items():
-                    if name in ("_extra_candidates", "_splice_candidates"):
-                        objects[index].add_candidates(item)
-                    elif name == "_cryptic_candidates":
-                        from .structural_candidates import cryptic_exon_candidate
-
-                        base_ev = dict(getattr(objects[index], "candidate_evidence", None) or {})
-                        sv_type = getattr(getattr(objects[index], "variant", None), "sv_type", None)
-                        if sv_type is not None:
-                            base_ev["sv_type"] = sv_type
-                        objects[index].add_candidates(
-                            cryptic_exon_candidate(c, base_evidence=base_ev) for c in item
-                        )
             return objects[index]
         if isinstance(value, EffectCandidate):
             return replace(

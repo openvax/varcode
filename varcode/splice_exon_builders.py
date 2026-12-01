@@ -368,7 +368,10 @@ def build_exon_skip_mutant_transcript(variant, transcript, exon, skipped=None):
         source_variant=variant,
     )
 
+    from .protein_completeness import ProteinCompleteness, translated_completeness
+
     mut_protein = ""
+    completeness = ProteinCompleteness.UNKNOWN
     if new_cds_start is not None and new_cds_start < len(post_skip_cdna):
         codon_table = codon_table_for_transcript(transcript)
         coding = post_skip_cdna[new_cds_start:]
@@ -382,6 +385,8 @@ def build_exon_skip_mutant_transcript(variant, transcript, exon, skipped=None):
                 selenocysteine=selenocysteine)
         except ValueError:
             mut_protein = ""
+        else:
+            completeness = translated_completeness(coding, mut_protein, codon_table)
 
     return MutantTranscript(
         reference_transcript=transcript,
@@ -389,6 +394,7 @@ def build_exon_skip_mutant_transcript(variant, transcript, exon, skipped=None):
         cdna_sequence=post_skip_cdna,
         mutant_protein_sequence=mut_protein,
         annotator_name="splice_outcomes",
+        evidence={"protein_completeness": completeness.value},
     )
 
 

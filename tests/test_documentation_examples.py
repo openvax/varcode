@@ -11,7 +11,6 @@ from pyensembl import cached_release
 import varcode
 from varcode import EffectCandidate, StructuralVariant, Variant
 from varcode.effects import Deletion
-from varcode.effect_hypotheses import RealizedEffectCandidate
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -148,7 +147,6 @@ def test_documentation_effect_families_keep_all_classes():
     documented = re.findall(r"^::: varcode.effects.effect_classes\.(\w+)$", guide, re.M)
     assert set(documented) == classes
     assert len(documented) == len(classes)
-    assert "::: varcode.SpliceOutcomeSet" in guide
 
 
 @pytest.mark.parametrize("path,anchor,destination", [

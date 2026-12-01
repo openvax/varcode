@@ -1,4 +1,4 @@
-"""Construction and legacy type checks for hypothesis-limited effects."""
+"""Construction helper for hypothesis-limited Unresolved effects."""
 
 from __future__ import annotations
 
@@ -26,18 +26,3 @@ def unresolved_hypothesis_limit(
         reference_effect=reference_effect,
         details={"max_hypotheses": max_hypotheses, "phase": phase},
     )
-
-
-class _HypothesisLimitType(type):
-    def __instancecheck__(cls, effect: object) -> bool:
-        return isinstance(effect, Unresolved) and effect.mechanism == "hypothesis_limit"
-
-    __call__ = staticmethod(unresolved_hypothesis_limit)
-
-
-class HypothesisLimit(Unresolved, metaclass=_HypothesisLimitType):
-    """Historical constructor and type check for capped Unresolved effects."""
-
-    @classmethod
-    def from_dict(cls, state_dict):
-        return Unresolved.from_dict(state_dict)

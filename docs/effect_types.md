@@ -12,9 +12,9 @@ from the source docstrings; this is reference material, not a required first rea
 |---|---|
 | [Coding changes](#coding-effects) | `Substitution`, `Insertion`, `Deletion`, `FrameShift`, `PrematureStop`, `Silent` |
 | [Noncoding and untranslated regions](#noncoding-effects) | `Intronic`, `FivePrimeUTR`, `ThreePrimeUTR`, `NoncodingTranscript`, `Intergenic` |
-| [Splice effects](#splice-effects) | `SpliceOutcomeSet`, with `NormalSplicing`, `ExonSkipping`, `IntronRetention`, or cryptic-site candidates |
+| [Splice effects](#splice-effects) | `SpliceDonor`, `SpliceAcceptor`, `ExonicSpliceSite`, `IntronicSpliceSite`, with `NormalSplicing`, `ExonSkipping`, `IntronRetention`, or cryptic-site candidates |
 | [Structural effects](#structural-effects) | `StructuralVariantEffect`, `GeneFusion`, `TranslocationToIntergenic`, `TranslocationToUnannotatedContig` |
-| [Linked variants and phase](#haplotype-effects) | `HaplotypeEffect`, `PhaseCandidateSet` |
+| [Linked variants and phase](#haplotype-effects) | `HaplotypeEffect` and phase-tagged `.candidates` on effects |
 | [Inherited allele overlap](germline.md#loss-of-heterozygosity-loh) | `GermlineAlleleOverlap`: no new allele sequence; LOH unassessed |
 | [Unknown results and failures](#unknown-results) | `Unresolved`, `IncompleteTranscript`, `Failure` |
 
@@ -28,11 +28,9 @@ describe a protein change. Splice-signal disruption effects (`SpliceDonor`,
 `SpliceSite`) and region effects (`Intronic`, `FivePrimeUTR`, ...) carry no
 protein consequence on their own.
 
-Most effects are a single answer. Subclasses of `MultiOutcomeEffect`
-(`SpliceOutcomeSet`, `ExonicSpliceSite`, the structural-variant effects,
-`HaplotypeEffect`, `PhaseCandidateSet`) hold several candidate effects when the
-protein-level outcome isn't determined. Each provides `.candidates`,
-`.most_likely_effect`, and `.highest_priority_effect`.
+Every `MutationEffect` exposes `.candidates`, `.most_likely_effect`, and
+`.highest_priority_effect` uniformly whenever alternative splicing, phasing,
+or structural outcomes exist.
 
 Severity ordering across types is set by
 [`effect_priority`](api_effects.md#varcode.effect_priority).
@@ -166,8 +164,6 @@ these saved results without reannotation.
 
 See the [splice guide](splice_variants.md) for candidate access.
 
-::: varcode.SpliceOutcomeSet
-
 ::: varcode.effects.effect_classes.SpliceSite
 
 ::: varcode.effects.effect_classes.IntronicSpliceSite
@@ -217,17 +213,13 @@ Legacy event-type classes remain importable; the default annotator emits
 
 ::: varcode.effects.effect_classes.HaplotypeEffect
 
-::: varcode.effects.effect_classes.PhaseCandidateSet
-
 ::: varcode.effects.effect_classes.GermlineAlleleOverlap
 
 ## Unknown results
 
 When an annotation exceeds its hypothesis cap, the result is an `Unresolved`
 with `mechanism == "hypothesis_limit"`. Its `details` contain `max_hypotheses`
-and `phase`. Older code can still construct this result through
-`HypothesisLimit(variant, transcript, max_hypotheses, phase)` and identify it
-with `isinstance(effect, HypothesisLimit)`.
+and `phase`.
 
 ::: varcode.effects.effect_classes.Unresolved
 

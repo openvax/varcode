@@ -15,7 +15,6 @@ from varcode import (
     EffectCollection,
     EffectReference,
     GermlineContext,
-    SpliceOutcomeSet,
     StructuralVariant,
     Variant,
     VariantCollection,
@@ -41,7 +40,7 @@ from varcode.effects import (
     Substitution,
     TranslocationToIntergenic,
 )
-from varcode.effects.effect_classes import HaplotypeEffect, PhaseCandidateSet
+from varcode.effects.effect_classes import HaplotypeEffect
 from varcode.mutant_transcript import AssembledAllele
 from varcode.orf import ORFTranscriptView
 from varcode.orf_serialization import (
@@ -74,24 +73,11 @@ def test_effect_serialization_classes_is_finite_readonly_allowlist():
     assert registry[("varcode.orf_serialization", "TranscriptFeatureSnapshot")] is TranscriptFeatureSnapshot
     assert registry[("varcode.orf_serialization", "ReferenceTranscriptSnapshot")] is ReferenceTranscriptSnapshot
     assert registry[("varcode.effects.effect_collection", "EffectCollection")] is EffectCollection
-    assert registry[("varcode.effects.effect_classes", "Substitution")] is Substitution
-    assert registry[("varcode.effects.effect_classes", "GeneFusion")] is GeneFusion
-    assert registry[("varcode.effects.effect_classes", "HaplotypeEffect")] is HaplotypeEffect
-    assert registry[("varcode.effects.effect_classes", "PhaseCandidateSet")] is PhaseCandidateSet
-    assert registry[("varcode.splice_outcomes", "SpliceOutcomeSet")] is SpliceOutcomeSet
-
-    # Backwards-compatible legacy serialized aliases
-    from varcode import PhaseHypothesis, PhasePartition
-
-    assert registry[("varcode.germline", "PhaseHypothesis")] is PhaseHypothesis
-    assert registry[("varcode.germline", "PhasePartition")] is PhasePartition
-    assert registry[("varcode.effects.structural_serialization", "_EffectReference")] is EffectReference
-    assert registry[("varcode.mutant_transcript", "_AssembledAllele")] is AssembledAllele
-    assert registry[("varcode.effects.structural", "_AssembledAllele")] is AssembledAllele
-    assert registry[("varcode.orf", "_ORFTranscript")] is ORFTranscriptView
-    assert registry[("varcode.orf_serialization", "_ReferenceGenome")] is ReferenceGenomeSnapshot
-    assert registry[("varcode.orf_serialization", "_Feature")] is TranscriptFeatureSnapshot
-    assert registry[("varcode.orf_serialization", "_ReferenceTranscript")] is ReferenceTranscriptSnapshot
+    assert registry[("varcode.effects.coding_effects", "Substitution")] is Substitution
+    assert registry[("varcode.effects.structural_effects", "GeneFusion")] is GeneFusion
+    assert registry[("varcode.effects.structural_effects", "HaplotypeEffect")] is HaplotypeEffect
+    from varcode.germline_phasing import PhasePartition
+    assert registry[("varcode.germline_phasing", "PhasePartition")] is PhasePartition
 
 
 def test_ordinary_and_splice_effect_round_trip():
@@ -107,8 +93,7 @@ def test_ordinary_and_splice_effect_round_trip():
     splice_effect = Variant("7", 117531115, "G", "A", genome).effect_on_transcript(
         transcript, annotator="fast"
     )
-    assert isinstance(splice_effect, SpliceOutcomeSet)
-    assert splice_effect.disrupted_signal_class is SpliceDonor
+    assert isinstance(splice_effect, SpliceDonor)
 
     for original in (fast_sub, tm_sub, splice_effect):
         encoded = effect_to_json(original)
@@ -122,21 +107,11 @@ def test_ordinary_and_splice_effect_round_trip():
 
     restored_tm = effect_from_json(effect_to_json(tm_sub))
     assert restored_tm.candidates[0].effect is restored_tm
-
-    # Pre-13.2 archives stored effect classes under varcode.effects.effect_classes;
-    # ensure they still decode cleanly after splitting into domain modules.
-    legacy_json = effect_to_json(fast_sub).replace(
-        '"varcode.effects.coding_effects"', '"varcode.effects.effect_classes"'
-    )
-    assert '"varcode.effects.effect_classes"' in legacy_json
-    restored_legacy = effect_from_json(legacy_json)
-    assert type(restored_legacy) is Substitution
-    assert restored_legacy.short_description == fast_sub.short_description
     assert restored_tm.most_likely_candidate is restored_tm.candidates[0]
 
     restored_splice = effect_from_json(effect_to_json(splice_effect))
-    assert isinstance(restored_splice, SpliceOutcomeSet)
-    assert restored_splice.disrupted_signal_class is SpliceDonor
+    assert isinstance(restored_splice, SpliceDonor)
+    assert len(restored_splice.candidates) == len(splice_effect.candidates)
 
     collection = EffectCollection(
         [fast_sub, tm_sub, splice_effect],
@@ -173,7 +148,7 @@ def test_phased_and_germline_effect_graphs_round_trip():
     assert restored_uncertain.candidates[0].effect is restored_uncertain
     assert restored_uncertain.to_dict() == uncertain.to_dict()
 
-    # 2. Fast annotator PhaseCandidateSet with unknown germline phase
+    # 2. Fast annotator with unknown germline phase attaches phase candidates directly
     start_pos = sorted(transcript.start_codon_positions)
     g_start = Variant("7", start_pos[0], "A", "C", genome)
     s_start = Variant("7", start_pos[1], "T", "C", genome)
@@ -182,9 +157,11 @@ def test_phased_and_germline_effect_graphs_round_trip():
         annotator="fast",
         germline=GermlineContext.from_variants([g_start]),
     )
-    assert isinstance(phase_set, PhaseCandidateSet)
+    assert isinstance(phase_set, StartLoss)
+    assert phase_set.germline_phase_state == "unknown"
     restored_phase_set = effect_from_json(effect_to_json(phase_set))
-    assert isinstance(restored_phase_set, PhaseCandidateSet)
+    assert isinstance(restored_phase_set, StartLoss)
+    assert restored_phase_set.germline_phase_state == "unknown"
     assert {(c.effect.ref_codon, c.effect.alt_codon) for c in restored_phase_set.candidates} == {
         ("CTG", "CCG"),
         ("ATG", "ACG"),
@@ -271,56 +248,6 @@ def test_structural_and_extra_orf_effect_graphs_round_trip():
         restored_orf_coll.orf_annotations[0].to_dict()
         == orf_effects.orf_annotations[0].to_dict()
     )
-
-
-def test_legacy_private_class_aliases_remain_readable():
-    genome = cached_release(81)
-    transcript = genome.transcript_by_id("ENST00000003084")
-    exon = transcript.exons[4]
-    sv = StructuralVariant(
-        "7",
-        exon.start + 10,
-        "DEL",
-        end=exon.end - 10,
-        genome=genome,
-        alt_assembly="ATGAAATAG",
-    )
-    effect = sv.effect_on_transcript(transcript, annotator="fast")
-    legacy_sv_json = (
-        effect_to_json(effect)
-        .replace('"EffectReference"', '"_EffectReference"')
-        .replace(
-            '{"__module__": "varcode.mutant_transcript", "__name__": "AssembledAllele"}',
-            '{"__module__": "varcode.effects.structural", "__name__": "_AssembledAllele"}',
-        )
-    )
-    restored_sv = effect_from_json(legacy_sv_json)
-    assert restored_sv.to_dict() == effect.to_dict()
-    assert isinstance(
-        restored_sv.mutant_transcript.reference_segments[0].source,
-        AssembledAllele,
-    )
-
-    orf_tx = synthetic_orf_transcript()
-    orf_ref = orf_tx.record().bind(orf_tx)
-    orf_effect = orf_tx.variant(6, "A", "G").effects(extra_orfs=[orf_ref])[0]
-    legacy_orf_json = (
-        effect_to_json(orf_effect)
-        .replace('"EffectReference"', '"_EffectReference"')
-        .replace('"ORFTranscriptView"', '"_ORFTranscript"')
-        .replace('"ReferenceGenomeSnapshot"', '"_ReferenceGenome"')
-        .replace('"TranscriptFeatureSnapshot"', '"_Feature"')
-        .replace('"ReferenceTranscriptSnapshot"', '"_ReferenceTranscript"')
-    )
-    restored_orf = effect_from_json(legacy_orf_json)
-    assert restored_orf.orf_annotation.to_dict() == orf_effect.orf_annotation.to_dict()
-
-    legacy_coll_json = effect_collection_to_json(EffectCollection([effect])).replace(
-        '"default_effect_sort_key"', '"_default_effect_sort_key"'
-    )
-    restored_coll = effect_collection_from_json(legacy_coll_json)
-    assert len(restored_coll) == 1
-    assert restored_coll[0].to_dict() == effect.to_dict()
 
 
 def test_rejects_unreviewed_classes_functions_and_prevents_arbitrary_imports(
@@ -500,21 +427,15 @@ def test_registered_annotators_public_api():
     assert "custom_test_annotator" not in registered_annotators()
 
 
-def test_legacy_hypothesis_limit_archives_and_alias_resolve_to_unresolved():
+def test_hypothesis_limit_unresolved_round_trips():
     import varcode
     from varcode.effects import Unresolved, effect_classes
-    from varcode.germline import PhasePartition
+    from varcode.germline_phasing import PhasePartition
 
-    # Removed from public __all__, but legacy getattr alias stays readable for
-    # downstream allowlists (e.g. vaxrank/native_serialization.py).
     assert "HypothesisLimit" not in varcode.__all__
     assert "HypothesisLimit" not in varcode.effects.__all__
     assert "HypothesisLimit" not in effect_classes.__all__
-    assert varcode.HypothesisLimit is varcode.effects.HypothesisLimit is effect_classes.HypothesisLimit
-
-    classes = effect_serialization_classes()
-    assert classes[("varcode.effects.base", "HypothesisLimit")] is Unresolved
-    assert classes[("varcode.effects.effect_classes", "HypothesisLimit")] is Unresolved
+    assert not hasattr(varcode, "HypothesisLimit")
 
     genome = cached_release(81)
     transcript = genome.transcript_by_id("ENST00000003084")
@@ -535,50 +456,3 @@ def test_legacy_hypothesis_limit_archives_and_alias_resolve_to_unresolved():
     assert type(round_tripped) is Unresolved
     assert round_tripped == current
     assert round_tripped.details == {"max_hypotheses": 1, "phase": phase}
-
-    # Synthetic pre-13.4 flat HypothesisLimit JSON archive.
-    legacy_payload = json.loads(effect_to_json(current))
-    legacy_payload["__class__"] = {
-        "__module__": "varcode.effects.effect_classes",
-        "__name__": "HypothesisLimit",
-    }
-    legacy_payload.pop("mechanism")
-    legacy_payload.pop("reason")
-    legacy_details = legacy_payload.pop("details")
-    legacy_payload["max_hypotheses"] = legacy_details["max_hypotheses"]
-    legacy_payload["phase"] = legacy_details["phase"]
-
-    decoded_legacy = effect_from_json(json.dumps(legacy_payload))
-    assert type(decoded_legacy) is Unresolved
-    assert decoded_legacy.mechanism == "hypothesis_limit"
-    assert decoded_legacy.reason == current.reason
-    assert decoded_legacy.details == {"max_hypotheses": 1, "phase": phase}
-    assert decoded_legacy.reference_effect == ref_effect
-
-    # Synthetic pre-13.4 effect-graph HypothesisLimit archive (with variants attached).
-    current_graph = predict_transcript_model_effect(
-        (somatic,), transcript, germline_variants=(germline,), max_phase_hypotheses=1
-    )
-    graph_payload = json.loads(effect_to_json(current_graph))
-    graph_payload["__class__"] = {
-        "__module__": "varcode.effects.base",
-        "__name__": "HypothesisLimit",
-    }
-    root_node = graph_payload["nodes"]["__value__"][0]["__value__"]
-    root_node[0] = {
-        "__module__": "varcode.effects.base",
-        "__name__": "HypothesisLimit",
-    }
-    node_fields = root_node[1]
-    node_fields.pop("mechanism")
-    node_fields.pop("reason")
-    node_details = node_fields.pop("details")
-    node_fields["max_hypotheses"] = node_details["max_hypotheses"]
-    node_fields["phase"] = node_details["phase"]
-
-    decoded_graph = effect_from_json(json.dumps(graph_payload))
-    assert type(decoded_graph) is Unresolved
-    assert decoded_graph.mechanism == "hypothesis_limit"
-    assert decoded_graph.details["max_hypotheses"] == 1
-    assert decoded_graph.details["phase"] == phase
-    assert decoded_graph.variants == (somatic,)

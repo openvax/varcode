@@ -18,8 +18,7 @@ from varcode.effects import (
     Substitution,
     Unresolved,
 )
-from varcode.effects.effect_classes import HaplotypeEffect, PhaseCandidateSet
-from varcode.germline import PhaseHypothesis
+from varcode.effects.effect_classes import HaplotypeEffect
 
 
 def _forbid_db_property():
@@ -172,9 +171,6 @@ def test_relocated_unindexed_custom_bundle_roundtrip(tmp_path):
     v_sub2 = Variant("1", 16, "A", "G", genome)
     sub_eff = v_sub.effect_on_transcript(t1, annotator="transcript_model")
     sub_eff2 = v_sub2.effect_on_transcript(t1, annotator="transcript_model")
-    h1 = PhaseHypothesis(cis=(), trans=(v_sub2,), phase_state="unknown", haplotype="h1")
-    h2 = PhaseHypothesis(cis=(v_sub2,), trans=(), phase_state="unknown", haplotype="h2")
-
     effects = [
         *Variant("1", 10, "A", "G", genome).effects(annotator="transcript_model"),  # StartLoss
         *v_sub.effects(annotator="transcript_model"),                               # Substitution
@@ -182,7 +178,7 @@ def test_relocated_unindexed_custom_bundle_roundtrip(tmp_path):
         *Variant("1", 16, "A", "T", genome).effects(annotator="transcript_model"),  # PrematureStop
         *Variant("1", 16, "AA", "A", genome).effects(annotator="transcript_model"),  # FrameShift
         *Variant("1", 66, "T", "C", genome).effects(annotator="transcript_model"),  # StopLoss
-        *Variant("1", 31, "G", "A", genome).effects(annotator="fast"),              # SpliceOutcomeSet
+        *Variant("1", 31, "G", "A", genome).effects(annotator="fast"),              # SpliceDonor with candidates
         *Variant("1", 210, "A", "G", genome).effects(annotator="transcript_model"), # NoncodingTranscript
         *StructuralVariant(
             contig="1", start=25, end=25, sv_type="BND", alt="G[1:210[", ref="G",
@@ -190,7 +186,6 @@ def test_relocated_unindexed_custom_bundle_roundtrip(tmp_path):
         ).effects(),
         AlternateStartCodon(Variant("1", 10, "A", "C", genome), t1, "ATG", "CTG"),
         HaplotypeEffect((v_sub, v_sub2), t1, sub_eff.mutant_transcript, phase_source="vcf_ps"),
-        PhaseCandidateSet(v_sub, t1, candidates=(sub_eff, sub_eff2), hypotheses=(h1, h2), germline_variants=(v_sub2,)),
         Unresolved(v_sub, t1, mechanism="unsupported_annotation", reason="fixture", reference_effect=sub_eff),
         Failure(v_sub, t1, "fixture error"),
     ]

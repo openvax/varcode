@@ -9,7 +9,7 @@ from varcode import (
     iter_candidate_effects, iter_candidate_paths,
 )
 from varcode.effect_hypotheses import (
-    ClassifiedOutcome, EffectHypothesis, RealizedEffectCandidate,
+    ClassifiedOutcome, EffectHypothesis,
     RealizedTranscriptProduct,
 )
 from varcode.effects import Deletion, Intronic
@@ -28,7 +28,15 @@ def realized(effect, baseline, phase):
         baseline=RealizedTranscriptProduct(None, None, baseline),
         mutant=RealizedTranscriptProduct(None, None, "MALT"),
         effect=effect)
-    return RealizedEffectCandidate(effect, (outcome,), (), None, None, 0)
+    return EffectCandidate(
+        effect=effect,
+        source="varcode.transcript_model",
+        outcomes=(outcome,),
+        ordinal_key=(),
+        probability=None,
+        phase_mass=None,
+        first_enumeration_index=0,
+    )
 
 
 def test_bare_and_missing_effects_do_not_invent_provenance():

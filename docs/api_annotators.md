@@ -32,9 +32,8 @@ See [annotation choices](experimental_annotators.md) for alternatives and
 
 ## Shared transcript model
 
-Select `annotator="transcript_model"` for nested `RealizedEffectCandidate`
-outcome graphs, or `annotator="fast"` for the Varcode 10 compatibility
-implementation.
+Select `annotator="transcript_model"` for full transcript-model `EffectCandidate`
+outcome graphs, or `annotator="fast"` for the local offset predictor.
 See [supported inputs and results](experimental_annotators.md) before using it.
 
 ::: varcode.TranscriptModelEffectAnnotator

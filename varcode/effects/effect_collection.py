@@ -467,7 +467,6 @@ class EffectCollection(Collection):
         See :meth:`MutationEffect.format_short_description`.
         """
         from ..effect_summary import summarize_effect
-        from ..splice_outcomes import SpliceOutcomeSet
         from .effect_classes import StartLoss
 
         validate_deletion_notation(deletion_notation)
@@ -477,8 +476,6 @@ class EffectCollection(Collection):
             e.orf_annotation is not None for e in self) else ()
         discovery_columns = ("discovered_orf_id", "discovered_orf_termination") if any(
             e.discovered_orf is not None for e in self) else ()
-        splice_columns = ("splice_signal",) if any(
-            isinstance(e, SpliceOutcomeSet) for e in self) else ()
         start_loss_columns = (
             "ref_codon", "alt_codon", "ref_codon_offset", "alt_codon_offset",
             "codon_change_status", "alt_codon_amino_acid",
@@ -521,9 +518,6 @@ class EffectCollection(Collection):
             if isinstance(effect, StartLoss):
                 for field_name in start_loss_columns:
                     row[field_name] = getattr(effect, field_name)
-            if isinstance(effect, SpliceOutcomeSet):
-                signal = effect.disrupted_signal_class
-                row['splice_signal'] = signal.__name__ if signal is not None else None
             annotation = effect.orf_annotation
             if effect.discovered_orf is not None:
                 row['discovered_orf_id'] = effect.discovered_orf.orf_id
@@ -546,7 +540,7 @@ class EffectCollection(Collection):
         frame = pd.DataFrame.from_records(
             [row_from_effect(effect) for effect in self],
             columns=(self._DATAFRAME_COLUMNS + structural_columns + orf_columns
-                     + splice_columns + start_loss_columns + discovery_columns
+                     + start_loss_columns + discovery_columns
                      + summary_columns),
         )
         if include_archive and (self.orf_annotations or start_loss_columns or discovery_columns):

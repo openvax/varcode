@@ -26,7 +26,7 @@ from .mutant_transcript import (
     MutantTranscript,
     TranscriptEdit,
     resolve_variant_edit,
-    translate_from_cds,
+    translate_edited_cds,
 )
 from .splice_exon_builders import (
     aa_fields_from_protein_diff,
@@ -146,13 +146,14 @@ def _build_intron_retention_mutant_transcript(
     mutant_cdna, edits = composed
     # Translate from the canonical start codon; premature stop inside
     # the retained intron terminates the ORF.
-    mut_protein = translate_from_cds(mutant_cdna, transcript, edits)
+    mut_protein, completeness = translate_edited_cds(mutant_cdna, transcript, edits)
     return MutantTranscript(
         reference_transcript=transcript,
         edits=edits,
         cdna_sequence=mutant_cdna,
         mutant_protein_sequence=mut_protein,
         annotator_name="splice_outcomes",
+        evidence={"protein_completeness": completeness.value},
     )
 
 
@@ -559,13 +560,14 @@ def _build_cryptic_site_mutant_transcript(
     if composed is None:
         return None
     mutant_cdna, edits = composed
-    mut_protein = translate_from_cds(mutant_cdna, transcript, edits)
+    mut_protein, completeness = translate_edited_cds(mutant_cdna, transcript, edits)
     mt = MutantTranscript(
         reference_transcript=transcript,
         edits=edits,
         cdna_sequence=mutant_cdna,
         mutant_protein_sequence=mut_protein,
         annotator_name="splice_outcomes",
+        evidence={"protein_completeness": completeness.value},
     )
     return (mt, score, cryptic_genomic_pos)
 

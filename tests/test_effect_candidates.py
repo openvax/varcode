@@ -45,9 +45,11 @@ def test_effect_candidate_rejects_removed_description_kwarg():
         EffectCandidate(effect=object(), description="old kwarg")
 
 
-def test_effect_candidate_rejects_probability_kwarg():
-    with pytest.raises(TypeError):
-        EffectCandidate(effect=object(), probability=0.5)
+def test_effect_candidate_probability_defaults_none():
+    cand = EffectCandidate(effect=object())
+    assert cand.probability is None
+    calibrated = EffectCandidate(effect=object(), probability=0.5)
+    assert calibrated.probability == 0.5
 
 
 def test_effect_candidate_is_frozen():
@@ -75,19 +77,15 @@ def test_candidates_from_effects_tags_source():
 
 @pytest.mark.usefixtures("legacy_annotator")
 def test_exonic_splice_site_exposes_outcomes():
-    """Real integration: an SNV at the last base of an exon yields a
-    SpliceOutcomeSet wrapping an ExonicSpliceSite. The set is a
-    ``MultiOutcomeEffect``; its ``.candidates`` returns the splicing
-    mechanism candidates (NormalSplicing, ExonSkipping, IntronRetention,
-    cryptic) as :class:`EffectCandidate` entries."""
-    from varcode import SpliceOutcomeSet
+    """Real integration: an SNV at the last base of an exon yields an
+    ExonicSpliceSite with splicing mechanism candidates attached directly
+    to ``.candidates``."""
     # CFTR exon 3 ends at 117531114 (last exon base).
     variant = Variant("7", 117531114, "G", "A", ensembl_grch38)
     transcript = ensembl_grch38.transcript_by_id("ENST00000003084")
     effect = variant.effect_on_transcript(transcript)
     assert isinstance(effect, MultiOutcomeEffect)
-    assert isinstance(effect, SpliceOutcomeSet)
-    assert effect.disrupted_signal_class is ExonicSpliceSite
+    assert isinstance(effect, ExonicSpliceSite)
 
     outcomes = effect.candidates
     assert len(outcomes) >= 2  # NormalSplicing + at least one mechanism

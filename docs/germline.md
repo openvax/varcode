@@ -154,10 +154,10 @@ that baseline. For unavailable fields, see
 [sequence availability](transcript_models.md#sequence-access).
 
 The explicit `annotator="fast"` compatibility path retains local germline
-lookup, `PhaseCandidateSet` results, and `Unresolved` with
-`mechanism="germline_composition"` for combinations it cannot compose. Its
-`reference_effect` is a diagnostic without germline context, not a patient
-consequence. Existing serialized results remain readable.
+lookup, phase-tagged `.candidates` on effects when phase is unknown, and
+`Unresolved` with `mechanism="germline_composition"` for combinations it cannot
+compose. Its `reference_effect` is a diagnostic without germline context, not a
+patient consequence.
 
 ## Loss of heterozygosity (LOH)
 

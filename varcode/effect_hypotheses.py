@@ -283,36 +283,10 @@ class ClassifiedOutcome:
         return key
 
 
-@dataclass(frozen=True)
-class RealizedEffectCandidate:
-    """Merged equivalent outcomes with all hypothesis provenance retained."""
-
-    effect: "MutationEffect"
-    outcomes: Tuple[ClassifiedOutcome, ...]
-    ordinal_key: Tuple[int, ...]
-    probability: Optional[float]
-    phase_mass: Optional[float]
-    first_enumeration_index: int
-
-    @property
-    def has_enumerated_outcomes(self) -> bool:
-        """Whether paired baseline/mutant comparisons are present on this wrapper."""
-        return bool(self.outcomes)
-
-    @property
-    def hypotheses(self):
-        return tuple(outcome.hypothesis for outcome in self.outcomes)
-
-    @property
-    def n_cis(self):
-        """Fewest cis germline alleles among merged hypotheses."""
-        return min(
-            sum(state == "cis" for _, state in hypothesis.phase)
-            for hypothesis in self.hypotheses)
-
-
 def merge_classified_outcomes(outcomes, protein_flank=30, cdna_flank=90):
     """Merge only outcomes with identical baseline→mutant comparisons."""
+    from .effect_candidates import EffectCandidate
+
     groups = {}
     order = []
     for outcome in outcomes:
@@ -339,8 +313,8 @@ def merge_classified_outcomes(outcomes, protein_flank=30, cdna_flank=90):
             if baseline_plan is not None:
                 shared = outcome.hypothesis.evidence.get("shared_splice_sites", ())
                 active_mutant = dict(plan.choices) if plan is not None else {}
-                for key, option in baseline_plan.choices:
-                    if key in shared and key in active_mutant:
+                for site_key, option in baseline_plan.choices:
+                    if site_key in shared and site_key in active_mutant:
                         continue
                     if splice_probability is None or option.probability is None:
                         splice_probability = None
@@ -364,8 +338,9 @@ def merge_classified_outcomes(outcomes, protein_flank=30, cdna_flank=90):
             sum(phase_probabilities)
             if all(value is not None for value in phase_probabilities)
             else None)
-        candidates.append(RealizedEffectCandidate(
+        candidates.append(EffectCandidate(
             effect=group[0].effect,
+            source="varcode.transcript_model",
             outcomes=group,
             ordinal_key=min(ordinal_keys),
             probability=probability,
@@ -394,10 +369,10 @@ def order_realized_candidates(candidates, effect_priority_fn):
         return (
             0 if supported else (2 if observed_only else 1),
             probability_key,
-            candidate.ordinal_key,
+            candidate.ordinal_key or (),
             -effect_priority_fn(candidate.effect),
             candidate.n_cis,
-            candidate.first_enumeration_index,
+            candidate.first_enumeration_index or 0,
         )
 
     return tuple(sorted(candidates, key=key))

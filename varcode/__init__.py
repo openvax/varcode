@@ -76,7 +76,6 @@ if _TYPE_CHECKING:
         discover_splice_events as discover_splice_events,
     )
     from .prediction_refinement import (
-        LocalPhaseSplit as LocalPhaseSplit,
         OutcomeQueryResult as OutcomeQueryResult,
         PhaseSummary as PhaseSummary,
         partition_local_phase_blocks as partition_local_phase_blocks,
@@ -95,7 +94,6 @@ if _TYPE_CHECKING:
         EffectCollection as EffectCollection,
         EffectReference as EffectReference,
         GermlineAlleleOverlap as GermlineAlleleOverlap,
-        HypothesisLimit as HypothesisLimit,
         MultiOutcomeEffect as MultiOutcomeEffect,
         MutationEffect as MutationEffect,
         NonsilentCodingMutation as NonsilentCodingMutation,
@@ -143,8 +141,6 @@ if _TYPE_CHECKING:
         Completeness as Completeness,
         GenomeBuildMismatchError as GenomeBuildMismatchError,
         GermlineContext as GermlineContext,
-        PhaseHypothesis as PhaseHypothesis,
-        PhasePartition as PhasePartition,
         apply_germline_to_transcript as apply_germline_to_transcript,
         default_germline_window as default_germline_window,
         detect_germline_overlap as detect_germline_overlap,
@@ -205,10 +201,6 @@ if _TYPE_CHECKING:
         make_fusion_outcome as make_fusion_outcome,
         make_rna_outcome as make_rna_outcome,
     )
-    from .splice_outcomes import (
-        SpliceCandidateRNAEvidence as SpliceCandidateRNAEvidence,
-        SpliceOutcomeSet as SpliceOutcomeSet,
-    )
     from .structural_variant import (
         SV_TYPES as SV_TYPES,
         StructuralVariant as StructuralVariant,
@@ -263,8 +255,6 @@ _LAZY_EXPORTS: dict[str, tuple[str, str]] = {
     "GenomeBuildMismatchError": (".germline", "GenomeBuildMismatchError"),
     "GermlineContext": (".germline", "GermlineContext"),
     "Completeness": (".germline", "Completeness"),
-    "PhaseHypothesis": (".germline", "PhaseHypothesis"),
-    "PhasePartition": (".germline", "PhasePartition"),
     "apply_germline_to_transcript": (".germline", "apply_germline_to_transcript"),
     "default_germline_window": (".germline", "default_germline_window"),
     "detect_germline_overlap": (".germline", "detect_germline_overlap"),
@@ -308,7 +298,6 @@ _LAZY_EXPORTS: dict[str, tuple[str, str]] = {
     "SpliceJunctionRef": (".splice_events", "SpliceJunctionRef"),
     "discover_splice_events": (".splice_events", "discover_splice_events"),
     # bounded local queries & iterative refinement
-    "LocalPhaseSplit": (".prediction_refinement", "LocalPhaseSplit"),
     "OutcomeQueryResult": (".prediction_refinement", "OutcomeQueryResult"),
     "PhaseSummary": (".prediction_refinement", "PhaseSummary"),
     "partition_local_phase_blocks": (".prediction_refinement", "partition_local_phase_blocks"),
@@ -336,9 +325,7 @@ _LAZY_EXPORTS: dict[str, tuple[str, str]] = {
     "make_rna_outcome": (".rna_evidence", "make_rna_outcome"),
     "CrypticSplicePolicy": (".transcript_layout", "CrypticSplicePolicy"),
     "predict_transcript_model_effect": (".transcript_model", "predict_transcript_model_effect"),
-    # splice outcomes & splice effect classes
-    "SpliceCandidateRNAEvidence": (".splice_outcomes", "SpliceCandidateRNAEvidence"),
-    "SpliceOutcomeSet": (".splice_outcomes", "SpliceOutcomeSet"),
+    # splice effect classes
     "CrypticAcceptor": (".effects.effect_classes", "CrypticAcceptor"),
     "CrypticDonor": (".effects.effect_classes", "CrypticDonor"),
     "ExonSkipping": (".effects.effect_classes", "ExonSkipping"),
@@ -379,7 +366,6 @@ _LAZY_EXPORTS: dict[str, tuple[str, str]] = {
     "MutationEffect": (".effects", "MutationEffect"),
     "NonsilentCodingMutation": (".effects", "NonsilentCodingMutation"),
     "Unresolved": (".effects", "Unresolved"),
-    "HypothesisLimit": (".effects", "HypothesisLimit"),
     "GermlineAlleleOverlap": (".effects", "GermlineAlleleOverlap"),
     # proteome & protocols
     "to_proteome": (".proteome", "to_proteome"),
@@ -466,10 +452,7 @@ __all__ = [
     "IntronicSpliceSite",
     "ExonicSpliceSite",
 
-    # splice outcome possibility set (openvax/varcode#262, #382)
-    # — "what" the spliceosome does (the protein-affecting effects)
-    "SpliceOutcomeSet",
-    "SpliceCandidateRNAEvidence",
+    # splice mechanisms (openvax/varcode#262, #382)
     "SpliceMechanismEffect",
     "NormalSplicing",
     "ExonSkipping",
@@ -558,8 +541,6 @@ __all__ = [
     # Germline-aware annotation (openvax/varcode#268)
     "GermlineContext",
     "Completeness",
-    "PhaseHypothesis",
-    "PhasePartition",
     "apply_germline_to_transcript",
     "default_germline_window",
     "detect_germline_overlap",
@@ -614,7 +595,6 @@ __all__ = [
     "discover_splice_events",
 
     # bounded local queries & iterative refinement
-    "LocalPhaseSplit",
     "OutcomeQueryResult",
     "PhaseSummary",
     "partition_local_phase_blocks",

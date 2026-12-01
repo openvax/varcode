@@ -7,11 +7,9 @@ from types import SimpleNamespace
 import pytest
 from pyensembl import cached_release
 
-from varcode import EffectCollection, GermlineContext, Variant, effect_priority
+from varcode import EffectCollection, GermlineContext, SpliceSite, Variant, effect_priority
 from varcode.effects import Unresolved
-from varcode.effects.effect_classes import PhaseCandidateSet
 from varcode.nucleotides import reverse_complement
-from varcode.splice_outcomes import SpliceOutcomeSet
 
 # Legacy wrapper contract; the default composition path has separate regression tests.
 pytestmark = pytest.mark.usefixtures("legacy_annotator")
@@ -79,7 +77,7 @@ def test_unknown_phase_keeps_unresolved_cis_and_reference_trans(transcript, case
     somatic, germline = pair(transcript, case)
     result = somatic.effect_on_transcript(
         transcript, germline=GermlineContext.from_variants([germline]))
-    assert isinstance(result, PhaseCandidateSet)
+    assert result.germline_phase_state == "unknown"
     assert len(result.candidates) == 2
     cis = next(c for c in result.candidates if c.evidence["germline_variants"])
     trans = next(c for c in result.candidates if not c.evidence["germline_variants"])
@@ -110,7 +108,7 @@ def test_unresolved_comparison_survives_native_roundtrip(transcript, known_phase
             assert result.germline_phase_state == "phased"
             assert result.germline_variants_in_window == (germline,)
         assert isinstance(result, Unresolved)
-        assert isinstance(result.reference_effect, SpliceOutcomeSet)
+        assert isinstance(result.reference_effect, SpliceSite)
         assert result.reference_effect.variant == somatic
         assert result.modifies_protein_sequence is None
         assert result.mutant_protein_sequence is None

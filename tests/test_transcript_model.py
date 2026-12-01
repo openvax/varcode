@@ -14,7 +14,6 @@ from varcode import (
     Completeness,
     EffectCollection,
     GermlineContext,
-    PhasePartition,
     StructuralVariant,
     TranscriptModelEffectAnnotator,
     Variant,
@@ -24,6 +23,7 @@ from varcode import (
     predict_transcript_model_effect,
     use_annotator,
 )
+from varcode.germline_phasing import PhasePartition
 from varcode.effects.effect_classes import (
     Deletion,
     GeneFusion,

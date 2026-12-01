@@ -36,7 +36,6 @@ from .base import (
     TranscriptMutationEffect,
     Unresolved,
 )
-from .hypothesis_limit import HypothesisLimit as HypothesisLimit
 from .coding_effects import (
     AlternateStartCodon,
     CodingMutation,
@@ -76,7 +75,6 @@ from .structural_effects import (
     Inversion,
     LargeDeletion,
     LargeDuplication,
-    PhaseCandidateSet,
     StructuralVariantEffect,
     TranslocationToIntergenic,
     TranslocationToUnannotatedContig,
@@ -138,5 +136,4 @@ __all__ = [
     "TranslocationToUnannotatedContig",
     "CrypticExonCandidate",
     "HaplotypeEffect",
-    "PhaseCandidateSet",
 ]

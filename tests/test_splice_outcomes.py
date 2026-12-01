@@ -34,10 +34,11 @@ from varcode import (
     ExonSkipping,
     IntronRetention,
     NormalSplicing,
-    SpliceOutcomeSet,
     SpliceMechanismEffect,
+    SpliceSite,
     Variant,
     apply_rna_evidence_to_effects,
+    effect_from_json,
     make_rna_outcome,
 )
 from varcode.effects import (
@@ -70,22 +71,21 @@ def _candidate_of_type(splice_set, mechanism_cls):
 # --------------------------------------------------------------------
 
 
-def test_splice_donor_wraps_as_outcome_set():
-    """Splice disruptions are always wrapped in SpliceOutcomeSet
-    (varcode 6.0+); the disrupted_signal_class records which signal
-    was hit."""
+def test_splice_donor_attaches_mechanism_candidates():
+    """Splice disruptions remain their concrete SpliceSite class with mechanism
+    candidates attached directly to ``.candidates``."""
     variant = Variant("7", 117531115, "G", "A", ensembl_grch38)
     transcript = ensembl_grch38.transcript_by_id(CFTR_TRANSCRIPT_ID)
     effect = variant.effect_on_transcript(transcript)
-    assert isinstance(effect, SpliceOutcomeSet)
-    assert effect.disrupted_signal_class is SpliceDonor
+    assert type(effect) is SpliceDonor
+    assert len(effect.candidates) >= 3
 
 
-def test_collection_wraps_splice_effects():
+def test_collection_attaches_splice_candidates():
     variant = Variant("7", 117531115, "G", "A", ensembl_grch38)
     effects = variant.effects()
     classes = {type(e) for e in effects}
-    assert SpliceOutcomeSet in classes
+    assert SpliceDonor in classes
 
 
 @pytest.mark.parametrize(
@@ -93,32 +93,17 @@ def test_collection_wraps_splice_effects():
     [
         (117531115, "G", "A", SpliceDonor),
         (117530898, "G", "A", SpliceAcceptor),
-        # IntronicSpliceSite via the "non-canonical signal" downgrade
-        # path: at intronic +1 of CFTR exon 3, supplying A as ref
-        # means the reference signal isn't the canonical GT. varcode
-        # classifies on supplied ref/alt + position, not the actual
-        # GRCh38 reference base.
         (117531115, "A", "G", IntronicSpliceSite),
     ],
 )
 def test_intronic_disruptions_have_no_coding_alternate(
         position, ref, alt, expected_signal_class):
-    """Purely intronic splice disruptions wrap as SpliceOutcomeSet with
-    no coding consequence — alternate_effect and
-    effect_if_splicing_unchanged both return None (the nucleotide
-    change doesn't touch a coding base)."""
+    """Purely intronic splice disruptions have no coding alternate."""
     variant = Variant("7", position, ref, alt, ensembl_grch38)
     transcript = ensembl_grch38.transcript_by_id(CFTR_TRANSCRIPT_ID)
     effect = variant.effect_on_transcript(transcript)
-    assert isinstance(effect, SpliceOutcomeSet)
-    assert effect.disrupted_signal_class is expected_signal_class
-    assert effect.alternate_effect is None
+    assert type(effect) is expected_signal_class
     assert effect.effect_if_splicing_unchanged is None
-
-
-# --------------------------------------------------------------------
-# Opt-in wraps splice effects
-# --------------------------------------------------------------------
 
 
 def test_opt_in_wraps_splice_donor():
@@ -129,8 +114,7 @@ def test_opt_in_wraps_splice_donor():
         if getattr(e, "transcript", None) is not None
         and e.transcript.id == CFTR_TRANSCRIPT_ID
     )
-    assert isinstance(cftr_effect, SpliceOutcomeSet)
-    assert cftr_effect.disrupted_signal_class is SpliceDonor
+    assert type(cftr_effect) is SpliceDonor
 
 
 def test_opt_in_wraps_splice_acceptor():
@@ -138,8 +122,7 @@ def test_opt_in_wraps_splice_acceptor():
     transcript = ensembl_grch38.transcript_by_id(CFTR_TRANSCRIPT_ID)
     effects = variant.effects()
     target = next(e for e in effects if e.transcript is transcript)
-    assert isinstance(target, SpliceOutcomeSet)
-    assert target.disrupted_signal_class is SpliceAcceptor
+    assert type(target) is SpliceAcceptor
 
 
 def test_opt_in_wraps_exonic_splice_site():
@@ -147,8 +130,7 @@ def test_opt_in_wraps_exonic_splice_site():
     transcript = ensembl_grch38.transcript_by_id(CFTR_TRANSCRIPT_ID)
     effects = variant.effects()
     target = next(e for e in effects if e.transcript is transcript)
-    assert isinstance(target, SpliceOutcomeSet)
-    assert target.disrupted_signal_class is ExonicSpliceSite
+    assert type(target) is ExonicSpliceSite
 
 
 def test_opt_in_wraps_intronic_splice_site():
@@ -156,8 +138,7 @@ def test_opt_in_wraps_intronic_splice_site():
     transcript = ensembl_grch38.transcript_by_id(CFTR_TRANSCRIPT_ID)
     effects = variant.effects()
     target = next(e for e in effects if e.transcript is transcript)
-    assert isinstance(target, SpliceOutcomeSet)
-    assert target.disrupted_signal_class is IntronicSpliceSite
+    assert type(target) is IntronicSpliceSite
 
 
 def test_opt_in_passes_through_non_splice_effects():
@@ -252,7 +233,7 @@ def test_terminal_exons_are_never_skipped(
 
 def test_first_exon_donor_variant_is_not_headlined_as_exon_skip():
     top = Variant("17", 43125270, "C", "A", ensembl_grch38).effects().top_priority_effect()
-    assert isinstance(top, SpliceOutcomeSet)
+    assert isinstance(top, SpliceSite)
     assert not isinstance(top.most_likely_effect, ExonSkipping)
 
 
@@ -262,8 +243,7 @@ def test_internal_exon_next_to_the_first_is_still_skipped_first():
     transcript = ensembl_grch38.transcript_by_id(CFTR_TRANSCRIPT_ID)
     target = next(e for e in variant.effects() if e.transcript is transcript)
     assert isinstance(target.most_likely_effect, ExonSkipping)
-    assert target.short_description.startswith("splice-set:exon-skip ENSE00003635654 (p.S18_E54del)")
-    assert all(c.effect.short_description in target.short_description for c in target.candidates)
+    assert target.most_likely_effect.short_description == "exon-skip ENSE00003635654 (p.S18_E54del)"
 
 
 # --------------------------------------------------------------------
@@ -276,8 +256,7 @@ def test_splice_mechanism_effects_reference_the_splice_signal():
     variant = Variant("7", 117531115, "G", "A", ensembl_grch38)
     transcript = ensembl_grch38.transcript_by_id(CFTR_TRANSCRIPT_ID)
     splice_set = variant.effect_on_transcript(transcript)
-    assert isinstance(splice_set, SpliceOutcomeSet)
-    assert splice_set.disrupted_signal_class is SpliceDonor
+    assert type(splice_set) is SpliceDonor
     # Every candidate's splice_signal points back to the same raw
     # SpliceDonor instance.
     splice_signals = {c.effect.splice_signal for c in splice_set.candidates}
@@ -609,18 +588,17 @@ def test_collection_iteration_after_wrapping():
     effects = variant.effects()
     items = list(effects)
     assert len(items) > 0
-    splice_set_count = sum(1 for e in items if isinstance(e, SpliceOutcomeSet))
+    splice_set_count = sum(1 for e in items if isinstance(e, SpliceSite) and e.candidates)
     assert splice_set_count >= 1
 
 
-def test_short_description_includes_all_current_candidates():
+def test_short_description_identifies_splice_signal():
     variant = Variant("7", 117531115, "G", "A", ensembl_grch38)
     transcript = ensembl_grch38.transcript_by_id(CFTR_TRANSCRIPT_ID)
     effects = variant.effects()
     target = next(e for e in effects if e.transcript is transcript)
-    desc = target.short_description
-    assert desc.startswith("splice-set:")
-    assert all(c.effect.short_description in desc for c in target.candidates)
+    assert target.short_description == "splice-donor"
+    assert len(target.candidates) >= 3
 
 
 # --------------------------------------------------------------------
@@ -633,8 +611,7 @@ def test_opt_in_works_on_reverse_strand_donor():
     transcript = ensembl_grch38.transcript_by_id(BRCA1_TRANSCRIPT_ID)
     effects = variant.effects()
     target = next(e for e in effects if e.transcript is transcript)
-    assert isinstance(target, SpliceOutcomeSet)
-    assert target.disrupted_signal_class is SpliceDonor
+    assert type(target) is SpliceDonor
 
 
 # --------------------------------------------------------------------
@@ -657,7 +634,7 @@ def test_enumerate_passes_through_non_splice():
 
 
 def test_package_level_exports():
-    assert varcode.SpliceOutcomeSet is SpliceOutcomeSet
+    assert not hasattr(varcode, "SpliceOutcomeSet")
     assert varcode.SpliceMechanismEffect is SpliceMechanismEffect
     assert varcode.NormalSplicing is NormalSplicing
     assert varcode.ExonSkipping is ExonSkipping
@@ -666,21 +643,14 @@ def test_package_level_exports():
     assert varcode.CrypticAcceptor is CrypticAcceptor
 
 
-# --------------------------------------------------------------------
-# MultiOutcomeEffect protocol
-# --------------------------------------------------------------------
-
-
-def test_splice_outcome_set_is_a_multi_outcome_effect():
-    from varcode import MultiOutcomeEffect
+def test_splice_site_exposes_candidates_uniformly():
     variant = Variant("7", 117531115, "G", "A", ensembl_grch38)
     transcript = ensembl_grch38.transcript_by_id(CFTR_TRANSCRIPT_ID)
     effects = variant.effects()
     target = next(e for e in effects if e.transcript is transcript)
-    assert isinstance(target, MultiOutcomeEffect)
+    assert type(target) is SpliceDonor
     assert all(isinstance(c, EffectCandidate) for c in target.candidates)
     assert target.most_likely_candidate is target.candidates[0]
-    assert target.priority_class is target.disrupted_signal_class
 
 
 # --------------------------------------------------------------------
@@ -694,8 +664,7 @@ def test_mid_codon_in_frame_exon_skip_reshapes_boundary():
     variant = Variant("7", 117536674, "G", "A", ensembl_grch38)
     transcript = ensembl_grch38.transcript_by_id(CFTR_TRANSCRIPT_ID)
     splice_set = variant.effect_on_transcript(transcript)
-    assert isinstance(splice_set, SpliceOutcomeSet)
-    assert splice_set.disrupted_signal_class is SpliceDonor
+    assert type(splice_set) is SpliceDonor
     skip = _candidate_of_type(splice_set, ExonSkipping)
     # ExonSkipping with a reshaped boundary still carries aa_ref/alt
     # on the instance.
@@ -724,8 +693,7 @@ def test_out_of_frame_exon_skip_marked_out_of_frame():
     donor_plus_1 = target_exon.end + 1
     variant = Variant("7", donor_plus_1, "G", "A", ensembl_grch38)
     splice_set = variant.effect_on_transcript(transcript)
-    assert isinstance(splice_set, SpliceOutcomeSet)
-    assert splice_set.disrupted_signal_class is SpliceDonor
+    assert type(splice_set) is SpliceDonor
     skip = _candidate_of_type(splice_set, ExonSkipping)
     assert skip.effect.in_frame is False
     # Out-of-frame skip produces a real (frameshifted) protein sequence.
@@ -735,35 +703,33 @@ def test_out_of_frame_exon_skip_marked_out_of_frame():
 
 
 # --------------------------------------------------------------------
-# Serialization round-trip (no enum to stringify, no custom
-# to_dict / from_dict needed)
+# Serialization round-trip
 # --------------------------------------------------------------------
 
 
-def test_splice_outcome_set_json_round_trip():
+def test_splice_site_json_round_trip():
     variant = Variant("7", 117531115, "G", "A", ensembl_grch38)
     transcript = ensembl_grch38.transcript_by_id(CFTR_TRANSCRIPT_ID)
     effects = variant.effects()
     target = next(e for e in effects if e.transcript is transcript)
 
     payload = target.to_json()
-    restored = SpliceOutcomeSet.from_json(payload)
+    restored = effect_from_json(payload)
 
-    assert type(restored) is SpliceOutcomeSet
+    assert type(restored) is SpliceDonor
     assert len(restored.candidates) == len(target.candidates)
-    assert restored.disrupted_signal_class is target.disrupted_signal_class
     # Mechanism class identity preserved across round-trip.
     for rt_c, og_c in zip(restored.candidates, target.candidates):
         assert type(rt_c.effect) is type(og_c.effect)
 
 
-def test_splice_outcome_set_round_trip_preserves_priority_class():
+def test_splice_site_round_trip_preserves_priority():
     from varcode.effects import effect_priority
     variant = Variant("7", 117531115, "G", "A", ensembl_grch38)
     transcript = ensembl_grch38.transcript_by_id(CFTR_TRANSCRIPT_ID)
     effects = variant.effects()
     target = next(e for e in effects if e.transcript is transcript)
-    restored = SpliceOutcomeSet.from_json(target.to_json())
+    restored = effect_from_json(target.to_json())
     assert effect_priority(restored) == effect_priority(target)
 
 
@@ -772,10 +738,7 @@ def test_splice_outcome_set_round_trip_preserves_priority_class():
 # --------------------------------------------------------------------
 
 
-def test_splice_outcome_set_sorts_as_disrupted_signal_class():
-    """SpliceOutcomeSet.priority_class delegates to disrupted_signal_class,
-    so the wrapper sorts at the same priority as the raw splice signal
-    would."""
+def test_splice_site_with_candidates_sorts_as_signal_class():
     from varcode.effects import effect_priority
     from varcode.effects.effect_prediction import (
         predict_variant_effect_on_transcript_raw,
@@ -785,17 +748,15 @@ def test_splice_outcome_set_sorts_as_disrupted_signal_class():
     raw = predict_variant_effect_on_transcript_raw(variant, transcript)
     assert isinstance(raw, SpliceDonor)
     splice_set = variant.effect_on_transcript(transcript)
-    assert isinstance(splice_set, SpliceOutcomeSet)
-    assert splice_set.disrupted_signal_class is SpliceDonor
+    assert type(splice_set) is SpliceDonor
     assert effect_priority(splice_set) == effect_priority(raw)
 
 
-def test_splice_outcome_set_top_priority_works():
+def test_splice_site_top_priority_works():
     variant = Variant("7", 117531115, "G", "A", ensembl_grch38)
     effects = variant.effects()
     top = effects.top_priority_effect()
-    top_class_name = type(top).__name__
-    assert top_class_name in ("SpliceOutcomeSet", "SpliceDonor")
+    assert type(top) is SpliceDonor
 
 
 # --------------------------------------------------------------------
@@ -807,8 +768,7 @@ def test_acceptor_side_intronic_splice_site_uses_cryptic_acceptor():
     variant = Variant("7", 117530896, "G", "T", ensembl_grch38)
     transcript = ensembl_grch38.transcript_by_id(CFTR_TRANSCRIPT_ID)
     splice_set = variant.effect_on_transcript(transcript)
-    assert isinstance(splice_set, SpliceOutcomeSet)
-    assert splice_set.disrupted_signal_class is IntronicSpliceSite
+    assert type(splice_set) is IntronicSpliceSite
     mechanisms = {type(c.effect) for c in splice_set.candidates}
     assert CrypticAcceptor in mechanisms
     assert CrypticDonor not in mechanisms
@@ -818,8 +778,7 @@ def test_donor_side_intronic_splice_site_uses_cryptic_donor():
     variant = Variant("7", 117531117, "G", "T", ensembl_grch38)
     transcript = ensembl_grch38.transcript_by_id(CFTR_TRANSCRIPT_ID)
     splice_set = variant.effect_on_transcript(transcript)
-    assert isinstance(splice_set, SpliceOutcomeSet)
-    assert splice_set.disrupted_signal_class is IntronicSpliceSite
+    assert type(splice_set) is IntronicSpliceSite
     mechanisms = {type(c.effect) for c in splice_set.candidates}
     assert CrypticDonor in mechanisms
     assert CrypticAcceptor not in mechanisms
@@ -941,7 +900,7 @@ def test_effects_unwraps_candidate_tuple():
 # --------------------------------------------------------------------
 
 
-def test_rna_evidence_reconciles_splice_set_by_excluding_unobserved_mechanisms():
+def test_rna_evidence_attaches_and_refines_splice_candidates():
     variant = Variant("7", 117531115, "G", "A", ensembl_grch38)
     transcript = ensembl_grch38.transcript_by_id(CFTR_TRANSCRIPT_ID)
     original = next(
@@ -959,18 +918,13 @@ def test_rna_evidence_reconciles_splice_set_by_excluding_unobserved_mechanisms()
 
     effects = [original]
     result = apply_rna_evidence_to_effects(effects, Resolver())
-    reconciled = effects[0]
-
     assert result is effects
-    assert reconciled is not original
-    assert isinstance(reconciled, SpliceOutcomeSet)
-    assert tuple(reconciled.dna_candidates) == tuple(original.candidates)
-    assert reconciled.rna_evidence == (observed,)
-    assert reconciled.added_candidates == ()
-    assert reconciled.candidates == (observed,)
-    assert reconciled.rna_evidence_for(observed) == (observed,)
-    excluded_mechanisms = {type(c.effect) for c in reconciled.excluded_candidates}
-    assert excluded_mechanisms == {NormalSplicing, IntronRetention, CrypticDonor}
+    assert observed in effects[0].candidates
+
+    # Unified refine() ranks the RNA-supported candidate first while preserving alternatives.
+    refined = original.refine(rna_resolver=Resolver())
+    assert refined.candidates[0].evidence["rna_support"][0]["read_count"] == 18
+    assert len(refined.candidates) == len(original.candidates)
 
 
 def test_rna_evidence_records_added_splice_mechanisms():
@@ -994,75 +948,9 @@ def test_rna_evidence_records_added_splice_mechanisms():
         read_count=6,
         extra_evidence={"junction_id": "cryptic_acceptor_1"})
 
-    reconciled = original.with_rna_evidence((observed,))
-
-    assert reconciled is not original
-    assert reconciled.added_candidates == (observed,)
-    assert observed in reconciled.candidates
-    assert reconciled.rna_evidence_for(observed) == (observed,)
-    assert CrypticAcceptor not in {type(c.effect) for c in original.dna_candidates}
-
-
-def test_rna_evidence_support_is_tracked_per_splice_candidate():
-    variant = Variant("7", 117531115, "G", "A", ensembl_grch38)
-    transcript = ensembl_grch38.transcript_by_id(CFTR_TRANSCRIPT_ID)
-    original = next(
-        e for e in variant.effects()
-        if e.transcript is transcript)
-    skip = _candidate_of_type(original, ExonSkipping)
-
-    donor_1 = CrypticDonor(
-        variant=variant,
-        transcript=transcript,
-        splice_signal=skip.effect.splice_signal,
-        affected_exon=skip.effect.affected_exon,
-        cryptic_genomic_position=117531130,
-        motif_score=0.91,
-        exon_length_delta=15)
-    donor_2 = CrypticDonor(
-        variant=variant,
-        transcript=transcript,
-        splice_signal=skip.effect.splice_signal,
-        affected_exon=skip.effect.affected_exon,
-        cryptic_genomic_position=117531145,
-        motif_score=0.87,
-        exon_length_delta=30)
-
-    donor_1_junction = make_rna_outcome(
-        effect=donor_1,
-        source="junction_reads",
-        read_count=12,
-        extra_evidence={"junction_id": "cryptic_donor_1"})
-    donor_1_long_read = make_rna_outcome(
-        effect=donor_1,
-        source="long_reads",
-        read_count=3,
-        extra_evidence={"read_id": "lr_1"})
-    donor_2_junction = make_rna_outcome(
-        effect=donor_2,
-        source="junction_reads",
-        read_count=9,
-        extra_evidence={"junction_id": "cryptic_donor_2"})
-
-    reconciled = original.with_rna_evidence((
-        donor_1_junction,
-        donor_1_long_read,
-        donor_2_junction,
-    ))
-
-    assert reconciled.candidates == (donor_1_junction, donor_2_junction)
-    assert reconciled.added_candidates == ()
-    assert reconciled.rna_evidence_for(donor_1_junction) == (
-        donor_1_junction,
-        donor_1_long_read,
-    )
-    assert reconciled.rna_evidence_for(donor_1_long_read) == (
-        donor_1_junction,
-        donor_1_long_read,
-    )
-    assert reconciled.rna_evidence_for(donor_2_junction) == (donor_2_junction,)
-    assert donor_2_junction not in reconciled.rna_evidence_for(donor_1_junction)
-    assert donor_1_junction not in reconciled.rna_evidence_for(donor_2_junction)
+    refined = original.refine(rna_resolver=[observed])
+    assert any(isinstance(c.effect, CrypticAcceptor) for c in refined.candidates)
+    assert CrypticAcceptor not in {type(c.effect) for c in original.candidates}
 
 
 # --------------------------------------------------------------------
@@ -1142,8 +1030,7 @@ def test_cftr_out_of_frame_exon_skip_produces_frameshift_protein():
     variant = Variant("7", 117509143, "G", "A", ensembl_grch38)
     transcript = ensembl_grch38.transcript_by_id(CFTR_TRANSCRIPT_ID)
     splice_set = variant.effect_on_transcript(transcript)
-    assert isinstance(splice_set, SpliceOutcomeSet)
-    assert splice_set.disrupted_signal_class is SpliceDonor
+    assert type(splice_set) is SpliceDonor
     skip = _candidate_of_type(splice_set, ExonSkipping)
     assert skip.effect.in_frame is False
     ref = str(transcript.protein_sequence)
@@ -1277,7 +1164,7 @@ def test_exon_skipping_serialization_preserves_affected_exon_and_protein():
     splice_set = next(
         e for e in variant.effects()
         if e.transcript is transcript)
-    restored = SpliceOutcomeSet.from_json(splice_set.to_json())
+    restored = effect_from_json(splice_set.to_json())
     og = _candidate_of_type(splice_set, ExonSkipping)
     rt = _candidate_of_type(restored, ExonSkipping)
     assert type(rt.effect) is type(og.effect)
@@ -1295,7 +1182,7 @@ def test_intron_retention_serialization_preserves_intron_coords():
     splice_set = next(
         e for e in variant.effects()
         if e.transcript is transcript)
-    restored = SpliceOutcomeSet.from_json(splice_set.to_json())
+    restored = effect_from_json(splice_set.to_json())
     og = _candidate_of_type(splice_set, IntronRetention)
     rt = _candidate_of_type(restored, IntronRetention)
     assert rt.effect.retained_intron_start == og.effect.retained_intron_start
@@ -1309,7 +1196,7 @@ def test_cryptic_donor_serialization_preserves_direction():
     splice_set = next(
         e for e in variant.effects()
         if e.transcript is transcript)
-    restored = SpliceOutcomeSet.from_json(splice_set.to_json())
+    restored = effect_from_json(splice_set.to_json())
     og = _candidate_of_type(splice_set, CrypticDonor)
     rt = _candidate_of_type(restored, CrypticDonor)
     assert rt.effect.direction == "donor" == og.effect.direction
@@ -1322,7 +1209,7 @@ def test_normal_splicing_serialization_preserves_coding_effect_class():
     splice_set = next(
         e for e in variant.effects()
         if e.transcript is transcript)
-    restored = SpliceOutcomeSet.from_json(splice_set.to_json())
+    restored = effect_from_json(splice_set.to_json())
     og = _candidate_of_type(splice_set, NormalSplicing)
     rt = _candidate_of_type(restored, NormalSplicing)
     if og.effect.coding_effect is None:

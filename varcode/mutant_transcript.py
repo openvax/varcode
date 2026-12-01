@@ -560,10 +560,10 @@ def translate_from_cds(mutant_cdna, transcript, edits=()):
         as ``M``), or ``None`` if the CDS start lies past ``mutant_cdna`` or
         translation fails.
     """
-    return _translate_edited_cds(mutant_cdna, transcript, edits)[0]
+    return translate_edited_cds(mutant_cdna, transcript, edits)[0]
 
 
-def _translate_edited_cds(mutant_cdna, transcript, edits):
+def translate_edited_cds(mutant_cdna, transcript, edits):
     from .effects.codon_tables import (
         codon_table_for_transcript,
         initiator_as_met,
@@ -641,7 +641,7 @@ def apply_variant_to_transcript(variant, transcript):
     completeness = ProteinCompleteness.UNKNOWN
     cds_start = min(transcript.start_codon_spliced_offsets)
     if cdna_offset >= cds_start:
-        mutant_protein, completeness = _translate_edited_cds(mutant_cdna, transcript, (edit,))
+        mutant_protein, completeness = translate_edited_cds(mutant_cdna, transcript, (edit,))
     return MutantTranscript(
         reference_transcript=transcript,
         edits=(edit,),
@@ -723,7 +723,7 @@ def apply_variants_to_transcript(variants, transcript):
     completeness = ProteinCompleteness.UNKNOWN
     cds_start = min(transcript.start_codon_spliced_offsets)
     if any(anchor >= cds_start for _, anchor in resolved):
-        mutant_protein, completeness = _translate_edited_cds(
+        mutant_protein, completeness = translate_edited_cds(
             mutant_cdna, transcript, [edit for edit, _ in resolved])
     return MutantTranscript(
         reference_transcript=transcript,

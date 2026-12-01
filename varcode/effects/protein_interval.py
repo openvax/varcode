@@ -1,5 +1,6 @@
 """Locate altered residues on one candidate protein, in translation order."""
 
+from ..protein_completeness import ProteinCompleteness
 from ..string_helpers import trim_shared_flanking_strings
 from .coding_effects import FrameShift, KnownAminoAcidChange
 from .structural_effects import GeneFusion
@@ -52,6 +53,8 @@ def _fusion_interval(effect, protein):
     if right_offset >= coding_end:
         return start, end
     if not three.start_codon_spliced_offsets or three.protein_sequence is None:
+        if not getattr(three, "is_protein_coding", True):
+            return start, end
         return None
     shift = (
         right.start - right_offset + cds_start - min(three.start_codon_spliced_offsets)
@@ -84,5 +87,18 @@ def altered_protein_interval(effect) -> tuple[int, int] | None:
         start, end = effect.aa_mutation_start_offset, effect.aa_mutation_end_offset
         if start is not None and end is not None and 0 <= start <= end <= len(protein):
             return start, len(protein) if isinstance(effect, FrameShift) else end
+    model = effect.mutant_transcript
+    if model is not None:
+        completeness = model.protein_completeness
+        if completeness in (
+            ProteinCompleteness.PARTIAL_START,
+            ProteinCompleteness.PARTIAL_BOTH,
+        ):
+            return None
+        if (
+            completeness is ProteinCompleteness.PARTIAL_END
+            and model.annotator_name != "structural_variant"
+        ):
+            return None
     _, changed, prefix, _ = trim_shared_flanking_strings(reference, protein)
     return len(prefix), len(prefix) + len(changed)

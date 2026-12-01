@@ -1,5 +1,17 @@
 # Change Log
 
+## v14.0.0
+
+### Unified candidate model, removed wrapper proliferation, and isoform completeness
+
+- **Unified `EffectCandidate` across all annotators**: merged `RealizedEffectCandidate` into `EffectCandidate` so `dna`, `transcript_model`, `fast`, structural, and RNA-refined effects all expose one candidate class with uniform `.effect`, `.outcomes`, `.mechanisms`, `.phase`, `.uncertainty`, `.probability`, and `candidate_provenance(...)`.
+- **Removed bespoke outcome-set wrapper classes**: deleted `SpliceOutcomeSet`, `SpliceCandidateRNAEvidence`, `PhaseCandidateSet`, `HypothesisLimit`, and `LocalPhaseSplit`; demoted internal phasing types (`PhasePartition`, `PhaseHypothesis`) out of top-level `varcode.__all__`. Splice and germline-phased effects now attach `EffectCandidate`s directly onto the concrete `MutationEffect` (`SpliceDonor`, `ExonicSpliceSite`, `Substitution`, `StartLoss`, etc.).
+- **Dropped legacy pre-v14 archive read aliases**: removed historical serialized class/field compatibility shims (`HypothesisLimit`, `_EffectReference`, `_AssembledAllele`, `varcode.uorf`, pre-13.2 `varcode.effects.effect_classes` barrel keys, and pre-13.1 private attachment keys) from `structural_serialization.py`.
+- **Completed isoform `protein_completeness` & `altered_protein_interval` contracts**:
+  - Stamped `protein_completeness` on all remaining `MutantTranscript` producers (`splice_exon_builders`, `splice_intron_builders`, and `orf`).
+  - Prevented `altered_protein_interval` from blaming unsequenced ends on partial protein fragments (`PARTIAL_START`, `PARTIAL_BOTH`, and non-SV `PARTIAL_END`), and returned the novel readthrough span `(start, end)` for coding 5' to non-coding 3' `GeneFusion` products.
+  - Guarded `restore_product_fields` against malformed/non-mapping `evidence` fields.
+
 ## v13.8.0
 
 - Expose typed protein completeness on mutant transcripts. Missing producer metadata gives `ProteinCompleteness.UNKNOWN` (#798).

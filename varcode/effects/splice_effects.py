@@ -29,28 +29,72 @@ class SpliceSite:
     :class:`IntronicSpliceSite`, and :class:`ExonicSpliceSite`.
 
     A ``SpliceSite`` effect answers **where** a variant hit a splice
-    signal — a position fact (which boundary, how close). It does
-    *not* describe the protein consequence: from DNA alone you can't
-    say how the spliceosome will respond. That downstream protein-level
-    outcome is modeled separately by :class:`SpliceMechanismEffect`
+    signal — a position fact (which boundary, how close). Downstream
+    protein-level alternatives are modeled by :class:`SpliceMechanismEffect`
     subclasses (exon skipping, intron retention, cryptic-site use,
-    normal splicing).
-
-    So the two halves of splice handling are:
-
-    * ``SpliceSite``           → *where* the signal was disrupted.
-    * ``SpliceMechanismEffect`` → *what* the spliceosome does, and the
-      protein change that results.
-
-    :func:`varcode.splice_outcomes.enumerate_splice_outcomes` bridges
-    them: given a ``SpliceSite`` disruption it produces a
-    :class:`~varcode.splice_outcomes.SpliceOutcomeSet` of plausible
-    mechanisms.
+    normal splicing) and attached directly to the effect via ``.candidates``.
     """
-    pass
+
+    def _materialize_splice_candidates(self) -> tuple[EffectCandidate, ...] | None:
+        lazy = self.__dict__.get("_lazy_splice_state")
+        if lazy is None:
+            return None
+        from ..splice_outcomes import materialize_splice_candidates
+
+        signal, mechanism_order, genomic_sequence = lazy
+        candidates = materialize_splice_candidates(
+            signal, mechanism_order, genomic_sequence
+        )
+        self.__dict__["candidates"] = candidates
+        self.__dict__.pop("_lazy_splice_state", None)
+        return candidates
+
+    def _get_candidates(self) -> tuple[EffectCandidate, ...]:
+        materialized = self._materialize_splice_candidates()
+        if materialized is not None:
+            return materialized
+        return ()
+
+    def _has_splice_candidates(self) -> bool:
+        return (
+            "_lazy_splice_state" in self.__dict__
+            or bool(self.__dict__.get("candidates"))
+        )
+
+    def _get_modifies_coding_sequence(self) -> bool | None:
+        if self._has_splice_candidates():
+            return True
+        return super()._get_modifies_coding_sequence()  # type: ignore[misc]
+
+    def _get_modifies_protein_sequence(self) -> bool | None:
+        if self._has_splice_candidates():
+            return True
+        return super()._get_modifies_protein_sequence()  # type: ignore[misc]
+
+    @property
+    def effect_if_splicing_unchanged(self):
+        """Underlying coding consequence if canonical splicing proceeds, or None."""
+        return getattr(self, "alternate_effect", None)
+
+    @property
+    def candidate_proteins(self) -> dict[type, str]:
+        """Mapping from each candidate effect class to its computed mutant protein."""
+        return {
+            type(c.effect): str(p) if (p := getattr(c.effect, "mutant_protein_sequence", None)) else ""
+            for c in self.candidates  # type: ignore[attr-defined]
+        }
+
+    @property
+    def mutant_protein_sequences(self) -> set[str]:
+        """Set of distinct non-empty mutant protein sequences across candidates."""
+        return {
+            str(p)
+            for c in self.candidates  # type: ignore[attr-defined]
+            if (p := getattr(c.effect, "mutant_protein_sequence", None))
+        }
 
 
-class IntronicSpliceSite(Intronic, SpliceSite):
+class IntronicSpliceSite(SpliceSite, Intronic):
     """
     Mutations near exon boundaries, excluding the first two and last two
     nucleotides in an intron, since those are  known to more confidently
@@ -493,26 +537,14 @@ class ExonLoss(Exonic):
     _default_modifies_coding_sequence = True
 
 
-class ExonicSpliceSite(Exonic, SpliceSite, MultiOutcomeEffect):
+class ExonicSpliceSite(SpliceSite, Exonic, MultiOutcomeEffect):
     """
     Mutation in the last three nucleotides before an intron
     or in the first nucleotide after an intron.
 
-    Expresses the two plausible outcomes of a splice-adjacent exonic
-    variant — splice-signal disruption vs. the underlying coding
-    change if splicing proceeds normally — via the
-    :class:`MultiOutcomeEffect` protocol (#299, #382).
-    :attr:`candidates` yields a 2-tuple of
-    :class:`~varcode.effect_candidates.EffectCandidate` objects;
-    ``alternate_effect`` stays on the instance as a first-class field
-    for back-compat with callers that depended on it.
-
-    Note: as of varcode 6.0, ``ExonicSpliceSite`` no longer surfaces
-    as the top-level effect at the user-facing API — splice-disrupting
-    variants are always wrapped in
-    :class:`~varcode.splice_outcomes.SpliceOutcomeSet`. ``ExonicSpliceSite``
-    survives as ``splice_set.disrupted_signal_class`` (a type) and as
-    the ``splice_signal`` reference on each candidate (an instance).
+    Expresses both splice-signal disruption and the underlying coding
+    change if splicing proceeds normally via ``.candidates``;
+    ``alternate_effect`` stays on the instance for direct access.
     """
     def __init__(self, variant, transcript, exon, alternate_effect):
         Exonic.__init__(self, variant, transcript)
@@ -539,21 +571,22 @@ class ExonicSpliceSite(Exonic, SpliceSite, MultiOutcomeEffect):
         return self.alternate_effect.mutant_protein_sequence
 
     def _get_modifies_protein_sequence(self) -> bool | None:
+        if self._has_splice_candidates():
+            return True
         return self.alternate_effect.modifies_protein_sequence
 
     def _get_modifies_coding_sequence(self) -> bool | None:
+        if self._has_splice_candidates():
+            return True
         return self.alternate_effect.modifies_coding_sequence
 
     def _get_candidates(self) -> tuple[EffectCandidate, ...]:
-        """The two plausible outcomes wrapped as
-        :class:`~varcode.effect_candidates.EffectCandidate`:
-
-        Position [0] is the splice-disruption outcome (this effect
-        itself); position [1] is the coding change if splicing
-        proceeds. Returns a 1-tuple when ``alternate_effect`` is None.
-        Additional candidates appended via :meth:`add_candidates`
-        (e.g. from RNA evidence) follow automatically.
+        """Return enumerated splice mechanism candidates when attached,
+        otherwise the 2-tuple of ``(self, self.alternate_effect)``.
         """
+        materialized = self._materialize_splice_candidates()
+        if materialized is not None:
+            return materialized
         from ..effect_candidates import EffectCandidate
         base = [EffectCandidate(effect=self, source="varcode")]
         if self.alternate_effect is not None:
@@ -563,10 +596,16 @@ class ExonicSpliceSite(Exonic, SpliceSite, MultiOutcomeEffect):
 
     @property
     def priority_class(self):
-        """ExonicSpliceSite priority is used directly — no
-        delegation, since this class IS the splice-adjacent effect
-        rather than a wrapper around one.
-        """
+        """Rank by ExonicSpliceSite or its higher-priority coding alternate."""
+        if self.alternate_effect is not None and self._has_splice_candidates():
+            from .effect_ordering import effect_priority, transcript_effect_priority_dict
+
+            signal_priority = transcript_effect_priority_dict[ExonicSpliceSite]
+            if effect_priority(self.alternate_effect) > signal_priority:
+                return (
+                    getattr(self.alternate_effect, "priority_class", None)
+                    or type(self.alternate_effect)
+                )
         return ExonicSpliceSite
 
 

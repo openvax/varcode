@@ -379,10 +379,9 @@ def predict_germline_aware_effect(
     need different windows pass their own.
     """
     from pyensembl import Transcript
-    from .effects.effect_classes import (
-        GermlineAlleleOverlap,
-        PhaseCandidateSet,
-    )
+    from .effect_candidates import EffectCandidate
+    from .effects.effect_classes import GermlineAlleleOverlap
+    from .effects.effect_ordering import effect_priority
 
     limit = check_max_hypotheses(
         germline_ctx.max_phase_hypotheses if max_hypotheses is None
@@ -429,14 +428,32 @@ def predict_germline_aware_effect(
         effect.germline_variants_in_window = tuple(germline_in_window)
         return effect
 
-    return PhaseCandidateSet(
-        variant=somatic_variant,
-        transcript=transcript,
-        candidates=tuple(
-            classify_against_patient_baseline(somatic_variant, transcript, h)
-            for h in hypotheses),
-        hypotheses=hypotheses,
-        germline_variants=tuple(germline_in_window))
+    paired = sorted(
+        (
+            (classify_against_patient_baseline(somatic_variant, transcript, h), h)
+            for h in hypotheses
+        ),
+        key=lambda pair: -effect_priority(pair[0]),
+    )
+    candidates = tuple(
+        EffectCandidate(
+            effect=candidate_effect,
+            source="varcode_germline",
+            phase=tuple((v, "cis") for v in h.cis) + tuple((v, "trans") for v in h.trans),
+            uncertainty=("phasing",),
+            evidence={
+                "phase_state": h.phase_state,
+                "haplotype": h.haplotype,
+                "germline_variants": tuple(h.cis),
+            },
+        )
+        for candidate_effect, h in paired
+    )
+    primary = paired[0][0]
+    primary.candidates = candidates
+    primary.germline_phase_state = "unknown"
+    primary.germline_variants_in_window = tuple(germline_in_window)
+    return primary
 
 
 __all__ = [

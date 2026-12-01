@@ -39,7 +39,6 @@ from varcode import (
     GenomeBuildMismatchError,
     GermlineContext,
     HypothesisLimitError,
-    PhasePartition,
     Unresolved,
     Variant,
     VariantCollection,
@@ -55,13 +54,13 @@ from varcode.annotators.registry import get_default_annotator
 from varcode.effects.effect_ordering import (
     select_between_exonic_splice_site_and_alternate_effect,
 )
-from varcode.splice_outcomes import SpliceOutcomeSet
 from varcode.effects.effect_classes import (
+    ExonicSpliceSite,
     IncompleteTranscript,
-    PhaseCandidateSet,
     Substitution,
     ThreePrimeUTR,
 )
+from varcode.germline_phasing import PhasePartition
 
 
 ensembl_grch38 = cached_release(81)
@@ -148,11 +147,12 @@ class TestSameCodonOverlap:
         return GermlineContext.from_variants(
             [_same_codon_germline()], reference_name="GRCh38")
 
-    def test_produces_phase_candidate_set(self):
+    def test_produces_phase_candidates(self):
         ann = get_default_annotator()
         e = predict_germline_aware_effect(
             _somatic(), _cftr(), self._ctx(), ann)
-        assert isinstance(e, PhaseCandidateSet)
+        assert e.germline_phase_state == "unknown"
+        assert len(e.candidates) == 2
 
     def test_two_hypotheses_for_one_germline_variant(self):
         ann = get_default_annotator()
@@ -213,13 +213,12 @@ class TestSameCodonOverlap:
         assert (cis_outcome.effect.short_description
                 != ref_relative.short_description)
 
-    def test_short_description_marks_ambiguity(self):
-        """Convention: ``?`` prefix on the description signals 'this is
-        the most-likely candidate of a possibility set'."""
+    def test_uncertainty_axes_mark_phasing_ambiguity(self):
         ann = get_default_annotator()
         e = predict_germline_aware_effect(
             _somatic(), _cftr(), self._ctx(), ann)
-        assert e.short_description.startswith("?")
+        assert "phasing" in e.uncertainty_axes
+        assert e.germline_phase_state == "unknown"
 
 
 # --------------------------------------------------------------------
@@ -235,10 +234,9 @@ class TestNoOverlap:
                     ref="C", alt="T", genome=ensembl_grch38),
         ], reference_name="GRCh38")
         e = predict_germline_aware_effect(_somatic(), _cftr(), ctx, ann)
-        # Single Substitution effect (not PhaseCandidateSet) —
-        # patient transcript == reference transcript at this locus.
-        assert not isinstance(e, PhaseCandidateSet)
+        # Single Substitution effect — patient transcript == reference transcript at this locus.
         assert isinstance(e, Substitution)
+        assert e.uncertainty_axes == ()
 
 
 # --------------------------------------------------------------------
@@ -266,9 +264,8 @@ class TestPhaseResolverCollapses:
         e = predict_germline_aware_effect(
             _somatic(), _cftr(), ctx, ann,
             phase_resolver=_StubPhaseResolver(in_cis_answer=True))
-        # Single resolved hypothesis → not a PhaseCandidateSet; the
-        # cis-applied classification surfaces as the primary effect.
-        assert not isinstance(e, PhaseCandidateSet)
+        # Single resolved hypothesis; cis-applied classification surfaces as primary effect.
+        assert not e.candidates
         # Phase metadata still attached for downstream filtering.
         assert getattr(e, "germline_phase_state", None) == "phased"
 
@@ -629,7 +626,7 @@ class TestHypothesisLimit:
 
     def test_under_cap_keeps_both_alternatives(self):
         e = self._predict(self._ctx())
-        assert isinstance(e, PhaseCandidateSet)
+        assert e.germline_phase_state == "unknown"
         assert {c.effect.short_description for c in e.candidates} == {
             "p.L159M", "p.S159T"}
 
@@ -653,7 +650,8 @@ class TestHypothesisLimit:
 
     def test_explicit_cap_overrides_the_context(self):
         e = self._predict(self._ctx(max_phase_hypotheses=1), max_hypotheses=2)
-        assert isinstance(e, PhaseCandidateSet)
+        assert e.germline_phase_state == "unknown"
+        assert len(e.candidates) == 2
 
     def test_known_phase_under_small_cap_still_classifies(self):
         e = self._predict(
@@ -708,7 +706,7 @@ class TestHypothesisLimit:
             splice_variant, _cftr(), ctx, get_annotator("fast"))
         assert type(e) is Unresolved
         assert e.mechanism == "hypothesis_limit"
-        assert isinstance(e.reference_effect, SpliceOutcomeSet)
+        assert isinstance(e.reference_effect, ExonicSpliceSite)
         assert effect_priority(e) == effect_priority(
             select_between_exonic_splice_site_and_alternate_effect(
                 e.reference_effect))
@@ -787,16 +785,20 @@ class TestEffectsKwargWiring:
         ctx = GermlineContext.from_variants(
             [_same_codon_germline()], reference_name="GRCh38")
         effects = list(v.effects(raise_on_error=False, germline=ctx, annotator="fast"))
-        # At least one PhaseCandidateSet among the per-transcript
-        # outputs (CFTR has multiple transcripts).
-        assert any(isinstance(e, PhaseCandidateSet) for e in effects)
+        assert any(
+            getattr(e, "germline_phase_state", None) == "unknown" and len(e.candidates) > 1
+            for e in effects
+        )
 
     def test_collection_effects_with_germline(self):
         somatic = VariantCollection([_somatic()])
         ctx = GermlineContext.from_variants(
             [_same_codon_germline()], reference_name="GRCh38")
         effects = somatic.effects(germline=ctx, raise_on_error=False, annotator="fast")
-        assert any(isinstance(e, PhaseCandidateSet) for e in effects)
+        assert any(
+            getattr(e, "germline_phase_state", None) == "unknown" and len(e.candidates) > 1
+            for e in effects
+        )
         # Annotator metadata still tracks the underlying annotator,
         # not "germline" (germline is a transcript modifier, not an
         # annotator). The collection-level annotator name is

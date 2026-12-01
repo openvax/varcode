@@ -7,7 +7,6 @@ from pyensembl import cached_release
 
 from varcode import GermlineContext, TranscriptEdit, Variant
 from varcode.effects import EffectCollection, StartLoss
-from varcode.effects.effect_classes import PhaseCandidateSet
 from varcode.mutant_transcript import translate_from_cds, apply_variants_to_transcript
 from varcode.nucleotides import reverse_complement
 
@@ -62,7 +61,7 @@ def test_unknown_phase_keeps_distinct_patient_start_codons(annotator):
     somatic = start_variant(transcript, 1, "T", "C")
     effect = somatic.effect_on_transcript(
         transcript, germline=GermlineContext.from_variants([germline]), annotator=annotator)
-    assert type(effect) is (PhaseCandidateSet if annotator == "fast" else StartLoss)
+    assert type(effect) is StartLoss
     assert len(effect.candidates) == 2
     assert {(outcome.effect.ref_codon, outcome.effect.alt_codon)
             for outcome in effect.candidates} == {("CTG", "CCG"), ("ATG", "ACG")}

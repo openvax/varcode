@@ -88,9 +88,10 @@ hypothesis for it.
 ## Unknown phase
 
 When a somatic and germline variant share a codon and relative phase is unknown,
-the result can be a `PhaseCandidateSet`, with one classified effect per
-haplotype hypothesis. Read `.candidates` to retain the alternatives. Resolved
-phase can reduce the set to one effect, as in the example below.
+the effect carries one `EffectCandidate` per haplotype hypothesis in
+`.candidates` (with `germline_phase_state == "unknown"`). Read `.candidates` to
+retain the alternatives. Resolved phase reduces the result to one effect, as in
+the example below.
 
 ## Two variants in one codon
 

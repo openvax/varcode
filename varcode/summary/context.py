@@ -298,9 +298,7 @@ def infer_uncertainty_axes(effect: "MutationEffect") -> tuple[str, ...]:
             axes.add("phasing")
         if getattr(effect.variant, "is_structural", False):
             axes.add("structural")
-        if getattr(effect, "disrupted_signal_class", None) is not None:
-            axes.add("splicing")
-    elif isinstance(effect, SpliceSite):
+    if isinstance(effect, SpliceSite):
         axes.add("splicing")
 
     if isinstance(effect, Unresolved):

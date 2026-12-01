@@ -13,7 +13,7 @@ Isovar. Varcode consumes their supplied models.
 | Selection | Method | Inputs |
 |---|---|---|
 | Default, or `annotator="dna"` | Guarded interior-exon fast-path + full transcript/splice/phase model returning `EffectCandidate` and `MutantTranscript` | Small variants, local DEL/DUP, BNDs, inversions, supplied `alt_assembly`, germline/phase composition. |
-| `annotator="transcript_model"` | Full transcript-model engine retaining nested `RealizedEffectCandidate` outcome graphs | Same inputs as `dna`, for callers inspecting `.realized_candidates` / `.outcomes`. |
+| `annotator="transcript_model"` | Full transcript-model engine returning `EffectCandidate` graphs with paired `.outcomes` | Same inputs as `dna`, for callers inspecting `.realized_candidates` / `.outcomes`. |
 | `annotator="fast"` | Compatibility implementation from Varcode 10 | Small variants and SVs; local germline lookup; limited joint composition. |
 | `annotator="protein_diff"` *(deprecated)* | Legacy protein-difference prototype | Small variants only; superseded by `dna` / `transcript_model`; no SV support. |
 
@@ -87,12 +87,13 @@ used in classification, and the usual `original_protein_sequence` and
 `mutant_protein_sequence` properties for proteins. Candidate effects use these
 same accessors. See [sequence availability](transcript_models.md#sequence-access).
 
-The shared pipeline and legacy candidate wrappers expose different details:
+All annotators emit one unified `EffectCandidate` type:
 
-| Candidate type | Shared access | Additional information |
-|---|---|---|
-| `EffectCandidate` (default `dna` annotator, legacy `fast` sets, and imported RNA) | `candidate.effect`, `candidate.outcomes` | `source`, `mechanisms`, `phase`, `uncertainty`, `evidence`; sequences, `novel_junctions`, and open `template_sequence()` live on `candidate.effect` and `candidate.effect.mutant_transcript`; paired baseline/mutant comparisons live in `candidate.outcomes` |
-| `RealizedEffectCandidate` (opt-in `transcript_model` pipeline) | `candidate.effect`, `candidate.outcomes` | `hypotheses`, `probability`, `ordinal_key`; each outcome has `baseline` and `mutant` products with `cdna_sequence`, `protein_sequence` and `evidence` |
+| Field | Purpose |
+|---|---|
+| `candidate.effect`, `candidate.outcomes` | Concrete classified effect and paired baseline/mutant comparisons |
+| `candidate.source`, `mechanisms`, `phase`, `uncertainty`, `evidence` | Provenance, splice mechanisms, germline phase, and uncertainty axes |
+| `candidate.ordinal_key`, `probability`, `phase_mass`, `hypotheses` | Ranking metadata and merged hypothesis provenance when enumerated |
 
 Every `MutationEffect` exposes `.candidates` directly (empty tuple for bare
 `fast` effects) and `.add_candidates(...)` for appending external observations:
@@ -103,9 +104,8 @@ from varcode import EffectCandidate
 print(effect.short_description)
 for candidate in effect.candidates:
     print(candidate.effect.short_description)
-    if isinstance(candidate, EffectCandidate):
-        print(candidate.source, candidate.mechanisms, candidate.uncertainty)
-        print(candidate.effect.mutant_protein_sequence)
+    print(candidate.source, candidate.mechanisms, candidate.uncertainty)
+    print(candidate.effect.mutant_protein_sequence)
     for outcome in candidate.outcomes:
         print(outcome.baseline.protein_sequence, outcome.mutant.protein_sequence)
         print(outcome.mutant.cdna_sequence, outcome.hypothesis.evidence)
@@ -113,7 +113,7 @@ for candidate in effect.candidates:
 
 ### Traversing candidates
 
-Since 11.1, use the shared traversal API for both result shapes:
+Use the shared traversal API uniformly across annotators:
 
 ```python
 from varcode import iter_candidate_paths, iter_candidate_effects, classification_priority
@@ -123,11 +123,9 @@ for terminal, path in iter_candidate_paths(effect):
         continue  # An empty outcome set or cycle is unresolved, not unchanged.
     print(terminal.short_description, terminal.mutant_protein_sequence)
     for candidate in path:
-        if isinstance(candidate, RealizedEffectCandidate):
-            for outcome in candidate.outcomes:
-                print(outcome.baseline.protein_sequence, outcome.hypothesis.evidence)
-        else:
-            print(candidate.source, candidate.evidence)
+        print(candidate.source, candidate.evidence)
+        for outcome in candidate.outcomes:
+            print(outcome.baseline.protein_sequence, outcome.hypothesis.evidence)
 
 known_effects = [e for e in iter_candidate_effects(effect) if e is not None]
 most_severe = max(known_effects, key=classification_priority, default=None)
@@ -161,10 +159,9 @@ Unchanged annotated noncanonical sites are not called variant-induced loss.
 ### Migrating from Varcode 10
 
 Ordinary calls now return a classified effect such as `Deletion`, `Substitution`
-or `Unresolved`, with alternatives in `candidates`. Code requiring
-`SpliceOutcomeSet`, `LargeDeletion`, `PhaseCandidateSet` or `HaplotypeEffect`
-results can explicitly select `annotator="fast"`. Existing classes, imports and
-serialized results remain supported. A candidate rank is not a probability.
+or `Unresolved`, with alternatives in `candidates`. Code requiring the older
+offset predictor (`SpliceDonor`, `LargeDeletion`, `HaplotypeEffect` with
+attached candidates) can explicitly select `annotator="fast"`. A candidate rank is not a probability.
 
 The shared default builds full baseline/mutant products and retains uncertainty;
 this costs more CPU and memory than the legacy local classifier, especially
@@ -217,9 +214,7 @@ Unresolved results report `None`, not `False`, for sequence-change flags.
 ## Previous names
 
 The legacy `realized`, `RealizedEffectAnnotator`, and `predict_realized_effect`
-aliases were removed in 12.0; use the `transcript_model` names above (saved
-archives and CSV provenance referencing `"realized"` continue to load). Both
-`EffectCandidate` (default `"dna"`) and `RealizedEffectCandidate` (opt-in
-`"transcript_model"`) share `.effect` and `.outcomes`.
+aliases were removed in 12.0; use the `transcript_model` names above. Both
+`"dna"` and `"transcript_model"` now emit the unified `EffectCandidate` type.
 
 To implement your own, see [Writing an annotator](annotator_contract.md).

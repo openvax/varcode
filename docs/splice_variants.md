@@ -128,12 +128,13 @@ does not fill missing observed sequence with reference exons. See
 [combining evidence](phasing.md#combining-evidence) and the
 [RNA evidence API](api_rna.md#rna-evidence).
 
-## Compatibility with Varcode 10
+## Compatibility with `annotator="fast"`
 
-Explicit `annotator="fast"` retains `SpliceOutcomeSet`, its mechanism-specific
-classes, `effect_if_splicing_unchanged`, and its legacy RNA reconciliation
-contract. Existing imports and serialized sets remain supported. See the
-[SpliceOutcomeSet reference](effect_types.md#splice-outcome-container) and
+Explicit `annotator="fast"` returns the concrete `SpliceSite` class
+(`SpliceDonor`, `SpliceAcceptor`, `ExonicSpliceSite`, or `IntronicSpliceSite`)
+with mechanism-specific `EffectCandidate` entries attached to `.candidates` and
+`effect_if_splicing_unchanged` available directly on the effect. See the
+[splice effects reference](effect_types.md#splice-outcome-container) and
 [migration guide](experimental_annotators.md#migrating-from-varcode-10).
 
 ## Bounded cryptic-site search

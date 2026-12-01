@@ -599,12 +599,6 @@ class Unresolved(TranscriptMutationEffect):
     def __hash__(self) -> int:
         return hash((type(self), self.variant, self.transcript, self.mechanism, self.reason))
 
-    @classmethod
-    def from_dict(cls, state_dict):
-        if "mechanism" not in state_dict and ("max_hypotheses" in state_dict or "phase" in state_dict):
-            state_dict = normalize_legacy_hypothesis_limit_state(state_dict)
-        return super().from_dict(state_dict)
-
     @property
     def priority_class(self) -> type[MutationEffect]:
         """Retain reference severity without asserting a patient consequence."""
@@ -619,25 +613,6 @@ class Unresolved(TranscriptMutationEffect):
     @property
     def short_description(self):
         return "unresolved-%s" % self.mechanism.replace("_", "-")
-
-
-def normalize_legacy_hypothesis_limit_state(
-    state: Mapping[str, Any],
-) -> dict[str, Any]:
-    """Convert pre-13.4 ``HypothesisLimit`` archive fields into ``Unresolved`` kwargs."""
-    normalized = dict(state)
-    max_hypotheses = normalized.pop("max_hypotheses", None)
-    phase = normalized.pop("phase", None)
-    details = dict(normalized.get("details") or {})
-    if max_hypotheses is not None:
-        details.setdefault("max_hypotheses", max_hypotheses)
-    if phase is not None:
-        details.setdefault("phase", phase)
-    if "reason" not in normalized and max_hypotheses is not None:
-        normalized["reason"] = hypothesis_limit_reason(max_hypotheses, phase)
-    normalized.setdefault("mechanism", "hypothesis_limit")
-    normalized["details"] = details
-    return normalized
 
 
 def hypothesis_limit_reason(max_hypotheses, phase):
@@ -737,11 +712,3 @@ __all__ = [
     "Intronic",
     "Exonic",
 ]
-
-
-def __getattr__(name: str):
-    # Pickle uses the class's defining module in 13.2–13.3.
-    if name == "HypothesisLimit":
-        from .hypothesis_limit import HypothesisLimit
-        return HypothesisLimit
-    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

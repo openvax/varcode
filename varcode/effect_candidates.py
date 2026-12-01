@@ -56,12 +56,12 @@ varcode's built-ins.
 """
 
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Any, Mapping, Tuple
+from typing import TYPE_CHECKING, Any, Mapping, Optional, Tuple
 
 from serializable import DataclassSerializable
 
 if TYPE_CHECKING:
-    from .effect_hypotheses import ClassifiedOutcome
+    from .effect_hypotheses import ClassifiedOutcome, EffectHypothesis
     from .effects.effect_classes import MutationEffect
 
 
@@ -98,6 +98,15 @@ class EffectCandidate(DataclassSerializable):
         into this candidate, when produced by the transcript-model / DNA
         composition pipeline. Preserved through serialization and excluded
         from ``repr()`` for readability. Empty tuple when unavailable.
+    ordinal_key : tuple of int or None, optional
+        Lexicographic preference rank for transcript-model candidates (lower is
+        preferred); ``None`` when not produced by splice-plan enumeration.
+    probability : float or None, optional
+        Calibrated probability when every underlying hypothesis is calibrated.
+    phase_mass : float or None, optional
+        Total phase probability mass supporting the merged hypotheses.
+    first_enumeration_index : int or None, optional
+        Deterministic tie-breaking index from hypothesis enumeration.
     """
 
     effect: "MutationEffect"
@@ -107,11 +116,30 @@ class EffectCandidate(DataclassSerializable):
     phase: Tuple[Tuple[Any, str], ...] = ()
     uncertainty: Tuple[str, ...] = ()
     outcomes: Tuple["ClassifiedOutcome", ...] = field(default=(), repr=False)
+    ordinal_key: Optional[Tuple[int, ...]] = None
+    probability: Optional[float] = None
+    phase_mass: Optional[float] = None
+    first_enumeration_index: Optional[int] = None
 
     @property
     def has_enumerated_outcomes(self) -> bool:
         """Whether paired baseline/mutant comparisons are present on this wrapper."""
         return bool(self.outcomes)
+
+    @property
+    def hypotheses(self) -> Tuple["EffectHypothesis", ...]:
+        """Hypotheses merged into this candidate."""
+        return tuple(outcome.hypothesis for outcome in self.outcomes)
+
+    @property
+    def n_cis(self) -> int:
+        """Fewest cis germline alleles among merged hypotheses."""
+        if not self.outcomes:
+            return sum(state == "cis" for _, state in self.phase)
+        return min(
+            sum(state == "cis" for _, state in outcome.hypothesis.phase)
+            for outcome in self.outcomes
+        )
 
     @property
     def short_description(self) -> str:

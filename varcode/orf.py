@@ -519,11 +519,25 @@ def _annotate_partial(view, variants, *, germline_variants=(), metadata=None):
         protein = ("M" + protein[1:]) if start_present and protein else ""
     skip = 1 if reference.coding_origin < 0 else 0
     protein = reference.protein_sequence[:skip] + protein
+    from .protein_completeness import ProteinCompleteness
+
     stop = next((first + i for i in range(0, len(coding), 3) if coding[i:i + 3] in table.stop_codons), None)
+    if start_present is True and stop is not None:
+        completeness = ProteinCompleteness.START_TO_STOP
+    elif start_present is True and reference.stop_complete is not None:
+        completeness = ProteinCompleteness.PARTIAL_END
+    elif reference.start_complete is False and stop is not None:
+        completeness = ProteinCompleteness.PARTIAL_START
+    elif reference.start_complete is False and reference.stop_complete is False:
+        completeness = ProteinCompleteness.PARTIAL_BOTH
+    else:
+        completeness = ProteinCompleteness.UNKNOWN
     mt = MutantTranscript(view, edits=tuple(edits), cdna_sequence=sequence,
                           mutant_protein_sequence=protein, annotator_name="transcript_model",
                           evidence=dict(coding_interval=(reference.start, bound_end),
-                                        coding_phase=reference.coding_phase, product_extent="coding_fragment"))
+                                        coding_phase=reference.coding_phase,
+                                        product_extent="coding_fragment",
+                                        protein_completeness=completeness.value))
     effect = classify_from_protein_diff(
         variants[0], view, reference.protein_sequence, protein, length_delta=delta, mutant_transcript=mt,
         frame_change_aa_offset=max(0, (edits[0].cdna_start - reference.start - reference.coding_origin) // 3),
@@ -821,9 +835,14 @@ def annotate_orf_rna_product(reference, product):
     from copy import copy
     product_view = copy(view)
     product_view.start_codon_spliced_offsets = tuple(range(start, start + 3))
+    from .protein_completeness import translated_completeness
+
+    completeness = translated_completeness(coding, protein, table)
+    mt_evidence = {**product.evidence, "start_codon_offset": start}
+    mt_evidence.setdefault("protein_completeness", completeness.value)
     mt = MutantTranscript(reference_transcript=product_view, cdna_sequence=sequence,
                           mutant_protein_sequence=protein,
-                          evidence={**product.evidence, "start_codon_offset": start})
+                          evidence=mt_evidence)
     # The shared classifier compares protein outcomes; DNA linkage and source
     # placements remain in the RNA evidence supplied by the caller.
     effect = (classify_from_protein_diff(None, product_view, record.protein_sequence, protein,

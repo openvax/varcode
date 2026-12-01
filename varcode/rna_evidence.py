@@ -321,7 +321,7 @@ def apply_rna_evidence_to_effects(effects: Iterable, resolver) -> Iterable:
 
     # Lazy import to avoid an import cycle (effect_classes imports
     # from varcode.effect_candidates, which sits below us).
-    from .effects.effect_classes import MultiOutcomeEffect, StructuralVariantEffect
+    from .effects.effect_classes import MultiOutcomeEffect, SpliceSite, StructuralVariantEffect
 
     replacements = []
     changed = False
@@ -336,7 +336,12 @@ def apply_rna_evidence_to_effects(effects: Iterable, resolver) -> Iterable:
             for c in (effect.__dict__.get("candidates") or ())
         )
         has_paired = bool(realized or dna_paired)
-        if not isinstance(effect, MultiOutcomeEffect) and not is_structural and not has_paired:
+        has_candidates = (
+            isinstance(effect, (MultiOutcomeEffect, SpliceSite))
+            or bool(effect.__dict__.get("candidates"))
+            or "_lazy_splice_state" in effect.__dict__
+        )
+        if not has_candidates and not is_structural and not has_paired:
             replacements.append(effect)
             continue
         variant = getattr(effect, "variant", None)
@@ -357,18 +362,13 @@ def apply_rna_evidence_to_effects(effects: Iterable, resolver) -> Iterable:
             replacements.append(refine_transcript_model_effect(effect, observed_tuple))
             changed = True
             continue
-        if not isinstance(effect, MultiOutcomeEffect):
+        if not has_candidates:
             # An intronic/noncoding DNA call must not hide an observed SV model.
             effect = StructuralVariantEffect(
                 variant, transcript, primary_effects=(effect,))
             changed = True
-        if hasattr(effect, "with_rna_evidence"):
-            refined = effect.with_rna_evidence(observed_tuple)
-            replacements.append(refined)
-            changed = changed or refined is not effect
-        else:
-            effect.add_candidates(observed_tuple)
-            replacements.append(effect)
+        effect.add_candidates(observed_tuple)
+        replacements.append(effect)
     if changed:
         return replace_effects(effects, replacements)
     return effects
