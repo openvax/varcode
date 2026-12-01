@@ -44,8 +44,9 @@ def _fusion_interval(effect, protein):
         start += 1
     end = len(protein)
     coding_end = cds_start + 3 * end
-    if coding_end < left.end and start == end:
-        # Translation terminated on the intact 5' partner before the junction.
+    if coding_end + 3 <= left.end and start == end:
+        # The entire stop codon lies on the intact 5' partner. A stop codon
+        # that straddles the cut is a junction-associated truncation.
         return None
     right_offset = len(model.cdna_sequence) - right.length
     if right_offset >= coding_end:

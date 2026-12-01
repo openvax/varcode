@@ -95,6 +95,25 @@ def test_fusion_interval_follows_both_partners_and_inserted_bases(cftr, inserted
         assert effect.altered_protein_interval is None
 
 
+def test_stop_codon_crossing_fusion_join_has_a_zero_width_interval(cftr):
+    partner = cftr.genome.transcript_by_id("ENST00000357654")
+    start = min(cftr.start_codon_spliced_offsets)
+    # Keep T from an internal sense codon and supply AA from the other partner.
+    codon = next(i for i in range(1, 100) if cftr.sequence[start + 3 * i] == "T")
+    cut = start + 3 * codon + 1
+    resume = partner.sequence.index("AA", min(partner.start_codon_spliced_offsets))
+    segments = (ReferenceSegment(cftr, 0, cut), ReferenceSegment(partner, resume, len(partner.sequence)))
+    cdna = _render_segments(segments)
+    protein = structural.translate_fused_cdna(cdna, cftr, cut, three_prime_transcript=partner)
+    assert protein == cftr.protein_sequence[:codon]
+    model = MutantTranscript(reference_transcript=cftr, reference_segments=segments,
+                             cdna_sequence=cdna, mutant_protein_sequence=protein,
+                             evidence={"protein_completeness": "start_to_stop"})
+    variant = StructuralVariant(cftr.contig, cftr.start, "BND", genome=cftr.genome)
+    effect = GeneFusion(variant, cftr, partner, mutant_transcript=model)
+    assert effect.altered_protein_interval == (codon, codon)
+
+
 @pytest.mark.parametrize("transcript_id", ["ENST00000003084", "ENST00000357654"])
 @pytest.mark.parametrize("region", ["coding", "start", "whole", "5utr", "3utr"])
 def test_deletion_flags_on_both_strands(transcript_id, region, isolate_span):
