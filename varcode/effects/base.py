@@ -249,23 +249,6 @@ class MutationEffect(EffectInspectionMixin, Serializable):
     def modifies_protein_sequence(self, value: bool | None) -> None:
         self.__dict__["_modifies_protein_sequence"] = value
 
-    @property
-    def local_modifies_protein_sequence(self) -> bool | None:
-        """Whether this comparison changes protein sequence, excluding alternative SVs."""
-        return self.modifies_protein_sequence
-
-    @property
-    def altered_protein_interval(self) -> tuple[int, int] | None:
-        """Zero-based half-open span in this candidate's mutant protein.
-
-        An empty span locates a deletion, truncation, or fusion junction. Return
-        None for unchanged, unresolved, or unmappable products. The span can
-        enclose unchanged residues between multiple differences.
-        """
-        from .protein_interval import altered_protein_interval
-
-        return altered_protein_interval(self)
-
     def _get_mutant_protein_sequence(self) -> str | None:
         if self.mutant_transcript is not None:
             return self.mutant_transcript.mutant_protein_sequence
