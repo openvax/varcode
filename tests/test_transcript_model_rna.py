@@ -40,7 +40,7 @@ def test_rna_support_selects_matching_normal_product_and_keeps_alternatives(inpu
     assert result.candidates[0].outcomes[0].mutant.evidence["rna_support"] == (
         {**normal.mutant_transcript.evidence,
          "source": "reads", "transcript_model_id": "observed", "read_count": 7,
-         "variant": variant},)
+         "evidence_kind": "rna", "variant": variant},)
     assert result.candidates[0].probability == original.candidates[-1].probability
     assert all("rna_support" not in o.mutant.evidence
                for c in original.candidates for o in c.outcomes)
