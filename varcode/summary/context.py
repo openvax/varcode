@@ -65,8 +65,7 @@ def genome_label(effect: "MutationEffect") -> str | None:
         label_source = "Ensembl" if ann_str.lower() == "ensembl" else ann_str
         label_version = ann_version if ann_version is not None else release
     elif release is not None:
-        cls_name = type(genome).__name__.lower()
-        label_source = "Ensembl" if "ensembl" in cls_name else "release"
+        label_source = "release"
         label_version = release
     elif ann_version is not None:
         label_version = ann_version

@@ -49,6 +49,27 @@ from typing import Any, Iterable, Mapping, Optional, Protocol, Sequence, runtime
 from .effect_candidates import EffectCandidate
 
 
+def is_mutant_allele_linked_record(record: Mapping[str, Any]) -> bool:
+    """Whether an RNA observation explicitly identifies the alternate allele.
+
+    A haplotype identifier by itself carries no allele assignment. Explicit
+    negative linkage or reference-allele declarations take precedence.
+    """
+    flags = tuple(record.get(k) for k in (
+        "allele_linked", "mutant_allele_linked", "haplotype_linked"
+    ))
+    labels = {str(record.get(k, "")).strip().lower() for k in ("allele", "haplotype")}
+    if any(flag is False for flag in flags) or labels.intersection(
+        {"ref", "reference", "wt", "wildtype", "wild-type", "wild_type", "normal", "0"}
+    ):
+        return False
+    return (
+        any(flag is True for flag in flags)
+        or bool(labels.intersection({"mutant", "alt", "alternate"}))
+        or record.get("phase_state") in ("allele_linked", "cis")
+    )
+
+
 @runtime_checkable
 class RNAEvidenceResolver(Protocol):
     """Source of RNA-observed outcomes for a ``(variant, transcript)``
@@ -184,7 +205,8 @@ def make_rna_outcome(
     Convenience factory for the common fields a reads-based or
     long-read assembly tool wants on each observed outcome — keeps
     consumers from hand-rolling the ``evidence`` dict shape and lets
-    downstream code rely on a small set of well-known keys.
+    downstream code rely on a small set of well-known keys. The factory
+    records ``evidence_kind="rna"`` independently of the producer name.
 
     Parameters
     ----------
@@ -205,7 +227,7 @@ def make_rna_outcome(
         (e.g. ``"tpm"``, ``"junction_id"``) to ride along without
         forcing a schema here.
     """
-    evidence: dict = {}
+    evidence: dict = {"evidence_kind": "rna"}
     if transcript_model_id is not None:
         evidence["transcript_model_id"] = transcript_model_id
     if read_count is not None:

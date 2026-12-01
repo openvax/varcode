@@ -17,6 +17,7 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from typing import TYPE_CHECKING, Any
 
+from ..rna_evidence import is_mutant_allele_linked_record
 from .context import (
     build_feature_context,
     build_protein_preview,
@@ -45,21 +46,6 @@ from .models import (
 if TYPE_CHECKING:
     from ..effects.base import MutationEffect
 
-# Explicit non-mutant haplotype / allele labels that must never be treated as
-# mutant-haplotype RNA linkage (#802).
-_NON_MUTANT_HAPLOTYPES = frozenset({
-    "",
-    "unknown",
-    "ref",
-    "wt",
-    "wildtype",
-    "wild_type",
-    "reference",
-    "normal",
-    "unphased",
-    "0",
-})
-
 _JUNCTION_EVIDENCE_KEYS = (
     "novel_junctions",
     "observed_junctions",
@@ -69,35 +55,8 @@ _JUNCTION_EVIDENCE_KEYS = (
 )
 
 
-def is_mutant_allele_linked_record(record: Mapping[str, Any]) -> bool:
-    """True only when ``record`` explicitly links RNA evidence to the mutant allele/haplotype (#802)."""
-    if record.get("allele_linked") is False or record.get("mutant_allele_linked") is False:
-        return False
-    allele = record.get("allele")
-    if allele is not None and str(allele).strip().lower() in _NON_MUTANT_HAPLOTYPES:
-        return False
-    if (
-        record.get("allele_linked") is True
-        or record.get("haplotype_linked") is True
-        or record.get("mutant_allele_linked") is True
-    ):
-        return True
-    if record.get("phase_state") in ("allele_linked", "cis"):
-        return True
-    haplotype = record.get("haplotype")
-    if haplotype is not None:
-        return str(haplotype).strip().lower() not in _NON_MUTANT_HAPLOTYPES
-    return False
-
-
-def _has_junction_evidence(
-    effect: "MutationEffect",
-    records: Sequence[Mapping[str, Any]],
-) -> bool:
-    """True only when actual splice-junction evidence is present (#802)."""
-    mt = getattr(effect, "mutant_transcript", None)
-    if mt is not None and bool(getattr(mt, "novel_junctions", None)):
-        return True
+def _has_junction_evidence(records: Sequence[Mapping[str, Any]]) -> bool:
+    """Check junction support within RNA observation records."""
     for rec in records:
         if rec.get("junction_observed") is True:
             return True
@@ -106,7 +65,7 @@ def _has_junction_evidence(
             if isinstance(val, int) and not isinstance(val, bool):
                 if val > 0:
                     return True
-            elif val:
+            elif isinstance(val, (list, tuple)) and val:
                 return True
     return False
 
@@ -132,14 +91,19 @@ def _classify_candidate_evidence(
     notes: list[str] = []
 
     rna_records: list[Mapping[str, Any]] = []
-    for key in ("rna_support", "rna_observation"):
-        val = ev.get(key) or mt_ev.get(key)
-        if isinstance(val, Mapping):
-            rna_records.append(val)
-        elif isinstance(val, (tuple, list)):
-            for item in val:
-                if isinstance(item, Mapping):
-                    rna_records.append(item)
+    for container in (ev, mt_ev):
+        if container.get("evidence_kind") == "rna" or container.get("is_rna") is True:
+            rna_records.append(container)
+        for key in ("rna_support", "rna_observation"):
+            value = container.get(key)
+            if isinstance(value, Mapping):
+                rna_records.append(value)
+            elif isinstance(value, (tuple, list)):
+                rna_records.extend(item for item in value if isinstance(item, Mapping))
+
+    # Legacy RNA outcomes may carry only the factory's default source.
+    if source == "rna" and not any(record is ev for record in rna_records):
+        rna_records.append(ev)
 
     for rec in rna_records:
         src = rec.get("source")
@@ -154,19 +118,9 @@ def _classify_candidate_evidence(
         if sval and str(sval) not in sample_ids:
             sample_ids.append(str(sval))
 
-    explicit_rna_flag = (
-        ev.get("evidence_kind") == "rna"
-        or ev.get("is_rna") is True
-        or mt_ev.get("evidence_kind") == "rna"
-        or mt_ev.get("is_rna") is True
-        or source == "rna"
-    )
-    has_rna = bool(rna_records) or explicit_rna_flag
-
-    if has_rna:
-        check_records: list[Mapping[str, Any]] = [*rna_records, ev, mt_ev]
-        junction_observed = _has_junction_evidence(effect, check_records)
-        allele_linked = any(is_mutant_allele_linked_record(r) for r in check_records)
+    if rna_records:
+        junction_observed = _has_junction_evidence(rna_records)
+        allele_linked = any(is_mutant_allele_linked_record(r) for r in rna_records)
         if allele_linked:
             notes.append("RNA supports this transcript on the mutant haplotype (not direct protein assay)")
             return EvidenceSummary(

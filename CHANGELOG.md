@@ -8,9 +8,9 @@
   `varcode.summary` and `varcode.prediction_refinement` now require explicit
   structured RNA provenance instead of matching tokens like `"transcript"` in
   `source`, only set `rna_junction_observed=True` when actual junction evidence
-  is present, and reject non-mutant haplotype values (`"ref"`, `"wt"`,
-  `"wildtype"`, `"reference"`, `"normal"`, `"unknown"`, `""`, `"0"`) or
-  `allele_linked=False` as mutant-allele linkage.
+  is present in an RNA record, and require explicit mutant linkage. Arbitrary
+  haplotype IDs such as `"HP1"` carry no allele assignment.
+  `make_rna_outcome` records RNA provenance for custom producer names.
 - **Tightened invariants and `equivalence="protein"` / `"transcript"` grouping (#803)**:
   universal invariants are emitted only for `search_status == "exhaustive"`,
   local-scope invariants are explicitly qualified under `"certified_local"`,

@@ -231,7 +231,10 @@ def test_rna_unphased_vs_allele_linked_and_coexpression(cftr_transcript):
     unphased_cand = EffectCandidate(
         effect=skip_eff,
         source="isovar",
-        evidence={"rna_support": ({"source": "isovar", "sample_id": "S1", "read_count": 12},)},
+        evidence={"rna_support": ({
+            "source": "isovar", "sample_id": "S1", "read_count": 12,
+            "observed_junctions": skip_eff.mutant_transcript.novel_junctions,
+        },)},
         mechanisms=("exon_skip",),
         uncertainty=("splicing",),
     )

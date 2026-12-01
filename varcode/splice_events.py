@@ -95,8 +95,6 @@ def _genome_annotation_meta(
     release = getattr(genome, "release", None)
     assembly = getattr(genome, "reference_name", None)
     source = ann_name
-    if source is None and "ensembl" in type(genome).__name__.lower():
-        source = "Ensembl"
     version = ann_version if ann_version is not None else release
     return (
         str(source) if source is not None else None,

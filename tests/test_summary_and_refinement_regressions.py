@@ -92,7 +92,7 @@ def test_802_exonic_rna_without_junction_does_not_set_rna_junction_observed(cftr
     assert s.evidence.short_tag == "RNA"
 
 
-@pytest.mark.parametrize("bad_hap", ["ref", "wt", "wildtype", "reference", "normal", "unknown", ""])
+@pytest.mark.parametrize("bad_hap", ["ref", "wt", "wildtype", "reference", "normal", "unknown", "", "HP1", "A"])
 def test_802_non_mutant_haplotype_never_treated_as_allele_linked(cftr_transcript, bad_hap):
     variant = Variant("7", 117_531_100, "T", "A", genome=ensembl_grch38)
     base = variant.effect_on_transcript(cftr_transcript)
@@ -123,6 +123,32 @@ def test_802_non_mutant_haplotype_never_treated_as_allele_linked(cftr_transcript
     assert summary_builder.is_mutant_allele_linked_record(
         {"haplotype": "A", "allele": "ref"}
     ) is False
+
+
+def test_generic_rna_support_does_not_confirm_a_dna_predicted_junction(cftr_transcript):
+    variant = Variant("7", 117_531_115, "G", "A", genome=ensembl_grch38)
+    base = variant.effect_on_transcript(cftr_transcript)
+    skip = base.candidates[0].effect
+    assert skip.mutant_transcript.novel_junctions
+    base.candidates = (EffectCandidate(
+        effect=skip,
+        source="varcode.dna",
+        evidence={"rna_support": {"read_count": 12}, "allele_linked": True},
+    ),)
+    evidence = base.summary().evidence
+    assert evidence.ranking_basis == "rna_support"
+    assert not evidence.rna_junction_observed
+    assert not evidence.rna_allele_linked
+
+
+@pytest.mark.parametrize(("record", "expected"), [
+    ({"allele_linked": True, "haplotype": "ref"}, False),
+    ({"allele_linked": False, "haplotype": "mutant"}, False),
+    ({"haplotype": "HP1", "allele": "alt"}, True),
+    ({"haplotype": "HP1", "allele_linked": True}, True),
+])
+def test_explicit_rna_allele_assignment(record, expected):
+    assert summary_builder.is_mutant_allele_linked_record(record) is expected
 
 
 # ---------------------------------------------------------------------------
