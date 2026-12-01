@@ -16,6 +16,7 @@ from dataclasses import dataclass
 
 from serializable import DataclassSerializable
 
+from .protein_completeness import ProteinCompleteness, translated_completeness
 from .effect_hypotheses import RealizedTranscriptProduct
 from .cryptic_exons import (
     ACCEPTOR_WINDOW,
@@ -201,12 +202,12 @@ def _start_codon_first_position(transcript):
 def _translate_from_start(transcript, cdna, start, pieces):
     """Return protein, start presence and codon at the mapped CDS start."""
     if start is None:
-        return "", False, None
+        return "", False, None, ProteinCompleteness.UNKNOWN
     coding = cdna[start:]
     start_codon = coding[:3].upper()
     codon_table = codon_table_for_transcript(transcript)
     if start_codon not in codon_table.start_codons:
-        return "", False, start_codon
+        return "", False, start_codon, ProteinCompleteness.UNKNOWN
     # Polyadenylation finishes a partial last codon, as it does in the
     # reference (MT-ND1's stop codon is TA + A).
     coding += poly_a_completion(transcript, coding)
@@ -219,7 +220,8 @@ def _translate_from_start(transcript, cdna, start, pieces):
                         layout_selenocysteine(transcript, pieces)})
     # Recognized and source-declared initiators encode Met at this start,
     # even when their internal translation is another residue (e.g. CTG/GTG).
-    return "M" + protein[1:], True, start_codon
+    protein = "M" + protein[1:]
+    return protein, True, start_codon, translated_completeness(coding, protein, codon_table)
 
 
 def _assemble_product(transcript, layout, intervals, junctions, evidence):
@@ -233,7 +235,7 @@ def _assemble_product(transcript, layout, intervals, junctions, evidence):
     start = next((i for i, (contig, position, kind) in enumerate(origins)
                   if contig == transcript.contig and position == target
                   and kind != "inverted"), None) if target is not None else None
-    protein, start_present, start_codon = _translate_from_start(
+    protein, start_present, start_codon, completeness = _translate_from_start(
         transcript, cdna, start, pieces)
     return RealizedTranscriptProduct(
         transcript=transcript,
@@ -243,6 +245,7 @@ def _assemble_product(transcript, layout, intervals, junctions, evidence):
         start_codon_present=start_present,
         evidence={
             **evidence,
+            "protein_completeness": completeness.value,
             "start_codon": start_codon,
             "start_codon_offset": start,
             "genomic_positions": tuple(position for _, position, _ in origins),

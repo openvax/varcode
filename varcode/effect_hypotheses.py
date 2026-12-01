@@ -295,6 +295,11 @@ class RealizedEffectCandidate:
     first_enumeration_index: int
 
     @property
+    def has_enumerated_outcomes(self) -> bool:
+        """Whether paired baseline/mutant comparisons are present on this wrapper."""
+        return bool(self.outcomes)
+
+    @property
     def hypotheses(self):
         return tuple(outcome.hypothesis for outcome in self.outcomes)
 

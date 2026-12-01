@@ -5,6 +5,14 @@ See [Transcript models](transcript_models.md) for sequence access.
 
 ## Mutant transcripts
 
+Read `model.protein_completeness` to check the translated boundaries.
+`START_TO_STOP` identifies a product with established initiation and
+termination. A partial product names the missing end or ends. An older
+model without a recognized declaration returns `UNKNOWN`. The separate
+`model.is_complete` property describes cDNA availability.
+
+::: varcode.ProteinCompleteness
+
 ::: varcode.MutantTranscript
 
 ::: varcode.ReferenceSegment

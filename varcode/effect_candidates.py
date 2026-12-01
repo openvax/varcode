@@ -109,6 +109,11 @@ class EffectCandidate(DataclassSerializable):
     outcomes: Tuple["ClassifiedOutcome", ...] = field(default=(), repr=False)
 
     @property
+    def has_enumerated_outcomes(self) -> bool:
+        """Whether paired baseline/mutant comparisons are present on this wrapper."""
+        return bool(self.outcomes)
+
+    @property
     def short_description(self) -> str:
         """Convenience passthrough to ``self.effect.short_description``.
         Lets callers build tables without unpacking

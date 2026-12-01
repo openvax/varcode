@@ -114,6 +114,13 @@ class StructuralVariantEffect(TranscriptMutationEffect, MultiOutcomeEffect):
         return getattr(
             self.mutant_transcript, "mutant_protein_sequence", None)
 
+    @property
+    def local_modifies_protein_sequence(self) -> bool | None:
+        """Compare this SV model with its annotated transcript independently of siblings."""
+        from .sequence_change import structural_sequence_changes
+
+        return structural_sequence_changes(self)[1]
+
     def _get_modifies_coding_sequence(self) -> bool | None:
         """True if any candidate changes CDS, None if unresolved, else False.
 

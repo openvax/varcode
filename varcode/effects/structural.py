@@ -20,6 +20,7 @@ candidate attachment in :mod:`varcode.effects.structural_candidates`.
 from dataclasses import replace
 
 from ..circular_origin import TranscriptFrame
+from ..protein_completeness import ProteinCompleteness, translated_completeness
 from ..mutant_transcript import AssembledAllele, TranscriptEdit, retained_cds_start
 from ..structural_variant import affected_span
 from ..sv_allele_parser import breakend_sides
@@ -171,11 +172,12 @@ def classify_structural_transcript(event, transcript, model, affected):
         coding[:len(coding) // 3 * 3], codon_table=table, to_stop=True,
         selenocysteine={pos - cds_start for pos in decoded})
     protein = "M" + protein[1:] if protein else protein
-    model = replace(
-        model,
-        mutant_protein_sequence=protein,
-        evidence={**dict(model.evidence or {}), "cds_start": cds_start},
-    )
+    completeness = translated_completeness(coding, protein, table)
+    evidence = {**(model.evidence or {}), "cds_start": cds_start,
+                "protein_completeness": completeness.value}
+    if completeness is ProteinCompleteness.PARTIAL_END:
+        evidence["cds_end"] = cds_start + 3 * len(protein)
+    model = replace(model, mutant_protein_sequence=protein, evidence=evidence)
 
     reference = str(transcript.sequence)
     inserted = "".join(

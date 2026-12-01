@@ -14,7 +14,7 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 if TYPE_CHECKING:
     from ..prediction_refinement import OutcomeQueryResult, PhaseSummary
@@ -28,6 +28,23 @@ class EffectInspectionMixin:
 
     Does not import summary, text, or HTML rendering modules at class-definition time.
     """
+
+    @property
+    def local_modifies_protein_sequence(self) -> bool | None:
+        """Whether this comparison changes protein sequence, excluding alternative SVs."""
+        return cast("MutationEffect", self).modifies_protein_sequence
+
+    @property
+    def altered_protein_interval(self) -> tuple[int, int] | None:
+        """Zero-based half-open span in this candidate's mutant protein.
+
+        An empty span locates a deletion, truncation, or fusion junction. Return
+        None for unchanged, unresolved, or unmappable products. The span can
+        enclose unchanged residues between multiple differences.
+        """
+        from .protein_interval import altered_protein_interval
+
+        return altered_protein_interval(self)
 
     @property
     def uncertainty_axes(self) -> tuple[str, ...]:

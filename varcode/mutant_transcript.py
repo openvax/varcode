@@ -29,6 +29,7 @@ from serializable import DataclassSerializable
 
 from .effects.transcript_helpers import has_complete_coding_sequence, poly_a_completion
 from .nucleotides import reverse_complement
+from .protein_completeness import ProteinCompleteness, translated_completeness
 
 
 @dataclass
@@ -299,6 +300,17 @@ class MutantTranscript(DataclassSerializable):
         return sum(e.length_delta for e in self.edits)
 
     @property
+    def protein_completeness(self) -> ProteinCompleteness:
+        """Producer-declared ORF boundaries. Missing or unrecognized values give UNKNOWN."""
+        value = (self.evidence or {}).get("protein_completeness")
+        if not isinstance(value, str):
+            return ProteinCompleteness.UNKNOWN
+        try:
+            return ProteinCompleteness(value)
+        except ValueError:
+            return ProteinCompleteness.UNKNOWN
+
+    @property
     def is_complete(self) -> bool:
         """True when a full spliced ``cdna_sequence`` has been resolved."""
         return self.cdna_sequence is not None
@@ -548,6 +560,10 @@ def translate_from_cds(mutant_cdna, transcript, edits=()):
         as ``M``), or ``None`` if the CDS start lies past ``mutant_cdna`` or
         translation fails.
     """
+    return _translate_edited_cds(mutant_cdna, transcript, edits)[0]
+
+
+def _translate_edited_cds(mutant_cdna, transcript, edits):
     from .effects.codon_tables import (
         codon_table_for_transcript,
         initiator_as_met,
@@ -556,7 +572,7 @@ def translate_from_cds(mutant_cdna, transcript, edits=()):
     from .effects.selenocysteine import edited_selenocysteine
     cds_start = mutant_cds_start(transcript, edits)
     if cds_start >= len(mutant_cdna):
-        return None
+        return None, ProteinCompleteness.UNKNOWN
     codon_table = codon_table_for_transcript(transcript)
     coding = mutant_cdna[cds_start:]
     # Polyadenylation finishes a partial last codon (MT-ND1's stop is TA + A).
@@ -568,14 +584,15 @@ def translate_from_cds(mutant_cdna, transcript, edits=()):
             selenocysteine={pos - cds_start for pos in
                             edited_selenocysteine(transcript, edits)})
     except ValueError:
-        return None
+        return None, ProteinCompleteness.UNKNOWN
     reference_start = min(transcript.start_codon_spliced_offsets)
     start_removed = any(
         e.cdna_start <= reference_start < e.cdna_end and e.length_delta
         for e in edits)
     if not start_removed:
         protein = initiator_as_met(protein, coding[:3], codon_table)
-    return protein
+    status = ProteinCompleteness.UNKNOWN if start_removed else translated_completeness(padded, protein, codon_table)
+    return protein, status
 
 
 def apply_variant_to_transcript(variant, transcript):
@@ -621,15 +638,17 @@ def apply_variant_to_transcript(variant, transcript):
         + full_sequence[edit.cdna_end:]
     )
     mutant_protein = None
+    completeness = ProteinCompleteness.UNKNOWN
     cds_start = min(transcript.start_codon_spliced_offsets)
     if cdna_offset >= cds_start:
-        mutant_protein = translate_from_cds(mutant_cdna, transcript, (edit,))
+        mutant_protein, completeness = _translate_edited_cds(mutant_cdna, transcript, (edit,))
     return MutantTranscript(
         reference_transcript=transcript,
         edits=(edit,),
         cdna_sequence=mutant_cdna,
         mutant_protein_sequence=mutant_protein,
         annotator_name="protein_diff",
+        evidence={"protein_completeness": completeness.value},
     )
 
 
@@ -701,9 +720,10 @@ def apply_variants_to_transcript(variants, transcript):
             + mutant_cdna[edit.cdna_end:]
         )
     mutant_protein = None
+    completeness = ProteinCompleteness.UNKNOWN
     cds_start = min(transcript.start_codon_spliced_offsets)
     if any(anchor >= cds_start for _, anchor in resolved):
-        mutant_protein = translate_from_cds(
+        mutant_protein, completeness = _translate_edited_cds(
             mutant_cdna, transcript, [edit for edit, _ in resolved])
     return MutantTranscript(
         reference_transcript=transcript,
@@ -711,4 +731,5 @@ def apply_variants_to_transcript(variants, transcript):
         cdna_sequence=mutant_cdna,
         mutant_protein_sequence=mutant_protein,
         annotator_name="protein_diff",
+        evidence={"protein_completeness": completeness.value},
     )

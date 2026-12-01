@@ -56,6 +56,26 @@ reference anchors, and evidence provenance visible.
 See [traversing candidates](experimental_annotators.md#traversing-candidates)
 for terminal comparisons, provenance paths and unresolved states.
 
+Both annotators expose `candidate.has_enumerated_outcomes` when a wrapper
+contains paired comparisons. Use `candidate.effect.local_modifies_protein_sequence`
+to check that individual comparison. It returns `True`, `False`, or `None`
+when evidence is insufficient. Structural effects also retain the aggregate
+`modifies_protein_sequence` flag across alternatives.
+
+`candidate.effect.altered_protein_interval` uses zero-based, half-open
+coordinates on the mutant protein. A mapped in-frame fusion can have an
+empty interval at the junction when both partners contribute intact residues.
+An unresolved interval is `None`.
+
+`candidate_provenance(candidate)["outcomes"]` contains one record per
+comparison, each with a baseline, mutant, and hypothesis. A candidate without
+enumerated outcomes has a single record with a null hypothesis. Product
+coordinate runs store the first genomic position, signed step, and nucleotide
+count in cDNA order. Unmapped runs begin with null. Pass
+`include_genomic_positions=True` to export per-base vectors.
+
+::: varcode.candidate_provenance
+
 ::: varcode.CandidatePath
 
 ::: varcode.get_effect_candidates
