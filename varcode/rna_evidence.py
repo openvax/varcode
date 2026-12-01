@@ -49,7 +49,7 @@ from typing import Any, Iterable, Mapping, Optional, Protocol, Sequence, runtime
 from .effect_candidates import EffectCandidate
 
 
-def _rna_observation_record(candidate: EffectCandidate) -> dict[str, Any]:
+def rna_observation_record(candidate: EffectCandidate) -> dict[str, Any]:
     """Copy producer evidence, including model metadata explicitly marked as RNA."""
     model = candidate.effect.mutant_transcript
     model_evidence = model.evidence if model is not None else {}
