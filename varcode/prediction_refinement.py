@@ -278,11 +278,11 @@ def _variant_interacts_locally(
 
     g_cds = g_spliced - cds_start
     cds_len = cds_end - cds_start + 1
-    if g_cds < 0 or g_cds >= cds_len:
-        # Pure UTR SNV outside splice window does not change coding codon.
+    if g_cds < 0:
+        # Pure 5' UTR SNV outside splice window does not change coding codon.
         return False
     # Start codon or stop codon germline edits stay interacting conservatively.
-    if g_cds < 3 or g_cds >= cds_len - 3:
+    if g_cds < 3 or cds_len - 3 <= g_cds < cds_len:
         return True
 
     g_codon = g_cds // 3
@@ -291,18 +291,34 @@ def _variant_interacts_locally(
     for sv in somatic_variants:
         s_start = int(getattr(sv, "trimmed_base1_start", getattr(sv, "start", 0)))
         s_end = int(getattr(sv, "trimmed_base1_end", getattr(sv, "end", s_start)))
-        if s_start - 3 <= g_pos <= s_end + 3:
+        if g_cds < cds_len and s_start - 3 <= g_pos <= s_end + 3:
             return True
+        s_offsets: list[int] = []
         for pos in (s_start, s_end):
             try:
                 off = int(transcript.spliced_offset(pos)) - cds_start
             except (KeyError, ValueError):
                 return True
+            s_offsets.append(off)
             if 0 <= off < cds_len:
                 c_idx = off // 3
                 somatic_codons.add(c_idx)
                 if min_somatic_codon is None or c_idx < min_somatic_codon:
                     min_somatic_codon = c_idx
+        s_low, s_high = min(s_offsets), max(s_offsets)
+        if s_high >= 0 and s_low < cds_len:
+            s_ref = getattr(sv, "trimmed_ref", getattr(sv, "ref", "")) or ""
+            s_alt = getattr(sv, "trimmed_alt", getattr(sv, "alt", "")) or ""
+            # A somatic frameshift alters every downstream codon (and can read into 3' UTR).
+            if (len(s_alt) - len(s_ref)) % 3 != 0 and g_cds >= (max(0, s_low) // 3) * 3:
+                return True
+            # A somatic edit overlapping the stop codon can extend translation into 3' UTR.
+            if s_high >= cds_len - 3 and g_cds >= cds_len:
+                return True
+
+    if g_cds >= cds_len:
+        # Pure 3' UTR SNV outside splice window with no somatic frameshift or stop-codon edit.
+        return False
 
     if g_codon in somatic_codons:
         return True
