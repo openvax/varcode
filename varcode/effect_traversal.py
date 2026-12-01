@@ -6,12 +6,11 @@ from collections.abc import Iterator
 from typing import TYPE_CHECKING, TypeAlias
 
 from .effect_candidates import EffectCandidate
-from .effect_hypotheses import RealizedEffectCandidate
 
 if TYPE_CHECKING:
     from .effects.effect_classes import MutationEffect
 
-Candidate: TypeAlias = EffectCandidate | RealizedEffectCandidate
+Candidate: TypeAlias = EffectCandidate
 CandidatePath: TypeAlias = tuple[Candidate, ...]
 
 

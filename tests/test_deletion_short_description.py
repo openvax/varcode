@@ -12,10 +12,6 @@ from varcode.effects import (
     StructuralVariantEffect, Substitution,
 )
 from varcode.effects.classify import classify_from_protein_diff
-from varcode.effects.effect_classes import PhaseCandidateSet
-from varcode.effect_candidates import EffectCandidate
-from varcode.germline import PhaseHypothesis
-from varcode.splice_outcomes import SpliceOutcomeSet
 
 
 def transcript_for(protein):
@@ -108,15 +104,10 @@ def test_deletion_notation_propagates_through_delegated_descriptions():
     transcript = transcript_for("MALKT")
     deletion = Deletion(None, transcript, 1, "AL")
     normal = NormalSplicing(None, transcript, None, coding_effect=deletion)
-    splice = SpliceOutcomeSet(None, transcript, [EffectCandidate(normal)])
     structural = StructuralVariantEffect(None, transcript, primary_effects=[deletion])
-    phase = PhaseCandidateSet(None, transcript, [deletion],
-                              [PhaseHypothesis()], ())
     for effect, sequence, endpoints in [
         (normal, "normal-splicing (p.AL2del)", "normal-splicing (p.A2_L3del)"),
-        (splice, "splice-set:normal-splicing (p.AL2del)", "splice-set:normal-splicing (p.A2_L3del)"),
         (structural, "p.AL2del", "p.A2_L3del"),
-        (phase, "?p.AL2del", "?p.A2_L3del"),
     ]:
         assert effect.short_description == sequence
         assert effect.format_short_description() == sequence

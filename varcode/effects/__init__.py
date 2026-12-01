@@ -40,7 +40,6 @@ from .effect_classes import (
     NonsilentCodingMutation,
     Failure,
     GermlineAlleleOverlap,
-    HypothesisLimit as HypothesisLimit,
     Unresolved,
     IncompleteTranscript,
     Intergenic,

@@ -32,7 +32,7 @@ the embedded native archive.
 ## Alternatives and missing products
 
 The adapter accepts an `EffectCollection` or an iterable of effects,
-`EffectCandidate`, `RealizedEffectCandidate`, `ClassifiedOutcome`, `ORFAnnotation`,
+`EffectCandidate`, `ClassifiedOutcome`, `ORFAnnotation`,
 or `ORFOutcome` objects. A single native result is accepted directly too.
 Every realized outcome is visited, including full proteins that differ outside
 the local windows used to group candidates. Identical mutant sequences with

@@ -46,6 +46,11 @@ ensembl_grch38 = cached_release(81)
     "annotate_uorf_variants",
     "annotate_uorf_product",
     "predict_uorf_effects",
+    "SpliceOutcomeSet",
+    "SpliceCandidateRNAEvidence",
+    "PhaseCandidateSet",
+    "HypothesisLimit",
+    "LocalPhaseSplit",
 ])
 def test_removed_package_exports_are_absent(removed_name):
     assert removed_name not in varcode.__all__
@@ -118,12 +123,6 @@ def test_legacy_saved_json_and_provenance_still_load():
         restored = Variant.from_dict(state)
     assert restored.genome == ensembl_grch38
     assert not caught
-
-    # Legacy serialized class keys for varcode.uorf remain decodeable via the
-    # finite serialization allowlist.
-    registry = effect_serialization_classes()
-    assert registry[("varcode.uorf", "UORFAnnotation")] is ORFAnnotation
-    assert registry[("varcode.uorf", "ORFTranscript")] is ORFTranscriptView
 
     # Saved provenance naming 'realized' still exports/validates cleanly.
     transcript = ensembl_grch38.transcript_by_id("ENST00000003084")

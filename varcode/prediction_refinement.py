@@ -64,20 +64,6 @@ PhaseBlock = tuple[tuple[Any, ...], tuple[Any, ...]]
 
 
 @dataclass(frozen=True)
-class LocalPhaseSplit:
-    """Partition of germline phase blocks into locally interacting vs distant open blocks."""
-
-    interacting_phase: "PhasePartition"
-    interacting_blocks: tuple[PhaseBlock, ...]
-    open_blocks: tuple[PhaseBlock, ...]
-    all_phase: "PhasePartition"
-
-    @property
-    def n_open_blocks(self) -> int:
-        return len(self.open_blocks)
-
-
-@dataclass(frozen=True)
 class PhaseSummary:
     """Structured summary of resolved and unresolved germline phase around a variant."""
 
@@ -319,8 +305,8 @@ def partition_local_phase_blocks(
     somatic_variants: Sequence[Any],
     transcript: Any,
     phase: "PhasePartition",
-) -> LocalPhaseSplit:
-    """Split ``phase.blocks`` into locally interacting blocks vs independent open blocks."""
+) -> tuple["PhasePartition", tuple[PhaseBlock, ...]]:
+    """Split ``phase.blocks`` into a locally interacting partition and distant open blocks."""
     from .germline_phasing import PhasePartition
 
     interacting_blocks: list[PhaseBlock] = []
@@ -358,12 +344,7 @@ def partition_local_phase_blocks(
         linked=interacting_linked,
         implicit=phase.implicit,
     )
-    return LocalPhaseSplit(
-        interacting_phase=interacting_phase,
-        interacting_blocks=tuple(interacting_blocks),
-        open_blocks=tuple(open_blocks),
-        all_phase=phase,
-    )
+    return interacting_phase, tuple(open_blocks)
 
 
 # ---------------------------------------------------------------------------
@@ -393,14 +374,14 @@ def summarize_phase(effect: "MutationEffect") -> PhaseSummary:
         phase_part = (getattr(effect, "details", None) or {}).get("phase")
         if phase_part is not None and effect.reference_transcript is not None:
             somatic_vs = getattr(effect, "variants", None) or (effect.variant,)
-            split = partition_local_phase_blocks(
+            interacting_phase, distant_blocks = partition_local_phase_blocks(
                 somatic_vs, effect.reference_transcript, phase_part
             )
-            cis_list.extend(split.interacting_phase.cis)
-            trans_list.extend(split.interacting_phase.trans)
-            unphased_local.extend(split.interacting_phase.unphased)
+            cis_list.extend(interacting_phase.cis)
+            trans_list.extend(interacting_phase.trans)
+            unphased_local.extend(interacting_phase.unphased)
             if not open_blocks:
-                open_blocks = split.open_blocks
+                open_blocks = distant_blocks
             hgvs = None
             if unphased_local:
                 hgvs = "%s(;)%s" % (
@@ -512,9 +493,7 @@ def _realize_bounded_local_effect(
             cis_variants=somatic_vs,
         )
 
-    split = partition_local_phase_blocks(somatic_vs, transcript, phase_part)
-    local_phase = split.interacting_phase
-    open_blocks = split.open_blocks
+    local_phase, open_blocks = partition_local_phase_blocks(somatic_vs, transcript, phase_part)
     local_count = local_phase.hypothesis_count
 
     if local_count <= max_work:
@@ -932,7 +911,6 @@ def refine_effect(
 
 
 __all__ = [
-    "LocalPhaseSplit",
     "OutcomeQueryResult",
     "PhaseSummary",
     "partition_local_phase_blocks",

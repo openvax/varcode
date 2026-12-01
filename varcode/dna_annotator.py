@@ -37,7 +37,6 @@ from typing import Any, Optional, Tuple
 from weakref import WeakKeyDictionary
 
 from .effect_candidates import EffectCandidate
-from .effect_hypotheses import RealizedEffectCandidate
 from .effects.classify import classify_from_protein_diff
 from .effects.codon_tables import STANDARD, codon_table_for_transcript
 from .effects.effect_classes import (
@@ -509,7 +508,7 @@ def _flatten_to_candidates(effect: Any, transcript: Any) -> Tuple[EffectCandidat
         ref_joins = _reference_exon_joins(transcript)
         candidates: list[EffectCandidate] = []
         for cand in realized:
-            assert isinstance(cand, RealizedEffectCandidate)
+            assert isinstance(cand, EffectCandidate)
             mechs: list[str] = []
             phase_items: list[Tuple[Any, str]] = []
             seen_phase: set[Tuple[str, str]] = set()
@@ -572,6 +571,10 @@ def _flatten_to_candidates(effect: Any, transcript: Any) -> Tuple[EffectCandidat
                 phase=tuple(phase_items),
                 uncertainty=axes,
                 outcomes=cand.outcomes,
+                ordinal_key=cand.ordinal_key,
+                probability=cand.probability,
+                phase_mass=cand.phase_mass,
+                first_enumeration_index=cand.first_enumeration_index,
             )
             candidates.append(ec)
         return tuple(candidates)

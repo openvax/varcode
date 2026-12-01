@@ -18,7 +18,7 @@ from varcode import (
     ProteinCompleteness, candidate_provenance, ProteinPreview, ReferenceAnchor, summarize_effect,
     AffectedSpliceSite, ExonRef, SpliceEvent, SpliceEventCollection,
     SpliceJunctionRef, discover_splice_events,
-    LocalPhaseSplit, OutcomeQueryResult, PhaseSummary,
+    OutcomeQueryResult, PhaseSummary,
     partition_local_phase_blocks, query_effect_outcomes, refine_effect, summarize_phase,
     GeneLike, Genotype, InvalidContigError, MutationEffect, MutantTranscript,
     ORFAnnotation, SpanningDeletionRecord, TranscriptLike,

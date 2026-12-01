@@ -125,10 +125,6 @@ a candidate is expressed.
     options:
       skip_local_inventory: true
 
-::: varcode.SpliceOutcomeSet
-    options:
-      skip_local_inventory: true
-
 ::: varcode.SpliceMechanismEffect
     options:
       skip_local_inventory: true
@@ -152,8 +148,6 @@ a candidate is expressed.
 ::: varcode.CrypticAcceptor
     options:
       skip_local_inventory: true
-
-::: varcode.SpliceCandidateRNAEvidence
 
 ::: varcode.CrypticSplicePolicy
 

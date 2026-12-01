@@ -11,7 +11,7 @@ import json
 
 from serializable import DataclassSerializable
 
-from .effect_hypotheses import RealizedEffectCandidate, RealizedTranscriptProduct
+from .effect_hypotheses import RealizedTranscriptProduct
 from .effect_traversal import iter_candidate_paths
 from .effects.codon_tables import codon_table_for_transcript
 from .effects.effect_classes import MutationEffect, StartGain
@@ -296,7 +296,7 @@ def discover_created_orfs(effect, *, policy=None):
     assessments = []
     for node, path in iter_candidate_paths(effect):
         candidate = next((item for item in reversed(path)
-                          if isinstance(item, (RealizedEffectCandidate, EffectCandidate))
+                          if isinstance(item, EffectCandidate)
                           and item.effect is node), None)
         context = dict(source_effect=type(node).__name__, candidate_path=tuple(
             dict(source=getattr(item, "source", None), evidence=plain_json_value(getattr(item, "evidence", {})),
@@ -304,12 +304,13 @@ def discover_created_orfs(effect, *, policy=None):
         if node is not None and node.reference_transcript is not None:
             context.update(transcript_id=node.transcript_id,
                            reference=reference_metadata(node.reference_transcript.genome))
-        if isinstance(candidate, RealizedEffectCandidate):
-            outcomes = candidate.outcomes
-            phase_mass = candidate.phase_mass
-        elif isinstance(candidate, EffectCandidate):
+        if isinstance(candidate, EffectCandidate):
             outcomes = candidate.outcomes or (None,)
-            phase_mass = candidate.evidence.get("phase_mass")
+            phase_mass = (
+                candidate.phase_mass
+                if candidate.phase_mass is not None
+                else candidate.evidence.get("phase_mass")
+            )
         else:
             outcomes = (None,)
             phase_mass = None

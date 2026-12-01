@@ -9,7 +9,7 @@ from typing import Any
 from serializable.helpers import to_json
 
 from .effect_candidates import EffectCandidate
-from .effect_hypotheses import RealizedEffectCandidate, RealizedTranscriptProduct
+from .effect_hypotheses import RealizedTranscriptProduct
 from .mutant_transcript import MutantTranscript
 from .effect_traversal import Candidate
 from .product_coordinates import compact_product_fields
@@ -56,29 +56,36 @@ def candidate_provenance(
     ``include_genomic_positions=True`` for the original per-base vectors.
     Unsupported wrapper types raise TypeError.
     """
-    if isinstance(candidate, EffectCandidate):
-        effect = candidate.effect
-        record: dict[str, Any] = dict(
-            source=candidate.source,
-            evidence=dict(candidate.evidence),
-            mechanisms=candidate.mechanisms,
-            phase=candidate.phase,
-            uncertainty=candidate.uncertainty,
-            ordinal_key=getattr(effect, "mechanism_rank", None),
-            probability=getattr(effect, "probability", None),
-            phase_mass=candidate.evidence.get("phase_mass"),
-        )
-    elif isinstance(candidate, RealizedEffectCandidate):
-        record = dict(
-            source="varcode.transcript_model",
-            evidence={},
-            ordinal_key=candidate.ordinal_key,
-            probability=candidate.probability,
-            phase_mass=candidate.phase_mass,
-            first_enumeration_index=candidate.first_enumeration_index,
-        )
-    else:
+    if not isinstance(candidate, EffectCandidate):
         raise TypeError(f"Unsupported candidate type: {type(candidate).__name__}")
+    effect = candidate.effect
+    ordinal_key = (
+        candidate.ordinal_key
+        if candidate.ordinal_key is not None
+        else getattr(effect, "mechanism_rank", None)
+    )
+    probability = (
+        candidate.probability
+        if candidate.probability is not None
+        else getattr(effect, "probability", None)
+    )
+    phase_mass = (
+        candidate.phase_mass
+        if candidate.phase_mass is not None
+        else candidate.evidence.get("phase_mass")
+    )
+    record: dict[str, Any] = dict(
+        source=candidate.source,
+        evidence=dict(candidate.evidence),
+        mechanisms=candidate.mechanisms,
+        phase=candidate.phase,
+        uncertainty=candidate.uncertainty,
+        ordinal_key=ordinal_key,
+        probability=probability,
+        phase_mass=phase_mass,
+    )
+    if candidate.first_enumeration_index is not None:
+        record["first_enumeration_index"] = candidate.first_enumeration_index
 
     outcomes = [
         dict(

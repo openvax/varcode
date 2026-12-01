@@ -15,7 +15,7 @@ from serializable.helpers import to_json
 
 from .effect_candidates import EffectCandidate
 from .effect_traversal import get_effect_candidates
-from .effect_hypotheses import ClassifiedOutcome, RealizedEffectCandidate
+from .effect_hypotheses import ClassifiedOutcome
 from .effects import EffectCollection, Failure, MutationEffect, Unresolved
 from .effects.structural_serialization import structural_effect_to_dict
 from .orf import ORFAnnotation, ORFOutcome
@@ -342,8 +342,6 @@ def _identity(value, defaults, contexts=()):
     if isinstance(value, (ClassifiedOutcome, ORFOutcome)):
         identity.update(hypothesis=None if value.hypothesis is None else _archive(value.hypothesis),
                         baseline=_product(value.baseline))
-    if isinstance(value, RealizedEffectCandidate):
-        identity["outcomes"] = sorted((_identity(o, defaults, contexts) for o in value.outcomes), key=_digest)
     if isinstance(value, EffectCandidate):
         if value.outcomes:
             identity["outcomes"] = sorted((_identity(o, defaults, contexts) for o in value.outcomes), key=_digest)
@@ -449,16 +447,19 @@ class _Export:
                 context["uncertainty"] = list(value.uncertainty)
             if value.mechanisms:
                 context["mechanisms"] = list(value.mechanisms)
+            if value.ordinal_key is not None:
+                context["ordinal_key"] = list(value.ordinal_key)
+            if value.probability is not None:
+                context["probability"] = value.probability
+            if value.phase_mass is not None:
+                context["phase_mass"] = value.phase_mass
+            if value.first_enumeration_index is not None:
+                context["first_enumeration_index"] = value.first_enumeration_index
             if value.outcomes:
                 return [status for outcome in value.outcomes for status in self.walk(
                     outcome, event_id, contexts=(*contexts, context), annotation=annotation, ancestors=ancestors)]
             return self.walk(value.effect, event_id, contexts=(*contexts, context),
                              annotation=annotation, ancestors=ancestors)
-        if isinstance(value, RealizedEffectCandidate):
-            context = dict(ordinal_key=value.ordinal_key, probability=value.probability,
-                           phase_mass=value.phase_mass, first_enumeration_index=value.first_enumeration_index)
-            return [status for outcome in value.outcomes for status in self.walk(
-                outcome, event_id, contexts=(*contexts, context), annotation=annotation, ancestors=ancestors)]
         if isinstance(value, (ClassifiedOutcome, ORFOutcome)):
             return [self.comparison(value.effect, event_id, baseline=value.baseline,
                                     mutant=value.mutant, outcome=value, annotation=annotation,
@@ -497,18 +498,17 @@ class _Export:
 
     def add(self, value):
         contexts: tuple = ()
-        if isinstance(value, EffectCandidate):
+        if isinstance(value, EffectCandidate) and not value.outcomes:
             context = dict(source=value.source, evidence=_json(dict(value.evidence)))
             if value.uncertainty:
                 context["uncertainty"] = list(value.uncertainty)
             if value.mechanisms:
                 context["mechanisms"] = list(value.mechanisms)
             contexts = (context,)
-            if not value.outcomes:
-                value = value.effect
+            value = value.effect
         if isinstance(value, MutationEffect) and value.orf_annotation is not None:
             value = value.orf_annotation
-        if not isinstance(value, (MutationEffect, ORFAnnotation, RealizedEffectCandidate,
+        if not isinstance(value, (MutationEffect, ORFAnnotation,
                                   EffectCandidate, ClassifiedOutcome, ORFOutcome)):
             raise TypeError("to_proteome expects native effects, candidates, or ORFAnnotations")
         self.scope(_effect(value), value if isinstance(value, ORFAnnotation) else None)
@@ -534,7 +534,7 @@ class _Export:
         return event.key
 
 
-def to_proteome(effects: Iterable | MutationEffect | EffectCandidate | RealizedEffectCandidate |
+def to_proteome(effects: Iterable | MutationEffect | EffectCandidate |
                 ClassifiedOutcome | ORFAnnotation | ORFOutcome = (), *, sample_id: str | None = None,
                 run_id: str | None = None, orf_annotations: Iterable[ORFAnnotation] = ()) -> "Proteome":
     """Expose supplied native outcomes through ORFdata's shared collection API.
@@ -542,7 +542,7 @@ def to_proteome(effects: Iterable | MutationEffect | EffectCandidate | RealizedE
     Parameters
     ----------
     effects : native result, EffectCollection or iterable
-        Native effects, EffectCandidates, RealizedEffectCandidates,
+        Native effects, EffectCandidates,
         ClassifiedOutcomes, ORFAnnotations or ORFOutcomes. A single result is
         accepted directly. Every realized outcome is retained, including
         failed ORF bindings with no effect.
@@ -573,7 +573,7 @@ def to_proteome(effects: Iterable | MutationEffect | EffectCandidate | RealizedE
     if isinstance(effects, EffectCollection):
         metadata = _json(dict(defaults, sources=sorted(effects.sources), annotated_at=effects.annotated_at))
         collection = export.record("collection", _identifier("EffectCollection", metadata), payload=metadata)
-    results = ((effects,) if isinstance(effects, (MutationEffect, EffectCandidate, RealizedEffectCandidate,
+    results = ((effects,) if isinstance(effects, (MutationEffect, EffectCandidate,
                                                 ClassifiedOutcome, ORFAnnotation, ORFOutcome)) else effects)
     for value in results:
         event_key = export.add(value)

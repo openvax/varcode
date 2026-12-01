@@ -88,8 +88,13 @@ def restore_product_fields(state):
             positions.extend(range(first, first + step * count, step))
     if remaining:
         raise ValueError("Invalid genomic position vector")
+    evidence = state.get("evidence")
+    if evidence is None:
+        evidence = {}
+    elif not isinstance(evidence, dict):
+        raise ValueError("Invalid genomic position vector")
     state["evidence"] = {
-        **state["evidence"],
+        **evidence,
         "genomic_positions": tuple(positions)
         if packed["container"] == "tuple"
         else positions,

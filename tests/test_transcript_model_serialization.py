@@ -3,8 +3,8 @@
 import pytest
 from pyensembl import cached_release
 
-from varcode import EffectCollection, Variant, predict_transcript_model_effect
-from varcode.effect_hypotheses import RealizedEffectCandidate, ClassifiedOutcome
+from varcode import EffectCandidate, EffectCollection, Variant, predict_transcript_model_effect
+from varcode.effect_hypotheses import ClassifiedOutcome
 from varcode.effects import Substitution
 from varcode.effects.structural_serialization import EffectReference
 
@@ -20,7 +20,7 @@ def assert_realized_annotation_equal(before, after):
     assert after.probability == before.probability
     assert after.splice_signal == before.splice_signal
     for original, restored in zip(before.candidates, after.candidates):
-        assert isinstance(restored, RealizedEffectCandidate)
+        assert isinstance(restored, EffectCandidate)
         assert restored.effect.short_description == original.effect.short_description
         assert restored.hypotheses == original.hypotheses
         assert restored.probability == original.probability

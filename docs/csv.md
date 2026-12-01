@@ -21,10 +21,10 @@ effects = vc.effects()
 effects.to_csv("effects.csv")
 ```
 
-Splice rows list every current candidate description in `effect`, retain
-`effect_type=SpliceOutcomeSet`, and name the affected signal in `splice_signal`.
-The descriptions include unresolved candidates; they do not archive each
-candidate's sequences or evidence.
+Splice rows record the concrete splice effect class in `effect_type` (for
+example `ExonicSpliceSite` or `SpliceDonor`) and its description in `effect`.
+Use `include_summary=True` or JSON serialization (`effect_to_json`) when you
+need every candidate's sequence, uncertainty axes, or evidence.
 
 When a collection includes extra ORFs, `to_csv()` adds an `effect_json`
 column to every row. This archives the complete effects alongside the readable
