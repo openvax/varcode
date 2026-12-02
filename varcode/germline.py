@@ -78,31 +78,18 @@ def _contig_key(
         contig: str | int,
         reference_name: Optional[str] = None,
         chrm_is_rcrs: bool = False) -> str:
-    """Canonical contig lookup key for germline indexing and overlap checks.
-
-    Delegates to :func:`varcode.contigs.annotation_contig_name` so UCSC
-    ``chr``-prefixed spellings (``chr15`` ↔ ``15``, ``chrX`` ↔ ``X``,
-    ``chrM`` ↔ ``MT`` on GRCh38, UCSC scaffolds, and pinned assembly aliases)
-    align without silently merging GRCh37's non-rCRS ``chrM`` with ``MT``.
-    """
-    if (isinstance(contig, str) and contig == "0") or (
-            type(contig) is int and contig == 0):
+    """Canonical contig key via ``annotation_contig_name`` (preserves GRCh37 non-rCRS chrM)."""
+    if (isinstance(contig, str) and contig == "0") or (type(contig) is int and contig == 0):
         return "0"
     from .contigs import annotation_contig_name
     return annotation_contig_name(
-        contig,
-        reference_name=reference_name,
-        convert_ucsc=True,
-        chrm_is_rcrs=chrm_is_rcrs,
-    )
+        contig, reference_name=reference_name, convert_ucsc=True, chrm_is_rcrs=chrm_is_rcrs)
 
 
 def _contig_naming_style(contig: str) -> str:
     if contig.lower().startswith("chr"):
         return "chr_prefix"
-    if _ACCESSION_CONTIG_RE.match(contig):
-        return "accession"
-    return "ensembl"
+    return "accession" if _ACCESSION_CONTIG_RE.match(contig) else "ensembl"
 
 
 class Completeness(enum.Enum):
@@ -484,10 +471,8 @@ class GermlineContext:
                     c = getattr(v, "contig", None)
                     if c is not None:
                         somatic_contigs.add(_contig_key(
-                            c,
-                            reference_name=ref_for_somatic,
-                            chrm_is_rcrs=bool(getattr(v, "chrm_is_rcrs", False)),
-                        ))
+                            c, reference_name=ref_for_somatic,
+                            chrm_is_rcrs=bool(getattr(v, "chrm_is_rcrs", False))))
             except TypeError:
                 pass
             if somatic_contigs:
@@ -495,84 +480,41 @@ class GermlineContext:
                 if somatic_contigs.isdisjoint(germline_contigs):
                     mito_mismatch = (
                         ("chrM" in somatic_contigs and "MT" in germline_contigs)
-                        or ("MT" in somatic_contigs and "chrM" in germline_contigs)
-                    )
+                        or ("MT" in somatic_contigs and "chrM" in germline_contigs))
                     style_mismatch = {
                         _contig_naming_style(c) for c in somatic_contigs
-                    }.isdisjoint({
-                        _contig_naming_style(c) for c in germline_contigs
-                    })
+                    }.isdisjoint({_contig_naming_style(c) for c in germline_contigs})
                     if mito_mismatch or style_mismatch:
                         warnings.warn(
                             "GermlineContext contigs %s and somatic contigs %s "
                             "share no normalized names — germline lookup will "
                             "not match across disjoint contig naming conventions."
-                            % (
-                                sorted(germline_contigs)[:5],
-                                sorted(somatic_contigs)[:5],
-                            )
-                        )
+                            % (sorted(germline_contigs)[:5], sorted(somatic_contigs)[:5]))
 
-    def variants_in_window(
-            self,
-            contig: str,
-            start: int,
-            end: int) -> Tuple:
-        """Germline variants overlapping ``[start, end]`` on
-        ``contig`` (inclusive on both ends).
+    def variants_in_window(self, contig: str, start: int, end: int) -> Tuple:
+        """Germline variants overlapping ``[start, end]`` on ``contig`` (inclusive).
 
-        Contig spellings are normalized with reference-aware rules
-        (``"chr15"`` and ``"15"`` match; GRCh37 non-rCRS ``"chrM"`` stays
-        distinct from ``"MT"`` unless ``chrm_is_rcrs=True``).
-
-        Used by :func:`predict_germline_aware_effect` and
-        :class:`~varcode.TranscriptModelEffectAnnotator`.
-        Lazy interval index is built on first call and cached on the
-        instance — subsequent calls are O(log N) per contig.
-
-        Returns a tuple (immutable) so callers can safely cache the
-        result without worrying about the underlying index mutating.
+        Contig spellings normalize with reference-aware rules (``"chr15"`` ↔ ``"15"``;
+        GRCh37 non-rCRS ``"chrM"`` stays distinct from ``"MT"`` unless ``chrm_is_rcrs=True``).
+        Subsequent lookups after lazy index creation are O(log N) per contig.
         """
         index = self._index()
         entry = index.get(contig)
         if entry is None:
-            entry = index.get(
-                _contig_key(contig, reference_name=self.reference_name))
+            entry = index.get(_contig_key(contig, reference_name=self.reference_name))
         if entry is None:
             return ()
         starts, ends, prefix_max_ends, variants = entry
         if not starts:
             return ()
-        # Variants are sorted by start. Binary-search both bounds:
-        # - ``lo`` skips every prefix whose running max end is < start
-        #   (so none of those variants can reach ``start``, even when
-        #   large deletions appear upstream of the query window).
-        # - ``cutoff`` skips every variant with start > end.
         lo = bisect.bisect_left(prefix_max_ends, start)
         cutoff = bisect.bisect_right(starts, end)
-        return tuple(
-            variants[i]
-            for i in range(lo, cutoff)
-            if ends[i] >= start
-        )
+        return tuple(variants[i] for i in range(lo, cutoff) if ends[i] >= start)
 
     # --- Internals ----------------------------------------------------------
 
-    def _index(
-            self,
-    ) -> Mapping[str, Tuple[List[int], List[int], List[int], List]]:
-        """Build (or return cached) a per-contig sorted interval index
-        of germline variants by start position, keyed by normalized contig
-        name.
-
-        Stores ``(starts, ends, prefix_max_ends, variants)`` per contig
-        so :meth:`variants_in_window` can binary-search both the lower
-        bound (``prefix_max_ends >= start``) and upper bound
-        (``starts <= end``) in O(log N) per query.
-
-        Cached on the instance via ``object.__setattr__`` because the
-        dataclass is frozen.
-        """
+    def _index(self) -> Mapping[str, Tuple[List[int], List[int], List[int], List]]:
+        """Build or return cached per-contig ``(starts, ends, prefix_max_ends, variants)``."""
         cached = getattr(self, "_index_cache", None)
         if cached is not None:
             return cached
@@ -580,16 +522,11 @@ class GermlineContext:
         key_cache: dict[tuple[Any, bool], str] = {}
         ref_name = self.reference_name
         for v in self.variants:
-            raw_contig = v.contig
-            chrm_is_rcrs = bool(getattr(v, "chrm_is_rcrs", False))
-            cache_key = (raw_contig, chrm_is_rcrs)
+            cache_key = (v.contig, bool(getattr(v, "chrm_is_rcrs", False)))
             contig_key = key_cache.get(cache_key)
             if contig_key is None:
                 contig_key = _contig_key(
-                    raw_contig,
-                    reference_name=ref_name,
-                    chrm_is_rcrs=chrm_is_rcrs,
-                )
+                    cache_key[0], reference_name=ref_name, chrm_is_rcrs=cache_key[1])
                 key_cache[cache_key] = contig_key
             by_contig.setdefault(contig_key, []).append(v)
         sorted_index: dict[str, Tuple[List[int], List[int], List[int], List]] = {}
@@ -597,8 +534,7 @@ class GermlineContext:
             ordered = sorted(vs, key=lambda x: x.start)
             starts = [v.start for v in ordered]
             ends = [getattr(v, "end", None) or v.start for v in ordered]
-            prefix_max_ends = list(itertools.accumulate(ends, max))
-            sorted_index[contig] = (starts, ends, prefix_max_ends, ordered)
+            sorted_index[contig] = (starts, ends, list(itertools.accumulate(ends, max)), ordered)
         object.__setattr__(self, "_index_cache", sorted_index)
         return sorted_index
 
@@ -673,53 +609,8 @@ class GermlineContext:
         return VariantCollection(keep)
 
 
-# =====================================================================
-# Germline-aware effect prediction
-#
-# This is where the input contract from above flows through to actual
-# effect classification. Germline isn't a wrapper around an effect,
-# it's a transcript modifier applied before classification.
-# ``predict_germline_aware_effect`` is
-# the single entry point — ``predict_variant_effects`` calls it
-# whenever a non-empty ``GermlineContext`` is supplied; otherwise it
-# stays out of the way.
-#
-# Algorithm sketch (per-(somatic, transcript) call):
-#
-#   1. Look up germline variants whose coordinates overlap the somatic's
-#      "window" on the transcript (default: the same codon for coding
-#      variants — pluggable via ``window_fn``).
-#   2. If the window is empty, the patient transcript is identical to
-#      the reference at this locus. Annotate normally. (When the
-#      context is SPARSE / HOTSPOTS_ONLY, flag the resulting effect with
-#      ``germline_unknown=True`` so consumers see the uncertainty.)
-#   3. Detect an identical germline allele and report overlap without
-#      inventing a new somatic sequence change or a zygosity claim.
-#   4. Resolve phase between somatic and each germline-in-window via
-#      ``phase_resolver``. Hemizygous variants (chrX/Y/M) → automatic
-#      cis. PS-tagged variants → use the resolver's answer. Unknown
-#      phase → enumerate up to 2^n hypotheses (cap configurable).
-#   5. For each hypothesis, build the patient haplotype the somatic
-#      landed on (just the cis germline variants on that haplotype),
-#      then build the post-somatic haplotype (cis germline + somatic).
-#      Classify the diff between them using the protein-diff
-#      classifier — same machinery the protein_diff annotator uses.
-#   6. Single hypothesis → return the single classified effect.
-#      Multiple hypotheses → wrap in ``PhaseCandidateSet`` (a
-#      ``MultiOutcomeEffect`` subclass; not a wrapper around a
-#      reference-relative effect).
-#
-# Not handled (refinements that don't change this API):
-#   * Splice-signal recomputation when germline already disrupts a
-#     splice site varcode would otherwise classify against (#363).
-#     Unsupported cis comparisons remain unresolved; a reference-only
-#     diagnostic does not establish the patient's splice consequence.
-#   * Coverage-track-aware "unknown" regions (for SPARSE contexts
-#     with explicit BedGraph coverage).
-# Mitochondrial codon table (NCBI table 2) is selected automatically
-# from the transcript's contig — see
-# ``varcode.effects.codon_tables.codon_table_for_transcript``.
-# =====================================================================
+# Germline transcript application and overlap helpers (phase partitioning and
+# baseline classification live in ``varcode.germline_phasing``).
 
 
 def apply_germline_to_transcript(transcript, germline_ctx, somatic_variant=None):
