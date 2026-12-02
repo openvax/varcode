@@ -1,5 +1,10 @@
 # Change Log
 
+## v14.0.2
+
+- Normalize contigs with reference-aware rules in `GermlineContext._index()`, `GermlineContext.variants_in_window()`, and `detect_germline_overlap()` so `chr`-prefixed germline variants (e.g. `"chr15"` vs `"15"`, `"chrM"` vs `"MT"` on GRCh38) no longer silently drop out of lookups while GRCh37 non-rCRS `"chrM"` remains distinct from `"MT"` (#815).
+- Emit a warning in `GermlineContext.validate_against()` when somatic and germline contigs share no normalized names across disjoint contig naming conventions or GRCh37 `chrM`/`MT` (#815).
+
 ## v14.0.1
 
 - Fix `GermlineContext.variants_in_window()` to binary-search both interval bounds using per-contig `prefix_max_ends` instead of scanning from index `0` (#812), restoring true `O(log N)` queries even with large upstream deletions, and avoid sorting each contig twice when building `_index()`.
