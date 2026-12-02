@@ -1,5 +1,13 @@
 # Change Log
 
+## v14.1.0
+
+- Promote `TranscriptModelEffectAnnotator._annotate_with_context` to the public, typed, documented top-level function `varcode.annotate_transcript_with_context()` (and delegate `TranscriptModelEffectAnnotator.annotate_with_context` / `annotate_haplotype` to it) (#814).
+- Prevent deep-intronic, 5'-UTR, 3'-UTR, isolated synonymous coding, and distant coding heterozygous germline SNPs from exhausting `max_phase_hypotheses` and collapsing coding somatic mutations to `Unresolved(mechanism="hypothesis_limit")` (#814):
+  - Restrict genomic germline queries to exons (+ donor `+6` / acceptor `-3` splice-signal flanks), somatic spans, and disrupted introns bounded by cryptic windows and the first intact in-frame intronic stop (ignoring distant weak germline splice flanks).
+  - Prune provably protein-invariant heterozygous non-splice germline variants (preserving same-codon interactions, frameshift neo-tails up to the new premature stop codon, stop-loss readthrough targets, terminal-exon-crossing deletions, and homozygous/phased variants).
+  - Unify local-vs-distant germline partitioning in `partition_local_phase_blocks(..., local_aa_flank=...)` and use it for `annotate_transcript_with_context`'s `local_aa_flank` fallback (default `50` aa; pass `None` for strict full-transcript phasing), preserving upstream germline `StartLoss`/`PrematureStop` under `search_status="certified_local"` and recording omitted distant blocks on `effect.open_phase_blocks`.
+
 ## v14.0.2
 
 - Normalize contigs with reference-aware rules in `GermlineContext._index()`, `GermlineContext.variants_in_window()`, and `detect_germline_overlap()` so `chr`-prefixed germline variants (e.g. `"chr15"` vs `"15"`, `"chrM"` vs `"MT"` on GRCh38) no longer silently drop out of lookups while GRCh37 non-rCRS `"chrM"` remains distinct from `"MT"` (#815).

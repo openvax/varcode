@@ -63,16 +63,23 @@ def _build_50_irrelevant_coding_snvs(transcript, somatic_pos):
             ref_b = seq[soff].upper()
             if ref_b not in "ACGT":
                 continue
-            # Pick a non-stop-creating alt base
+            # Pick a nonsynonymous, non-stop-creating alt base so every
+            # distant block alters the full-length protein.
             codon_base = cds_start + codon_idx * 3
-            codon_chars = list(seq[codon_base : codon_base + 3].upper())
+            codon_str = seq[codon_base : codon_base + 3].upper()
+            ref_aa = STANDARD.forward_table.get(codon_str)
+            if ref_aa is None:
+                continue
+            codon_chars = list(codon_str)
             alt_b = None
             for cand in "ACGT":
                 if cand == ref_b:
                     continue
                 trial = list(codon_chars)
                 trial[cds_off % 3] = cand
-                if "".join(trial) not in STANDARD.stop_codons:
+                mut_codon = "".join(trial)
+                mut_aa = STANDARD.forward_table.get(mut_codon)
+                if mut_aa is not None and mut_aa != ref_aa:
                     alt_b = cand
                     break
             if alt_b is None:

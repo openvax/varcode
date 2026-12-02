@@ -38,6 +38,8 @@ See [supported inputs and results](experimental_annotators.md) before using it.
 
 ::: varcode.TranscriptModelEffectAnnotator
 
+::: varcode.annotate_transcript_with_context
+
 ::: varcode.predict_transcript_model_effect
 
 ## Default DNA annotator
