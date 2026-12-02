@@ -1,5 +1,9 @@
 # Change Log
 
+## v14.0.1
+
+- Fix `GermlineContext.variants_in_window()` to binary-search both interval bounds using per-contig `prefix_max_ends` instead of scanning from index `0` (#812), restoring true `O(log N)` queries even with large upstream deletions, and avoid sorting each contig twice when building `_index()`.
+
 ## v14.0.0
 
 ### Unified candidate model, removed wrapper proliferation, and isoform completeness

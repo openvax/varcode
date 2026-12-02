@@ -193,6 +193,121 @@ class TestWindowLookup:
         result = ctx.variants_in_window("1", 50, 150)
         assert isinstance(result, tuple)
 
+    def test_deletion_spanning_window_lower_bound(self):
+        # Multi-base deletion (11 bp ref -> 1 bp alt trims anchor to [91, 100]):
+        # overlaps [100, 110] at its inclusive upper end, does not overlap [101, 110].
+        deletion = self._v("1", 90, ref="A" * 11, alt="A")
+        assert deletion.start == 91
+        assert deletion.end == 100
+        ctx = self._ctx([deletion])
+        assert ctx.variants_in_window("1", 95, 110) == (deletion,)
+        assert ctx.variants_in_window("1", 100, 110) == (deletion,)
+        assert ctx.variants_in_window("1", 101, 110) == ()
+
+    def test_insertion_and_mnv_overlap(self):
+        ins = self._v("1", 100, ref="A", alt="ACGTT")
+        pure_ins = self._v("1", 120, ref="", alt="GT")
+        mnv = self._v("1", 150, ref="ACGT", alt="TGCA")
+        ctx = self._ctx([mnv, pure_ins, ins])
+        assert ctx.variants_in_window("1", 100, 100) == (ins,)
+        assert ctx.variants_in_window("1", 120, 120) == (pure_ins,)
+        assert ctx.variants_in_window("1", 153, 160) == (mnv,)
+        assert ctx.variants_in_window("1", 154, 160) == ()
+
+    def test_inverted_window_returns_empty(self):
+        ctx = self._ctx([self._v("1", 100)])
+        assert ctx.variants_in_window("1", 150, 50) == ()
+
+    def test_mixed_spans_and_upstream_large_deletion_match_brute_force(self):
+        class _SpanStub:
+            def __init__(self, contig, start, end):
+                self.contig = contig
+                self.start = start
+                self.end = end
+
+        variants = [
+            _SpanStub("1", 100, 10_000_000),      # 10 Mb upstream deletion
+            _SpanStub("1", 500, 500),             # SNV nested inside deletion
+            _SpanStub("1", 10_000_000, None),     # missing end -> falls back to start
+            _SpanStub("1", 20_000_000, 20_000_050),
+            _SpanStub("1", 20_000_010, 20_000_010),
+            _SpanStub("1", 20_000_020, 20_000_500),
+            _SpanStub("1", 20_000_100, 20_000_100),
+            _SpanStub("1", 20_001_000, 20_001_000),
+        ]
+        ctx = GermlineContext(
+            variants=variants,
+            completeness=Completeness.COMPLETE,
+            reference_name="GRCh38",
+        )
+        windows = [
+            (1, 50),
+            (50, 100),
+            (400, 600),
+            (9_999_999, 10_000_005),
+            (10_000_001, 19_999_999),
+            (20_000_030, 20_000_040),
+            (20_000_050, 20_000_050),
+            (20_000_051, 20_000_120),
+            (20_000_600, 20_001_500),
+        ]
+        for start, end in windows:
+            expected = tuple(
+                v for v in sorted(variants, key=lambda x: x.start)
+                if v.start <= end and (v.end or v.start) >= start
+            )
+            assert ctx.variants_in_window("1", start, end) == expected
+
+    def test_window_lookup_skips_preceding_variants_in_log_time(self):
+        # Regression test for #812: querying near the end of a large contig
+        # must not scan from index 0, even when a multi-megabase deletion
+        # sits upstream on the same chromosome.
+        class _SpanStub:
+            __slots__ = ("contig", "start", "end")
+
+            def __init__(self, contig, start, end):
+                self.contig = contig
+                self.start = start
+                self.end = end
+
+        class _CountingList(list):
+            def __init__(self, items):
+                super().__init__(items)
+                self.getitem_count = 0
+
+            def __getitem__(self, idx):
+                self.getitem_count += 1
+                return super().__getitem__(idx)
+
+        variants = [_SpanStub("15", 100, 10_000_000)]
+        variants.extend(
+            _SpanStub("15", 20_000_000 + i * 10, 20_000_000 + i * 10)
+            for i in range(50_000)
+        )
+        ctx = GermlineContext(
+            variants=variants,
+            completeness=Completeness.COMPLETE,
+            reference_name="GRCh38",
+        )
+        # Prime the index, then wrap the indexed ends list to verify O(k) scan.
+        ctx.variants_in_window("15", 20_499_900, 20_499_950)
+        starts, ends, prefix_max_ends, ordered = ctx._index_cache["15"]
+        counted_ends = _CountingList(ends)
+        ctx._index_cache["15"] = (starts, counted_ends, prefix_max_ends, ordered)
+
+        hits = ctx.variants_in_window("15", 20_499_900, 20_499_950)
+        assert [v.start for v in hits] == [
+            20_499_900, 20_499_910, 20_499_920,
+            20_499_930, 20_499_940, 20_499_950,
+        ]
+        # Only the 6 overlapping candidates should be inspected, not all 50,001.
+        assert counted_ends.getitem_count == 6
+
+        # Querying in a gap past the 10 Mb upstream deletion inspects zero entries.
+        counted_ends.getitem_count = 0
+        assert ctx.variants_in_window("15", 15_000_000, 15_000_100) == ()
+        assert counted_ends.getitem_count == 0
+
 
 # --------------------------------------------------------------------
 # Cross-VCF validation
