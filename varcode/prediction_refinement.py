@@ -966,6 +966,83 @@ def query_effect_outcomes(
 # ---------------------------------------------------------------------------
 
 
+def effect_uses_paired_model(effect: "MutationEffect") -> bool:
+    """True when ``effect`` carries paired transcript-model outcomes or ``varcode.dna`` candidates."""
+    from .effect_candidates import EffectCandidate
+
+    if getattr(effect, "realized_candidates", None):
+        return True
+    is_structural = getattr(getattr(effect, "variant", None), "is_structural", False)
+    for cand in effect.__dict__.get("candidates") or ():
+        if isinstance(cand, EffectCandidate) and (
+            bool(cand.outcomes) or (not is_structural and cand.source == "varcode.dna")
+        ):
+            return True
+    return False
+
+
+class _PreservingPhaseResolver:
+    """Overlay a newly supplied phase resolver onto prior resolved cis/trans states."""
+
+    def __init__(
+        self,
+        primary: Any,
+        somatic_variants: Sequence[Any],
+        prior_states: Mapping[Any, bool],
+        prior_phase_source: str | None = None,
+    ) -> None:
+        self._primary = primary
+        self._somatic = tuple(somatic_variants)
+        self._prior = dict(prior_states)
+        self.phase_source = getattr(primary, "phase_source", None) or prior_phase_source
+
+    def in_cis(self, v1: Any, v2: Any, transcript: Any = None) -> bool | None:
+        from .phasing import query_in_cis
+
+        if self._primary is not None:
+            answer = query_in_cis(self._primary, v1, v2, transcript=transcript)
+            if answer is not None:
+                return answer
+        if v1 in self._somatic and v2 in self._prior:
+            return self._prior[v2]
+        if v2 in self._somatic and v1 in self._prior:
+            return self._prior[v1]
+        return None
+
+
+def _unique_in_order(*groups: Iterable[Any]) -> tuple[Any, ...]:
+    out: list[Any] = []
+    for group in groups:
+        for item in group:
+            if item not in out:
+                out.append(item)
+    return tuple(out)
+
+
+def _extract_existing_phase_info(
+    effect: "MutationEffect",
+) -> tuple[list[Any], dict[Any, bool]]:
+    """Collect existing germline partners and unambiguous prior cis/trans states."""
+    existing: list[Any] = []
+    states_by_variant: dict[Any, set[str]] = {}
+    for cand in effect.candidates:
+        pairs: list[tuple[Any, str]] = list(getattr(cand, "phase", ()) or ())
+        if not pairs:
+            for outcome in getattr(cand, "outcomes", ()) or ():
+                pairs.extend(getattr(outcome.hypothesis, "phase", ()) or ())
+        for pv, st in pairs:
+            if pv not in existing:
+                existing.append(pv)
+            if st in ("cis", "trans"):
+                states_by_variant.setdefault(pv, set()).add(st)
+    prior_states = {
+        pv: (next(iter(sts)) == "cis")
+        for pv, sts in states_by_variant.items()
+        if len(sts) == 1
+    }
+    return existing, prior_states
+
+
 def _molecule_key(record: Mapping[str, Any]) -> tuple[Any, ...] | None:
     """Identity key preventing double-counting of shared molecules/reads."""
     sample = record.get("sample_id") or record.get("sample")
@@ -985,23 +1062,107 @@ def _junctions(evidence: Mapping[str, Any]) -> set[tuple[str, int, int, str]]:
     return out
 
 
+def _is_partial_or_completed(
+    obs: "EffectCandidate",
+    record: Mapping[str, Any],
+) -> tuple[bool, bool]:
+    model = getattr(obs.effect, "mutant_transcript", None)
+    model_ev = (model.evidence or {}) if model is not None else {}
+    obs_ev = getattr(obs, "evidence", None) or {}
+    partial = any(
+        status in ("junction_fragment", "retained_reference_fragment")
+        or (isinstance(status, str) and status.startswith("partial"))
+        for status in (model_ev.get("sequence_status"), obs_ev.get("sequence_status"))
+    )
+    completed = (
+        "reference_completion" in model_ev
+        or "reference_completion" in record
+        or obs.source == "varcode_reference_completion"
+    )
+    return partial, completed
+
+
+def _outcome_mechanisms(outcome: Any) -> tuple[str, ...]:
+    plan = getattr(outcome.hypothesis, "splice_plan", None)
+    if plan is not None and plan.choices:
+        mechs: list[str] = []
+        for _, opt in plan.choices:
+            if opt.mechanism not in mechs:
+                mechs.append(opt.mechanism)
+        if mechs:
+            return tuple(mechs)
+    return ("normal",)
+
+
+def _matches_paired_outcome(
+    outcome: Any,
+    obs: "EffectCandidate",
+    transcript: Any,
+    observed_junctions: set[tuple[str, int, int, str]],
+    partial: bool,
+    completed: bool,
+) -> bool:
+    if completed or outcome.hypothesis.evidence.get("rna_observation"):
+        return False
+    obs_mt = getattr(obs.effect, "mutant_transcript", None)
+    obs_cdna = obs_mt.cdna_sequence if obs_mt is not None else None
+    out_cdna = outcome.mutant.cdna_sequence
+
+    # 1. Exact full-length cDNA match (never for partial fragments)
+    if not partial and obs_cdna and out_cdna and obs_cdna == out_cdna:
+        return True
+
+    # 2. Observed splice junction matches outcome's predicted novel junctions
+    #    (valid even for partial short-read junction fragments)
+    if observed_junctions:
+        from .dna_annotator import novel_junctions_for_signature
+
+        predicted = _junctions(outcome.mutant.evidence)
+        if outcome.mutant.junction_signature:
+            predicted.update(
+                novel_junctions_for_signature(outcome.mutant.junction_signature, transcript)
+            )
+        if observed_junctions.intersection(predicted):
+            return True
+
+    # Never fall back to protein/mechanism match for partial fragments or when full cDNA disagrees
+    if partial or (obs_cdna and out_cdna and obs_cdna != out_cdna):
+        return False
+
+    # 3. Exact protein sequence + compatible mechanism
+    obs_prot = obs.effect.mutant_protein_sequence
+    out_prot = outcome.mutant.protein_sequence
+    obs_mechs = tuple(getattr(obs, "mechanisms", ()) or ())
+    out_mechs = _outcome_mechanisms(outcome)
+    if obs_prot is not None and out_prot is not None and obs_prot == out_prot:
+        if not obs_mechs or not out_mechs or obs_mechs == out_mechs:
+            return True
+
+    # 4. Preserved normal splicing with matching effect description
+    if obs_mechs == ("normal",) and out_mechs == ("normal",):
+        if obs.effect.short_description == outcome.effect.short_description:
+            return True
+
+    return False
+
+
 def _matches_rna_observation(
     dna_cand: "EffectCandidate",
     obs_cand: "EffectCandidate",
     observed_junctions: set[tuple[str, int, int, str]],
+    partial: bool = False,
+    completed: bool = False,
 ) -> bool:
     """True when an RNA observation matches ``dna_cand`` by cDNA, protein, junction, or phase."""
+    if completed or (dna_cand.evidence or {}).get("rna_observation"):
+        return False
     obs_mt = getattr(obs_cand.effect, "mutant_transcript", None)
     dna_mt = getattr(dna_cand.effect, "mutant_transcript", None)
+    obs_cdna = obs_mt.cdna_sequence if obs_mt is not None else None
+    dna_cdna = dna_mt.cdna_sequence if dna_mt is not None else None
 
     # 1. Exact cDNA sequence match
-    if (
-        obs_mt is not None
-        and dna_mt is not None
-        and obs_mt.cdna_sequence
-        and dna_mt.cdna_sequence
-        and obs_mt.cdna_sequence == dna_mt.cdna_sequence
-    ):
+    if not partial and obs_cdna and dna_cdna and obs_cdna == dna_cdna:
         return True
 
     # 2. Observed junction matches candidate's predicted novel junction
@@ -1011,6 +1172,9 @@ def _matches_rna_observation(
             predicted.update(_junctions(dna_mt.evidence or {}))
         if observed_junctions.intersection(predicted):
             return True
+
+    if partial or (obs_cdna and dna_cdna and obs_cdna != dna_cdna):
+        return False
 
     # 3. Exact protein sequence + mechanism match (e.g. allele-linked RNA assembly matching p.S159T in cis)
     obs_prot = obs_cand.effect.mutant_protein_sequence
@@ -1043,12 +1207,250 @@ def _merge_rna_support(
     return tuple(existing) + (incoming,), True
 
 
+def _record_allele_linked_conflicts_from_candidates(
+    candidates: Sequence[Any],
+    source: str,
+    conflicts: list[dict[str, Any]],
+) -> None:
+    """Detect contradictory allele-linked cis/trans support across distinct candidates."""
+    by_partner: dict[str, set[str]] = {}
+    for cand in candidates:
+        cand_outcomes = getattr(cand, "outcomes", ()) or ()
+        if cand_outcomes:
+            linked_outcomes = [
+                o for o in cand_outcomes
+                if any(
+                    is_mutant_allele_linked_record(r)
+                    for r in (o.mutant.evidence.get("rna_support") or ())
+                )
+            ]
+            if not linked_outcomes:
+                continue
+            cand_partner_states: dict[str, set[str]] = {}
+            for o in linked_outcomes:
+                for pv, st in getattr(o.hypothesis, "phase", ()) or ():
+                    if st in ("cis", "trans"):
+                        cand_partner_states.setdefault(str(pv), set()).add(st)
+            for pstr, sts in cand_partner_states.items():
+                if len(sts) == 1:
+                    by_partner.setdefault(pstr, set()).update(sts)
+        else:
+            sup = tuple((getattr(cand, "evidence", None) or {}).get("rna_support") or ())
+            if any(is_mutant_allele_linked_record(r) for r in sup):
+                cand_partner_states = {}
+                for pv, st in getattr(cand, "phase", ()) or ():
+                    if st in ("cis", "trans"):
+                        cand_partner_states.setdefault(str(pv), set()).add(st)
+                for pstr, sts in cand_partner_states.items():
+                    if len(sts) == 1:
+                        by_partner.setdefault(pstr, set()).update(sts)
+    for pstr, sts in by_partner.items():
+        if len(sts) > 1:
+            conflict_rec: dict[str, Any] = {
+                "kind": "conflicting_allele_linked_phase",
+                "partner": pstr,
+                "states": tuple(sorted(sts)),
+                "source": source,
+            }
+            if conflict_rec not in conflicts:
+                conflicts.append(conflict_rec)
+
+
+def _reconcile_paired_rna_observations(
+    effect: "MutationEffect",
+    observations: Sequence["EffectCandidate"],
+) -> "MutationEffect":
+    """Reconcile RNA observations onto paired ``transcript_model`` / ``dna`` outcomes."""
+    from .dna_annotator import finalize_dna_effect
+    from .effect_candidates import EffectCandidate
+    from .effect_hypotheses import (
+        ClassifiedOutcome,
+        EffectHypothesis,
+        RealizedTranscriptProduct,
+        merge_classified_outcomes,
+        order_realized_candidates,
+    )
+    from .effects.effect_ordering import classification_priority
+    from .mutant_transcript import MutantTranscript
+    from .transcript_layout import classify_products
+    from .transcript_model import attach_candidate_set, predict_transcript_model_effect
+
+    transcript = effect.reference_transcript
+    if transcript is None:
+        return effect
+
+    realized = getattr(effect, "realized_candidates", None)
+    dna_cands = tuple(
+        c for c in (effect.__dict__.get("candidates") or ())
+        if isinstance(c, EffectCandidate) and c.outcomes
+    )
+    if realized:
+        outcomes = [outcome for candidate in realized for outcome in candidate.outcomes]
+        was_dna = False
+    elif dna_cands:
+        outcomes = [outcome for candidate in dna_cands for outcome in candidate.outcomes]
+        was_dna = True
+    elif any(
+        isinstance(c, EffectCandidate) and c.source == "varcode.dna"
+        for c in (effect.__dict__.get("candidates") or ())
+    ):
+        variant = getattr(effect, "variant", None)
+        if variant is None or getattr(variant, "is_structural", False):
+            return effect
+        base_effect = predict_transcript_model_effect(
+            getattr(effect, "variants", (variant,)), transcript
+        )
+        base_realized = getattr(base_effect, "realized_candidates", None)
+        if not base_realized:
+            return effect
+        outcomes = [outcome for candidate in base_realized for outcome in candidate.outcomes]
+        was_dna = True
+    else:
+        return effect
+
+    if not outcomes:
+        return effect
+
+    conflicts: list[dict[str, Any]] = list(getattr(effect, "refinement_conflicts", ()) or ())
+    allele_linked_sources: list[str] = []
+    changed = False
+
+    for obs in observations:
+        model = getattr(obs.effect, "mutant_transcript", None)
+        record = rna_observation_record(obs)
+        obs_variant = getattr(obs.effect, "variant", None)
+        if obs_variant is not None and "variant" not in record:
+            record["variant"] = obs_variant
+        observed_junctions = _junctions(record)
+        if model is not None:
+            observed_junctions.update(_junctions(model.evidence or {}))
+        if record.get("read_count") == 0 and not observed_junctions:
+            if not (model and model.cdna_sequence) and not obs.effect.mutant_protein_sequence:
+                continue
+        partial, completed = _is_partial_or_completed(obs, record)
+        matches = [
+            i for i, outcome in enumerate(outcomes)
+            if _matches_paired_outcome(
+                outcome, obs, transcript, observed_junctions, partial, completed
+            )
+        ]
+        if matches:
+            for idx in matches:
+                outcome = outcomes[idx]
+                existing_support = tuple(outcome.mutant.evidence.get("rna_support") or ())
+                merged_support, added = _merge_rna_support(existing_support, record)
+                if added:
+                    mutant = replace(
+                        outcome.mutant,
+                        evidence={**outcome.mutant.evidence, "rna_support": merged_support},
+                    )
+                    outcomes[idx] = replace(outcome, mutant=mutant)
+                    changed = True
+            if is_mutant_allele_linked_record(record):
+                allele_linked_sources.append(obs.source)
+            continue
+
+        # Deduplicate unmatched / partial RNA observations
+        obs_cdna = model.cdna_sequence if model is not None else None
+        inc_mol = _molecule_key(record)
+        if any(
+            (
+                outcome.hypothesis.evidence.get("rna_observation") == record
+                and outcome.mutant.cdna_sequence == obs_cdna
+            )
+            or (
+                inc_mol is not None
+                and isinstance(outcome.hypothesis.evidence.get("rna_observation"), Mapping)
+                and _molecule_key(outcome.hypothesis.evidence["rna_observation"]) == inc_mol
+            )
+            for outcome in outcomes
+        ):
+            continue
+
+        if model is None:
+            model = MutantTranscript(
+                reference_transcript=transcript,
+                reference_segments=(),
+                annotator_name=obs.source,
+            )
+        mutant = RealizedTranscriptProduct(
+            transcript,
+            model.cdna_sequence,
+            model.mutant_protein_sequence,
+            evidence={
+                **(model.evidence or {}),
+                "rna_observation": record,
+                "unresolved_mechanisms": ("rna_transcript_comparison",),
+                "unresolved_reason": (
+                    "Supplied RNA model is not mapped to a supported phase/splice comparison"
+                ),
+            },
+        )
+        outcomes.append(
+            ClassifiedOutcome(
+                EffectHypothesis(
+                    phase_probability=None,
+                    evidence={"phase_state": "unknown", "rna_observation": record},
+                    enumeration_index=len(outcomes),
+                ),
+                obs.effect,
+                RealizedTranscriptProduct(transcript, None, None),
+                mutant,
+            )
+        )
+        changed = True
+
+    if not changed:
+        return effect
+
+    refined = []
+    for outcome in outcomes:
+        classified = classify_products(
+            effect.variant, transcript, outcome.baseline, outcome.mutant
+        )
+        classified.variants = getattr(
+            outcome.effect, "variants", getattr(effect, "variants", (effect.variant,))
+        )
+        classified.splice_signal = getattr(outcome.effect, "splice_signal", None)
+        if outcome.hypothesis.evidence.get("rna_observation"):
+            if outcome.effect.mutant_transcript is not None:
+                classified.mutant_transcript = outcome.effect.mutant_transcript
+        refined.append(replace(outcome, effect=classified))
+
+    merged = merge_classified_outcomes(refined)
+    if allele_linked_sources:
+        _record_allele_linked_conflicts_from_candidates(
+            merged, allele_linked_sources[-1], conflicts
+        )
+    ordered = order_realized_candidates(merged, classification_priority)
+    result = attach_candidate_set(ordered)
+    for name in ("germline_unknown", "phase_source", "annotator", "annotator_version", "variants"):
+        if name in effect.__dict__:
+            setattr(result, name, getattr(effect, name))
+    if hasattr(effect, "open_phase_blocks"):
+        open_b = tuple(getattr(effect, "open_phase_blocks") or ())
+        if open_b:
+            setattr(result, "open_phase_blocks", open_b)
+    if hasattr(effect, "search_status"):
+        setattr(result, "search_status", getattr(effect, "search_status"))
+    if conflicts:
+        setattr(result, "refinement_conflicts", tuple(conflicts))
+    if was_dna:
+        result = finalize_dna_effect(result, effect.variant, transcript)
+    return result
+
+
 def _apply_rna_observations(
     effect: "MutationEffect",
     observations: Sequence["EffectCandidate"],
 ) -> "MutationEffect":
     """Reconcile RNA observations onto ``effect`` preserving co-expression, provenance, and conflicts."""
     from .effect_candidates import EffectCandidate
+
+    if not observations:
+        return effect
+    if effect_uses_paired_model(effect):
+        return _reconcile_paired_rna_observations(effect, observations)
 
     current_cands = list(effect.candidates)
     if not current_cands:
@@ -1066,14 +1468,22 @@ def _apply_rna_observations(
 
     for obs in observations:
         record = rna_observation_record(obs)
+        obs_variant = getattr(obs.effect, "variant", None)
+        if obs_variant is not None and "variant" not in record:
+            record["variant"] = obs_variant
         observed_junctions = _junctions(record)
+        model = getattr(obs.effect, "mutant_transcript", None)
+        if model is not None:
+            observed_junctions.update(_junctions(model.evidence or {}))
         if record.get("read_count") == 0 and not observed_junctions:
-            model = obs.effect.mutant_transcript
             if not (model and model.cdna_sequence) and not obs.effect.mutant_protein_sequence:
                 continue
+        partial, completed = _is_partial_or_completed(obs, record)
         matched_indices = [
             i for i, cand in enumerate(updated_cands)
-            if _matches_rna_observation(cand, obs, observed_junctions)
+            if _matches_rna_observation(
+                cand, obs, observed_junctions, partial=partial, completed=completed
+            )
         ]
 
         if matched_indices:
@@ -1087,30 +1497,11 @@ def _apply_rna_observations(
                     updated_cands[idx] = replace(cand, evidence=ev_dict)
                     changed = True
 
-            # Record explicit conflict if allele-linked RNA supports contradictory phase states
             if is_mutant_allele_linked_record(record):
-                linked_phases = set()
-                for cand in updated_cands:
-                    sup = tuple((cand.evidence or {}).get("rna_support") or ())
-                    if any(is_mutant_allele_linked_record(r) for r in sup):
-                        for pv, st in getattr(cand, "phase", ()) or ():
-                            linked_phases.add((str(pv), st))
-                # If same germline partner has both cis and trans allele-linked RNA support
-                by_partner: dict[str, set[str]] = {}
-                for pstr, st in linked_phases:
-                    by_partner.setdefault(pstr, set()).add(st)
-                for pstr, sts in by_partner.items():
-                    if len(sts) > 1:
-                        conflict_rec = {
-                            "kind": "conflicting_allele_linked_phase",
-                            "partner": pstr,
-                            "states": tuple(sorted(sts)),
-                            "source": obs.source,
-                        }
-                        if conflict_rec not in conflicts:
-                            conflicts.append(conflict_rec)
+                _record_allele_linked_conflicts_from_candidates(
+                    updated_cands, obs.source, conflicts
+                )
         else:
-            # Unmatched novel RNA product: append without dropping existing DNA candidates
             ev_dict = {**(getattr(obs, "evidence", None) or {}), "rna_observation": record}
             new_cand = replace(obs, evidence=ev_dict)
             if not any(
@@ -1122,43 +1513,136 @@ def _apply_rna_observations(
     if not changed:
         return effect
 
-    # Rank candidates: allele-linked RNA (0) < unphased RNA (1) < DNA-only (2),
-    # preserving relative order within each tier (co-expressed isoforms stay together!).
+    # Rank candidates: allele-linked rna_support (0) < unphased rna_support (1) <
+    # DNA-only (2) < unmatched rna_observation (3), preserving relative order within each tier.
     def _cand_tier(cand: EffectCandidate) -> int:
         ev = cand.evidence or {}
-        records: list[Mapping[str, Any]] = []
         sup = ev.get("rna_support")
-        if isinstance(sup, (tuple, list)):
-            records.extend(r for r in sup if isinstance(r, Mapping))
-        obs_rec = ev.get("rna_observation")
-        if isinstance(obs_rec, Mapping):
-            records.append(obs_rec)
-        if any(is_mutant_allele_linked_record(r) for r in records):
+        support_records = (
+            [r for r in sup if isinstance(r, Mapping)]
+            if isinstance(sup, (tuple, list))
+            else []
+        )
+        if any(is_mutant_allele_linked_record(r) for r in support_records):
             return 0
-        if records:
+        if support_records:
             return 1
+        if isinstance(ev.get("rna_observation"), Mapping):
+            return 3
         return 2
 
     ranked = tuple(
         cand for _, cand in sorted(enumerate(updated_cands), key=lambda p: (_cand_tier(p[1]), p[0]))
     )
 
-    # Create a fresh top effect copy carrying updated candidates & preserved metadata
     top_eff = ranked[0].effect
-    # Clone via shallow __dict__ copy on the same class so we never mutate the input effect
     fresh = object.__new__(type(top_eff))
     fresh.__dict__.update(top_eff.__dict__)
     fresh.candidates = ranked
     if hasattr(effect, "open_phase_blocks"):
-        setattr(fresh, "open_phase_blocks", tuple(getattr(effect, "open_phase_blocks")))
+        open_b = tuple(getattr(effect, "open_phase_blocks") or ())
+        if open_b:
+            setattr(fresh, "open_phase_blocks", open_b)
     if hasattr(effect, "search_status"):
         setattr(fresh, "search_status", getattr(effect, "search_status"))
     if conflicts:
         setattr(fresh, "refinement_conflicts", tuple(conflicts))
-    for attr in ("variants", "phase_source", "annotator", "annotator_version"):
+    for attr in ("variants", "phase_source", "annotator", "annotator_version", "germline_unknown"):
         if attr in effect.__dict__ and attr not in fresh.__dict__:
             setattr(fresh, attr, getattr(effect, attr))
     return fresh
+
+
+def _collect_phase_resolver_transcript_observations(
+    phase_resolver: Any,
+    somatic_variants: Sequence[Any],
+    transcript: Any,
+) -> tuple["EffectCandidate", ...]:
+    """Convert ``phase_resolver.mutant_transcript`` outputs into RNA observation candidates."""
+    if phase_resolver is None or transcript is None or not hasattr(phase_resolver, "mutant_transcript"):
+        return ()
+    from .effects.base import Unresolved
+    from .rna_evidence import make_rna_outcome
+
+    observations: list[Any] = []
+    for member in somatic_variants:
+        model = phase_resolver.mutant_transcript(member, transcript)
+        if model is not None:
+            observed = Unresolved(member, transcript, "rna_transcript_comparison")
+            observed.mutant_transcript = model
+            observations.append(
+                make_rna_outcome(
+                    observed,
+                    source=model.annotator_name,
+                    extra_evidence=model.evidence,
+                )
+            )
+    return tuple(observations)
+
+
+def _merge_germline_context(
+    germline_ctx: Any,
+    transcript: Any,
+    extra_variants: Sequence[Any],
+) -> Any:
+    """Return ``germline_ctx`` augmented with any ``extra_variants`` not already indexed."""
+    if not extra_variants:
+        return germline_ctx
+    from .variant_collection import VariantCollection
+
+    in_span = tuple(
+        germline_ctx.variants_in_window(transcript.contig, transcript.start, transcript.end)
+    )
+    missing = tuple(v for v in extra_variants if v not in in_span)
+    if not missing:
+        return germline_ctx
+    base_variants = tuple(getattr(germline_ctx, "variants", ()) or ())
+    combined = _unique_in_order(base_variants, missing)
+    return replace(germline_ctx, variants=VariantCollection(list(combined)))
+
+
+def _finalize_phase_refinement(
+    re_eval: "MutationEffect",
+    current: "MutationEffect",
+    transcript: Any,
+    *,
+    still_open_blocks: tuple[PhaseBlock, ...] | None,
+    phase_resolver: Any,
+    was_transcript_model: bool,
+    copy_germline_unknown: bool = True,
+) -> "MutationEffect":
+    """Attach preserved provenance, open-block status, and DNA candidate shape to ``re_eval``."""
+    from .dna_annotator import finalize_dna_effect
+    from .effects.base import Unresolved
+
+    effective_open = (
+        tuple(getattr(re_eval, "open_phase_blocks", ()) or ())
+        if still_open_blocks is None
+        else still_open_blocks
+    )
+    if effective_open:
+        setattr(re_eval, "open_phase_blocks", effective_open)
+        setattr(re_eval, "search_status", "certified_local")
+    else:
+        re_eval.__dict__.pop("open_phase_blocks", None)
+        if not (isinstance(re_eval, Unresolved) and re_eval.mechanism == "hypothesis_limit"):
+            setattr(re_eval, "search_status", "exhaustive")
+
+    attrs: tuple[str, ...] = ("variants", "annotator", "annotator_version", "refinement_conflicts")
+    if copy_germline_unknown:
+        attrs = (*attrs, "germline_unknown")
+    for attr in attrs:
+        if attr in current.__dict__ and attr not in re_eval.__dict__:
+            setattr(re_eval, attr, getattr(current, attr))
+    phase_src = (
+        getattr(phase_resolver, "phase_source", None)
+        or getattr(current, "phase_source", None)
+    )
+    if phase_src is not None:
+        setattr(re_eval, "phase_source", phase_src)
+    if not was_transcript_model:
+        re_eval = finalize_dna_effect(re_eval, current.variant, transcript)
+    return re_eval
 
 
 def refine_effect(
@@ -1171,75 +1655,193 @@ def refine_effect(
 ) -> "MutationEffect":
     """Iteratively refine ``effect`` with additional phase, germline, or RNA evidence.
 
-    Returns a fresh, serializable :class:`~varcode.MutationEffect` without
-    mutating ``effect``. Preserves still-open distant phase blocks, co-expressed
-    RNA isoforms, conflicts, and sample/source provenance across JSON
-    round-trips. Missing coverage leaves unresolved alternatives intact.
+    This is the canonical refinement entry point (also exposed as
+    ``effect.refine(...)``). It returns a fresh, serializable
+    :class:`~varcode.MutationEffect` without mutating ``effect``:
+
+    * Resolves capped ``Unresolved(mechanism="hypothesis_limit")`` effects locally
+      within ``max_work``.
+    * Resolves newly phased distant blocks out of ``open_phase_blocks`` when
+      ``phase_resolver`` is supplied (e.g. upgrading DNA-local ``certified_local``
+      effects with RNA or long-read phasing), preserving prior resolved phase
+      and upgrading ``search_status`` to ``"exhaustive"`` once all open blocks
+      are resolved.
+    * Routes :class:`~varcode.GermlineContext` inputs through
+      :func:`~varcode.annotate_transcript_with_context` so WGS germline contexts
+      do not pull irrelevant deep-intronic SNPs into hypothesis enumeration.
+    * Reconciles RNA observations from ``rna_resolver`` (and any
+      ``mutant_transcript`` reported by ``phase_resolver``) across all members
+      of a joint cis haplotype, supporting full cDNA, splice junctions,
+      allele-linked vs unphased tiers, co-expressed isoforms, molecule
+      deduplication, and conflict tracking.
     """
     from .effects.base import Unresolved
+    from .germline_phasing import partition_germline_by_phase
+    from .transcript_model import (
+        annotate_transcript_with_context,
+        predict_transcript_model_effect,
+    )
 
     current = effect
     transcript = current.reference_transcript
+    was_transcript_model = bool(getattr(current, "realized_candidates", None))
 
-    # 1. If a capped hypothesis_limit effect is being refined, resolve locally first
+    # 1. If a capped hypothesis_limit effect is being refined, resolve locally first.
+    handled_phase = False
     if isinstance(current, Unresolved) and getattr(current, "mechanism", None) == "hypothesis_limit":
         current, _, _, _ = _realize_bounded_local_effect(
             current, phase_resolver=phase_resolver, max_work=max_work
         )
-    elif (phase_resolver is not None or germline is not None) and transcript is not None:
-        # Re-evaluate local phase with newly supplied phase_resolver / germline context
-        from .dna_annotator import finalize_dna_effect
-        from .transcript_model import predict_transcript_model_effect
+        handled_phase = germline is None
 
+    # 2. Apply newly supplied phase_resolver / germline context (including open_phase_blocks).
+    if not handled_phase and (phase_resolver is not None or germline is not None) and transcript is not None:
+        somatic_vs = tuple(getattr(current, "variants", None) or (current.variant,))
         open_blocks = tuple(getattr(current, "open_phase_blocks", ()) or ())
-        existing_germline: list[Any] = []
-        for cand in current.candidates:
-            for pv, _ in getattr(cand, "phase", ()) or ():
-                if pv not in existing_germline:
-                    existing_germline.append(pv)
-        if germline is not None:
-            g_vars = (
-                germline.variants_in_window(transcript.contig, transcript.start, transcript.end)
-                if hasattr(germline, "variants_in_window")
-                else tuple(germline)
-            )
-            for gv in g_vars:
-                if gv not in existing_germline:
-                    existing_germline.append(gv)
-
-        if existing_germline:
-            somatic_vs = tuple(getattr(current, "variants", None) or (current.variant,))
-            re_eval = predict_transcript_model_effect(
+        open_variants = _unique_in_order(
+            v for block in open_blocks for side in block for v in side
+        )
+        existing_germline, prior_states = _extract_existing_phase_info(current)
+        effective_phase_resolver: Any = (
+            _PreservingPhaseResolver(
+                phase_resolver,
                 somatic_vs,
-                transcript,
-                germline_variants=tuple(existing_germline),
-                phase_resolver=phase_resolver,
-                max_hypotheses=max(max_work, 16),
-                max_phase_hypotheses=max(max_work, 16),
+                prior_states,
+                prior_phase_source=getattr(current, "phase_source", None),
             )
-            re_eval = finalize_dna_effect(re_eval, current.variant, transcript)
-            if open_blocks:
-                re_eval.open_phase_blocks = open_blocks
-                re_eval.search_status = "certified_local"
-            current = re_eval
+            if prior_states
+            else phase_resolver
+        )
+        cap = max(max_work, 16)
 
-    # 2. Apply RNA evidence (accepts RNAEvidenceResolver protocol OR iterable of EffectCandidate)
+        if germline is not None:
+            if hasattr(germline, "variants_in_window") and hasattr(germline, "homozygous"):
+                ctx = _merge_germline_context(
+                    germline, transcript, _unique_in_order(existing_germline, open_variants)
+                )
+                re_eval = annotate_transcript_with_context(
+                    somatic_vs,
+                    transcript,
+                    ctx,
+                    phase_resolver=effective_phase_resolver,
+                    max_hypotheses=cap,
+                    max_phase_hypotheses=cap,
+                )
+                if re_eval is not NotImplemented:
+                    current = _finalize_phase_refinement(
+                        re_eval,
+                        current,
+                        transcript,
+                        still_open_blocks=None,
+                        phase_resolver=phase_resolver,
+                        was_transcript_model=was_transcript_model,
+                        copy_germline_unknown=False,
+                    )
+            else:
+                supplied_germline = _unique_in_order(
+                    existing_germline, open_variants, tuple(germline)
+                )
+                if supplied_germline:
+                    phase_part = partition_germline_by_phase(
+                        current.variant,
+                        supplied_germline,
+                        phase_resolver=effective_phase_resolver,
+                        cis_variants=somatic_vs,
+                    )
+                    if phase_part.hypothesis_count <= cap:
+                        selected_germline = phase_part.germline
+                        still_open: tuple[PhaseBlock, ...] = ()
+                    else:
+                        local_part, still_open = partition_local_phase_blocks(
+                            somatic_vs, transcript, phase_part
+                        )
+                        selected_germline = local_part.germline
+                    re_eval = predict_transcript_model_effect(
+                        somatic_vs,
+                        transcript,
+                        germline_variants=selected_germline,
+                        phase_resolver=effective_phase_resolver,
+                        max_hypotheses=cap,
+                        max_phase_hypotheses=cap,
+                    )
+                    current = _finalize_phase_refinement(
+                        re_eval,
+                        current,
+                        transcript,
+                        still_open_blocks=still_open,
+                        phase_resolver=phase_resolver,
+                        was_transcript_model=was_transcript_model,
+                    )
+        else:
+            # phase_resolver supplied without new germline context:
+            # resolve newly phased blocks out of open_phase_blocks as well as existing local partners.
+            resolved_open: tuple[Any, ...] = ()
+            still_open_blocks: tuple[PhaseBlock, ...] = open_blocks
+            if open_variants:
+                open_part = partition_germline_by_phase(
+                    current.variant,
+                    open_variants,
+                    phase_resolver=phase_resolver,
+                    cis_variants=somatic_vs,
+                )
+                resolved_open = tuple(open_part.cis) + tuple(open_part.trans)
+                still_open_blocks = tuple(open_part.blocks)
+
+            combined_germline = _unique_in_order(existing_germline, resolved_open)
+            if combined_germline:
+                re_eval = predict_transcript_model_effect(
+                    somatic_vs,
+                    transcript,
+                    germline_variants=combined_germline,
+                    phase_resolver=effective_phase_resolver,
+                    max_hypotheses=cap,
+                    max_phase_hypotheses=cap,
+                )
+                current = _finalize_phase_refinement(
+                    re_eval,
+                    current,
+                    transcript,
+                    still_open_blocks=still_open_blocks,
+                    phase_resolver=phase_resolver,
+                    was_transcript_model=was_transcript_model,
+                )
+            elif still_open_blocks != open_blocks:
+                fresh = object.__new__(type(current))
+                fresh.__dict__.update(current.__dict__)
+                if still_open_blocks:
+                    setattr(fresh, "open_phase_blocks", still_open_blocks)
+                    setattr(fresh, "search_status", "certified_local")
+                else:
+                    fresh.__dict__.pop("open_phase_blocks", None)
+                    setattr(fresh, "search_status", "exhaustive")
+                current = fresh
+
+    # 3. Apply RNA observations from phase_resolver.mutant_transcript and/or rna_resolver.
+    all_observations: list[Any] = []
+    somatic_members = tuple(getattr(current, "variants", None) or (current.variant,))
+    if phase_resolver is not None and transcript is not None:
+        all_observations.extend(
+            _collect_phase_resolver_transcript_observations(
+                phase_resolver, somatic_members, transcript
+            )
+        )
     if rna_resolver is not None:
         if hasattr(rna_resolver, "observed_outcomes"):
-            observations: Sequence[Any] = (
-                tuple(rna_resolver.observed_outcomes(current.variant, transcript))
-                if transcript is not None
-                else ()
-            )
-        elif isinstance(rna_resolver, Iterable):
-            observations = tuple(rna_resolver)
+            if transcript is not None:
+                for member in somatic_members:
+                    all_observations.extend(
+                        rna_resolver.observed_outcomes(member, transcript)
+                    )
+        elif isinstance(rna_resolver, Iterable) and not isinstance(rna_resolver, (str, bytes)):
+            all_observations.extend(rna_resolver)
         else:
             raise TypeError(
                 "rna_resolver must implement observed_outcomes(variant, transcript) "
                 "or be an iterable of EffectCandidate, got %s"
                 % type(rna_resolver).__name__
             )
-        current = _apply_rna_observations(current, observations)
+    if all_observations:
+        current = _apply_rna_observations(current, all_observations)
 
     return current
 
@@ -1247,6 +1849,7 @@ def refine_effect(
 __all__ = [
     "OutcomeQueryResult",
     "PhaseSummary",
+    "effect_uses_paired_model",
     "partition_local_phase_blocks",
     "query_effect_outcomes",
     "refine_effect",

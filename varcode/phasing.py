@@ -366,20 +366,11 @@ def apply_phase_resolver_to_effects(effects, phase_resolver):
         if variant is None or transcript is None:
             replacements.append(e)
             continue
-        from .effect_candidates import EffectCandidate
+        from .prediction_refinement import effect_uses_paired_model, refine_effect
 
-        is_structural = getattr(variant, "is_structural", False)
-        has_paired = bool(getattr(e, "realized_candidates", None)) or any(
-            isinstance(c, EffectCandidate) and (
-                bool(c.outcomes)
-                or (not is_structural and c.source == "varcode.dna")
-            )
-            for c in (e.__dict__.get("candidates") or ())
-        )
-        if has_paired:
+        if effect_uses_paired_model(e):
             from .effects.effect_classes import Unresolved
             from .rna_evidence import make_rna_outcome
-            from .transcript_model import refine_transcript_model_effect
 
             observations = []
             for member in getattr(e, "variants", (variant,)):
@@ -390,7 +381,7 @@ def apply_phase_resolver_to_effects(effects, phase_resolver):
                     observations.append(make_rna_outcome(
                         observed, source=model.annotator_name, extra_evidence=model.evidence))
             if observations:
-                refined = refine_transcript_model_effect(e, observations)
+                refined = refine_effect(e, rna_resolver=tuple(observations))
                 changed = changed or refined is not e
                 e = refined
         else:

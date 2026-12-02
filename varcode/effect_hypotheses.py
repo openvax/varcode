@@ -352,6 +352,8 @@ def merge_classified_outcomes(outcomes, protein_flank=30, cdna_flank=90):
 
 def order_realized_candidates(candidates, effect_priority_fn):
     """Order candidates without pretending ordinal rules are probabilities."""
+    from .rna_evidence import is_mutant_allele_linked_record
+
     candidates = tuple(candidates)
     predicted = tuple(candidate for candidate in candidates if not all(
         outcome.hypothesis.evidence.get("rna_observation")
@@ -360,14 +362,25 @@ def order_realized_candidates(candidates, effect_priority_fn):
         candidate.probability is not None for candidate in predicted)
 
     def key(candidate):
-        supported = any(outcome.mutant.evidence.get("rna_support")
-                        for outcome in candidate.outcomes)
-        observed_only = all(outcome.hypothesis.evidence.get("rna_observation")
-                            for outcome in candidate.outcomes)
+        support_records = [
+            rec
+            for outcome in candidate.outcomes
+            for rec in (outcome.mutant.evidence.get("rna_support") or ())
+        ]
+        if any(is_mutant_allele_linked_record(r) for r in support_records):
+            tier = 0
+        elif support_records:
+            tier = 1
+        elif all(outcome.hypothesis.evidence.get("rna_observation")
+                 for outcome in candidate.outcomes):
+            tier = 3
+        else:
+            tier = 2
+        observed_only = tier == 3
         probability_key = (
             -candidate.probability if all_calibrated and not observed_only else 0.0)
         return (
-            0 if supported else (2 if observed_only else 1),
+            tier,
             probability_key,
             candidate.ordinal_key or (),
             -effect_priority_fn(candidate.effect),

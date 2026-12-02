@@ -179,16 +179,22 @@ effects = somatic_variants.effects(
     germline=germline_ctx,
     phase_resolver=phaser,
     rna_resolver=rna,
+    collapse_cis=True,  # omit single-SNV ghosts already folded into a joint cis haplotype
 )
 ```
 
 The inputs apply in order:
 
-1. Germline variants modify the transcript.
-2. Phase evidence collapses the candidate set.
-3. RNA evidence refines multi-candidate effects. Splice mechanism sets are
-   reconciled to the observed mechanisms; other multi-outcome effects gain
-   observed-only candidates.
+1. Germline variants modify the patient baseline and mutant transcript.
+2. Known-cis somatic variants on the same transcript are composed into joint
+   haplotype effects (`len(effect.variants) > 1`). Pass `collapse_cis=True` (or
+   call `effects.collapse_cis_haplotypes()`) when downstream consumers such as
+   vaccine ranking or MS proteome builders want only the phased cis haplotype
+   instead of both the individual unphased calls and the joint call.
+3. RNA evidence refines candidates through the same engine as
+   `effect.refine(rna_resolver=...)`, matching full cDNA and observed splice
+   junctions while keeping partial or reference-completed models as explicit
+   unresolved comparisons.
 
 `EffectCandidate.evidence["haplotype"]` links the three: an RNA observation
 tagged with the same haplotype aligns with the matching germline-aware outcome.
@@ -200,9 +206,13 @@ enumeration can hit `hypothesis_limit` even when only one germline variant
 shares the somatic codon. Use `effect.query_outcomes(max_outcomes=3, max_work=64)`
 to partition locally interacting blocks from independent distant blocks and
 retrieve certified local outcomes (`search_status="certified_local"`), or
-`effect.refine(phase_resolver=..., rna_resolver=...)` to apply phased DNA or
-allele-linked RNA evidence iteratively while retaining still-open distant
-blocks across JSON serialization (`to_json()` / `effect_from_json()`).
+`effect.refine(phase_resolver=..., rna_resolver=..., germline=...)` as the
+canonical entry point to apply phased DNA, long-range RNA phasing, or
+allele-linked RNA evidence iteratively. Newly phased blocks are resolved out of
+`open_phase_blocks` (upgrading `search_status` to `"exhaustive"` once all open
+blocks resolve), prior resolved phase is preserved where new resolvers have no
+coverage, and still-open distant blocks survive JSON serialization
+(`to_json()` / `effect_from_json()`).
 
 ## Known deletion haplotypes in RNA alignments
 

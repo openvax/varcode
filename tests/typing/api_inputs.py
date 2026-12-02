@@ -82,6 +82,7 @@ def check_candidate_traversal(effect: MutationEffect) -> None:
     assert_type(query_effect_outcomes(effect), OutcomeQueryResult)
     assert_type(effect.refine(), MutationEffect)
     assert_type(refine_effect(effect), MutationEffect)
+    assert_type(effect.refine(phase_resolver=None, rna_resolver=None, germline=None), MutationEffect)
     for terminal, path in iter_candidate_paths(effect):
         assert_type(terminal, MutationEffect | None)
         assert_type(path, CandidatePath)
@@ -159,6 +160,8 @@ def check_annotation_workflow(
     assert_type(effects._repr_html_(), str)
     effects[0].not_a_real_field  # type: ignore[attr-defined]
     assert_type(effects.drop_silent_and_noncoding(), EffectCollection)
+    assert_type(effects.collapse_cis_haplotypes(), EffectCollection)
+    assert_type(variants.effects(collapse_cis=True), EffectCollection)
     assert_type(effects.top_priority_effect(), MutationEffect)
     assert_type(variant.effect_on_transcript(transcript), MutationEffect)
     effect = variant.effect_on_transcript(transcript)
