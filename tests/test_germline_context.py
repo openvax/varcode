@@ -308,6 +308,51 @@ class TestWindowLookup:
         assert ctx.variants_in_window("15", 15_000_000, 15_000_100) == ()
         assert counted_ends.getitem_count == 0
 
+    def test_chr_prefix_mismatch_normalizes_in_lookup_and_effects(self):
+        # Regression test for #815: Variant("chr15", ..., genome=ensembl_grch38)
+        # retains contig="chr15" while transcripts and Ensembl variants use "15".
+        from pyensembl import cached_release
+        from varcode import detect_germline_overlap
+
+        grch38 = cached_release(81)
+        v_som = Variant("7", 117_531_100, "T", "A", genome=grch38)
+        v_germ_chr = Variant("chr7", 117_531_101, "T", "C", genome=grch38)
+        assert v_germ_chr.contig == "chr7"
+        assert v_som.contig == "7"
+
+        ctx = GermlineContext.from_variants([v_germ_chr], reference_name="GRCh38")
+        assert ctx.variants_in_window("7", 117_531_095, 117_531_110) == (v_germ_chr,)
+        assert ctx.variants_in_window("chr7", 117_531_095, 117_531_110) == (v_germ_chr,)
+
+        # Identical allele across chr-prefix mismatch is recognized as overlap.
+        v_som_chr = Variant("chr7", 117_531_100, "T", "A", genome=grch38)
+        assert detect_germline_overlap(v_som, [v_som_chr]) is True
+
+        # End-to-end effect prediction sees the chr-prefixed germline variant.
+        tx = grch38.transcript_by_id("ENST00000003084")
+        eff = v_som.effect_on_transcript(tx, germline=ctx)
+        assert len(eff.candidates) == 2
+
+    def test_mitochondrial_contig_normalization_respects_grch37_vs_grch38(self):
+        # GRCh38: chrM and MT are both rCRS -> align.
+        g_38 = Variant("chrM", 100, "A", "G", genome="GRCh38", convert_ucsc_contig_names=False)
+        ctx_38 = GermlineContext.from_variants([g_38], reference_name="GRCh38")
+        assert ctx_38.variants_in_window("MT", 90, 110) == (g_38,)
+        assert ctx_38.variants_in_window("chrM", 90, 110) == (g_38,)
+
+        # GRCh37: non-rCRS chrM (NC_001807) must NOT match rCRS MT.
+        g_37 = Variant("chrM", 100, "A", "G", genome="GRCh37", convert_ucsc_contig_names=False)
+        ctx_37 = GermlineContext.from_variants([g_37], reference_name="GRCh37")
+        assert ctx_37.variants_in_window("MT", 90, 110) == ()
+        assert ctx_37.variants_in_window("chrM", 90, 110) == (g_37,)
+
+        # GRCh37 with chrm_is_rcrs=True DOES align with MT.
+        g_37_rcrs = Variant(
+            "chrM", 100, "A", "G", genome="GRCh37",
+            convert_ucsc_contig_names=False, chrm_is_rcrs=True)
+        ctx_37_rcrs = GermlineContext.from_variants([g_37_rcrs], reference_name="GRCh37")
+        assert ctx_37_rcrs.variants_in_window("MT", 90, 110) == (g_37_rcrs,)
+
 
 # --------------------------------------------------------------------
 # Cross-VCF validation
@@ -385,6 +430,59 @@ class TestValidateAgainst:
             germ.validate_against(somatic)
         assert not any(
             "zero variants" in str(w.message) for w in captured)
+
+    def test_no_warning_when_chr_prefix_normalizes_to_somatic_contig(self):
+        germ = GermlineContext.from_variants(
+            [Variant("chr1", 100, "A", "T", genome="GRCh38",
+                     convert_ucsc_contig_names=False)],
+            reference_name="GRCh38",
+        )
+        somatic = VariantCollection([self._v("GRCh38")])
+        with warnings.catch_warnings(record=True) as captured:
+            warnings.simplefilter("always")
+            germ.validate_against(somatic)
+        assert not captured
+
+    def test_warns_on_grch37_non_rcrs_chrm_vs_mt_mismatch(self):
+        germ = GermlineContext.from_variants(
+            [Variant("chrM", 100, "A", "G", genome="GRCh37",
+                     convert_ucsc_contig_names=False)],
+            reference_name="GRCh37",
+        )
+        somatic = VariantCollection([
+            Variant("MT", 100, "A", "G", genome="GRCh37")
+        ])
+        with warnings.catch_warnings(record=True) as captured:
+            warnings.simplefilter("always")
+            germ.validate_against(somatic)
+        assert any("disjoint contig naming" in str(w.message) for w in captured)
+
+    def test_warns_on_unrecognized_accession_vs_ensembl_contig(self):
+        germ = GermlineContext.from_variants(
+            [Variant("NC_000015.10", 100, "A", "G", genome="GRCh38",
+                     convert_ucsc_contig_names=False)],
+            reference_name="GRCh38",
+        )
+        somatic = VariantCollection([
+            Variant("15", 100, "A", "G", genome="GRCh38")
+        ])
+        with warnings.catch_warnings(record=True) as captured:
+            warnings.simplefilter("always")
+            germ.validate_against(somatic)
+        assert any("disjoint contig naming" in str(w.message) for w in captured)
+
+    def test_no_warning_on_same_style_different_chromosomes(self):
+        germ = GermlineContext.from_variants(
+            [Variant("1", 100, "A", "G", genome="GRCh38")],
+            reference_name="GRCh38",
+        )
+        somatic = VariantCollection([
+            Variant("7", 100, "A", "G", genome="GRCh38")
+        ])
+        with warnings.catch_warnings(record=True) as captured:
+            warnings.simplefilter("always")
+            germ.validate_against(somatic)
+        assert not captured
 
 
 # --------------------------------------------------------------------

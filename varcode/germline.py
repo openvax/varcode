@@ -48,6 +48,7 @@ import enum
 import itertools
 import logging
 import numbers
+import re
 import warnings
 from dataclasses import dataclass, field
 from typing import (
@@ -68,6 +69,40 @@ logger = logging.getLogger(__name__)
 #: Default cap on phase hypotheses per somatic variant: up to three
 #: independently unphased germline variants (2**3 = 8).
 DEFAULT_MAX_PHASE_HYPOTHESES = 8
+
+
+_ACCESSION_CONTIG_RE = re.compile(r"^[A-Za-z]{2}_?[0-9]+")
+
+
+def _contig_key(
+        contig: str | int,
+        reference_name: Optional[str] = None,
+        chrm_is_rcrs: bool = False) -> str:
+    """Canonical contig lookup key for germline indexing and overlap checks.
+
+    Delegates to :func:`varcode.contigs.annotation_contig_name` so UCSC
+    ``chr``-prefixed spellings (``chr15`` ↔ ``15``, ``chrX`` ↔ ``X``,
+    ``chrM`` ↔ ``MT`` on GRCh38, UCSC scaffolds, and pinned assembly aliases)
+    align without silently merging GRCh37's non-rCRS ``chrM`` with ``MT``.
+    """
+    if (isinstance(contig, str) and contig == "0") or (
+            type(contig) is int and contig == 0):
+        return "0"
+    from .contigs import annotation_contig_name
+    return annotation_contig_name(
+        contig,
+        reference_name=reference_name,
+        convert_ucsc=True,
+        chrm_is_rcrs=chrm_is_rcrs,
+    )
+
+
+def _contig_naming_style(contig: str) -> str:
+    if contig.lower().startswith("chr"):
+        return "chr_prefix"
+    if _ACCESSION_CONTIG_RE.match(contig):
+        return "accession"
+    return "ensembl"
 
 
 class Completeness(enum.Enum):
@@ -441,6 +476,42 @@ class GermlineContext:
                 "GermlineContext is non-empty by completeness flag (%s) "
                 "but holds zero variants — likely a wrong-file or "
                 "filter-too-aggressive error." % self.completeness.value)
+        elif len(self.variants) > 0:
+            somatic_contigs = set()
+            ref_for_somatic = somatic_ref or self.reference_name
+            try:
+                for v in somatic:
+                    c = getattr(v, "contig", None)
+                    if c is not None:
+                        somatic_contigs.add(_contig_key(
+                            c,
+                            reference_name=ref_for_somatic,
+                            chrm_is_rcrs=bool(getattr(v, "chrm_is_rcrs", False)),
+                        ))
+            except TypeError:
+                pass
+            if somatic_contigs:
+                germline_contigs = set(self._index().keys())
+                if somatic_contigs.isdisjoint(germline_contigs):
+                    mito_mismatch = (
+                        ("chrM" in somatic_contigs and "MT" in germline_contigs)
+                        or ("MT" in somatic_contigs and "chrM" in germline_contigs)
+                    )
+                    style_mismatch = {
+                        _contig_naming_style(c) for c in somatic_contigs
+                    }.isdisjoint({
+                        _contig_naming_style(c) for c in germline_contigs
+                    })
+                    if mito_mismatch or style_mismatch:
+                        warnings.warn(
+                            "GermlineContext contigs %s and somatic contigs %s "
+                            "share no normalized names — germline lookup will "
+                            "not match across disjoint contig naming conventions."
+                            % (
+                                sorted(germline_contigs)[:5],
+                                sorted(somatic_contigs)[:5],
+                            )
+                        )
 
     def variants_in_window(
             self,
@@ -450,7 +521,12 @@ class GermlineContext:
         """Germline variants overlapping ``[start, end]`` on
         ``contig`` (inclusive on both ends).
 
-        Used by :func:`predict_germline_aware_effect`.
+        Contig spellings are normalized with reference-aware rules
+        (``"chr15"`` and ``"15"`` match; GRCh37 non-rCRS ``"chrM"`` stays
+        distinct from ``"MT"`` unless ``chrm_is_rcrs=True``).
+
+        Used by :func:`predict_germline_aware_effect` and
+        :class:`~varcode.TranscriptModelEffectAnnotator`.
         Lazy interval index is built on first call and cached on the
         instance — subsequent calls are O(log N) per contig.
 
@@ -459,6 +535,9 @@ class GermlineContext:
         """
         index = self._index()
         entry = index.get(contig)
+        if entry is None:
+            entry = index.get(
+                _contig_key(contig, reference_name=self.reference_name))
         if entry is None:
             return ()
         starts, ends, prefix_max_ends, variants = entry
@@ -483,7 +562,8 @@ class GermlineContext:
             self,
     ) -> Mapping[str, Tuple[List[int], List[int], List[int], List]]:
         """Build (or return cached) a per-contig sorted interval index
-        of germline variants by start position.
+        of germline variants by start position, keyed by normalized contig
+        name.
 
         Stores ``(starts, ends, prefix_max_ends, variants)`` per contig
         so :meth:`variants_in_window` can binary-search both the lower
@@ -496,9 +576,22 @@ class GermlineContext:
         cached = getattr(self, "_index_cache", None)
         if cached is not None:
             return cached
-        by_contig: dict = {}
+        by_contig: dict[str, list] = {}
+        key_cache: dict[tuple[Any, bool], str] = {}
+        ref_name = self.reference_name
         for v in self.variants:
-            by_contig.setdefault(v.contig, []).append(v)
+            raw_contig = v.contig
+            chrm_is_rcrs = bool(getattr(v, "chrm_is_rcrs", False))
+            cache_key = (raw_contig, chrm_is_rcrs)
+            contig_key = key_cache.get(cache_key)
+            if contig_key is None:
+                contig_key = _contig_key(
+                    raw_contig,
+                    reference_name=ref_name,
+                    chrm_is_rcrs=chrm_is_rcrs,
+                )
+                key_cache[cache_key] = contig_key
+            by_contig.setdefault(contig_key, []).append(v)
         sorted_index: dict[str, Tuple[List[int], List[int], List[int], List]] = {}
         for contig, vs in by_contig.items():
             ordered = sorted(vs, key=lambda x: x.start)
@@ -733,14 +826,28 @@ def detect_germline_overlap(somatic_variant, germline_in_window) -> bool:
     Match reference assembly, contig, normalized position, REF, and ALT. This
     says nothing about genotype, allele balance, copy number, or LOH.
     """
+    som_ref = getattr(somatic_variant, "reference_name", None)
+    som_contig = somatic_variant.contig
+    som_chrm_is_rcrs = bool(getattr(somatic_variant, "chrm_is_rcrs", False))
+    som_contig_key = None
     for g in germline_in_window:
         if getattr(g, "is_structural", False) or getattr(somatic_variant, "is_structural", False):
             if g == somatic_variant:
                 return True
             continue
-        if (getattr(g, "reference_name", None) == getattr(somatic_variant, "reference_name", None)
-                and g.contig == somatic_variant.contig
-                and g.trimmed_base1_start == somatic_variant.trimmed_base1_start
+        g_ref = getattr(g, "reference_name", None)
+        if g_ref != som_ref:
+            continue
+        if g.contig != som_contig:
+            if som_contig_key is None:
+                som_contig_key = _contig_key(
+                    som_contig, reference_name=som_ref, chrm_is_rcrs=som_chrm_is_rcrs)
+            g_contig_key = _contig_key(
+                g.contig, reference_name=g_ref,
+                chrm_is_rcrs=bool(getattr(g, "chrm_is_rcrs", False)))
+            if g_contig_key != som_contig_key:
+                continue
+        if (g.trimmed_base1_start == somatic_variant.trimmed_base1_start
                 and g.trimmed_ref == somatic_variant.trimmed_ref
                 and g.trimmed_alt == somatic_variant.trimmed_alt):
             return True
