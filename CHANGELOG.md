@@ -1,5 +1,9 @@
 # Change Log
 
+## v14.1.1
+
+- Support `--no-cov` in `test.sh`, run Python 3.11 CI without CTracer coverage overhead (retaining PEP 669 `sysmon` coverage on Python 3.12–3.14), move the parity gate to Python 3.12, set `fail-fast: false`, and make the Coveralls upload step non-blocking so transient Coveralls reporter checksum/download failures do not fail or cancel passing test runs (#807).
+
 ## v14.1.0
 
 - Promote `TranscriptModelEffectAnnotator._annotate_with_context` to the public, typed, documented top-level function `varcode.annotate_transcript_with_context()` (and delegate `TranscriptModelEffectAnnotator.annotate_with_context` / `annotate_haplotype` to it) (#814).

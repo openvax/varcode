@@ -117,9 +117,17 @@ case " $* ${PYTEST_ADDOPTS:-} " in
         ;;
 esac
 
-if [[ -z "${COVERAGE_CORE:-}" ]] && python -c "import sys; raise SystemExit(sys.version_info < (3, 12))" 2>/dev/null; then
-    export COVERAGE_CORE=sysmon
-fi
+COV_FLAGS=(--cov=varcode/ --cov-report=term-missing)
+case " $* ${PYTEST_ADDOPTS:-} " in
+    *" --no-cov "*)
+        COV_FLAGS=()
+        ;;
+    *)
+        if [[ -z "${COVERAGE_CORE:-}" ]] && python -c "import sys; raise SystemExit(sys.version_info < (3, 12))" 2>/dev/null; then
+            export COVERAGE_CORE=sysmon
+        fi
+        ;;
+esac
 
 XDIST_FLAGS=()
 if python -c "import xdist" 2>/dev/null; then
@@ -129,15 +137,15 @@ if python -c "import xdist" 2>/dev/null; then
         *) XDIST_FLAGS+=(--dist=worksteal) ;;
     esac
     log "platform=${OS} cpus=${CPUS} cpu_cap=${CPU_CAP} ${mem_note} per_worker=${PER_WORKER_GB}GB"
-    log "workers=${WORKERS} coverage_core=${COVERAGE_CORE:-default} → python -m pytest ${XDIST_FLAGS[*]} ${BASETEMP_FLAGS[*]} --cov=varcode/ --cov-report=term-missing tests $*"
+    log "workers=${WORKERS} coverage_core=${COVERAGE_CORE:-default} → python -m pytest ${XDIST_FLAGS[*]} ${BASETEMP_FLAGS[*]} ${COV_FLAGS[*]} tests $*"
 else
     log "platform=${OS} cpus=${CPUS} coverage_core=${COVERAGE_CORE:-default} (pytest-xdist not installed; running serial)"
-    log "→ python -m pytest ${BASETEMP_FLAGS[*]} --cov=varcode/ --cov-report=term-missing tests $*"
+    log "→ python -m pytest ${BASETEMP_FLAGS[*]} ${COV_FLAGS[*]} tests $*"
 fi
 
 status=0
 python -m pytest "${XDIST_FLAGS[@]}" "${BASETEMP_FLAGS[@]}" \
-    --cov=varcode/ --cov-report=term-missing tests "$@" || status=$?
+    "${COV_FLAGS[@]}" tests "$@" || status=$?
 if [[ -n "$BASETEMP" ]]; then
     if (( status == 0 )); then
         rm -rf -- "$BASETEMP"
