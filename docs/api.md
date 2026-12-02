@@ -101,5 +101,6 @@ error defaults, compatibility names, and current typing coverage.
 - <a id="varcode.set_default_annotator"></a>[set_default_annotator](api_annotators.md#varcode.set_default_annotator)
 - <a id="varcode.use_annotator"></a>[use_annotator](api_annotators.md#varcode.use_annotator)
 - <a id="varcode.TranscriptModelEffectAnnotator"></a><a id="varcode.TranscriptModelEffectAnnotator.annotate_with_context"></a>[TranscriptModelEffectAnnotator](api_annotators.md#varcode.TranscriptModelEffectAnnotator)
+- <a id="varcodeannotate_transcript_with_context"></a><a id="varcode.annotate_transcript_with_context"></a>[annotate_transcript_with_context](api_annotators.md#varcode.annotate_transcript_with_context)
 - <a id="varcodepredict_transcript_model_effect"></a><a id="varcode.predict_transcript_model_effect"></a>[predict_transcript_model_effect](api_annotators.md#varcode.predict_transcript_model_effect)
 - [DNAEffectAnnotator](api_annotators.md#varcode.DNAEffectAnnotator)

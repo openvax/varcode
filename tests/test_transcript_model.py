@@ -17,6 +17,7 @@ from varcode import (
     StructuralVariant,
     TranscriptModelEffectAnnotator,
     Variant,
+    annotate_transcript_with_context,
     effect_priority,
     get_default_annotator,
     get_annotator,
@@ -468,3 +469,299 @@ def test_nucleotide_deletion_can_extend_beyond_transcript_flank(reverse):
     assert all(position is None or not 18 <= position <= 100
                for candidate in result.candidates for outcome in candidate.outcomes
                for position in outcome.mutant.evidence.get("genomic_positions", ()))
+
+
+# --------------------------------------------------------------------
+# Public annotate_transcript_with_context & #814 germline filtering
+# --------------------------------------------------------------------
+
+
+def _cftr_cdna_to_genomic(transcript, cdna_offset):
+    """Map a 0-based cDNA offset on plus-strand CFTR to 1-based genomic pos."""
+    remaining = cdna_offset
+    for exon in transcript.exons:
+        length = exon.end - exon.start + 1
+        if remaining < length:
+            return exon.start + remaining
+        remaining -= length
+    raise ValueError("cDNA offset out of range")
+
+
+def _cftr_snv_at_cdna(transcript, cdna_offset, alt):
+    pos = _cftr_cdna_to_genomic(transcript, cdna_offset)
+    ref = str(transcript.sequence[cdna_offset]).upper()
+    assert alt != ref
+    return Variant(transcript.contig, pos, ref, alt, ensembl_grch38)
+
+
+def _find_cftr_coding_snvs(transcript, *, synonymous, count, min_aa, max_aa):
+    """Pick ``count`` real interior-exon CFTR SNVs in ``[min_aa, max_aa]``."""
+    from varcode.effects.codon_tables import codon_table_for_transcript
+
+    cds_start = min(transcript.start_codon_spliced_offsets)
+    seq = str(transcript.sequence).upper()
+    table = codon_table_for_transcript(transcript).forward_table
+    splice_positions = set()
+    for exon in transcript.exons:
+        for p in range(exon.start - 6, exon.start + 6):
+            splice_positions.add(p)
+        for p in range(exon.end - 6, exon.end + 6):
+            splice_positions.add(p)
+
+    found = []
+    for aa_idx in range(min_aa, max_aa):
+        codon_offset = cds_start + aa_idx * 3
+        codon = seq[codon_offset:codon_offset + 3]
+        ref_aa = table.get(codon)
+        if ref_aa is None or codon == "TGA":
+            continue
+        chosen = None
+        for pos_in_codon in (2, 0, 1):
+            cdna_off = codon_offset + pos_in_codon
+            g_pos = _cftr_cdna_to_genomic(transcript, cdna_off)
+            if g_pos in splice_positions:
+                continue
+            ref_base = codon[pos_in_codon]
+            for alt in "ACGT":
+                if alt == ref_base:
+                    continue
+                mut_codon = codon[:pos_in_codon] + alt + codon[pos_in_codon + 1:]
+                mut_aa = table.get(mut_codon)
+                if mut_aa is None or mut_codon == "TGA":
+                    continue
+                if (mut_aa == ref_aa) == synonymous:
+                    chosen = Variant(transcript.contig, g_pos, ref_base, alt, ensembl_grch38)
+                    break
+            if chosen is not None:
+                break
+        if chosen is not None:
+            found.append(chosen)
+            if len(found) == count:
+                return found
+    raise AssertionError("Could not find enough CFTR SNVs")
+
+
+def test_annotate_transcript_with_context_public_api_and_validation():
+    transcript = ensembl_grch38.transcript_by_id(CFTR_TRANSCRIPT_ID)
+    somatic = Variant("7", 117531100, "T", "A", ensembl_grch38)
+    germline = Variant("7", 117531101, "T", "C", ensembl_grch38)
+    ctx = GermlineContext.from_variants([germline], reference_name="GRCh38")
+
+    # Accepts either a single Variant or an iterable of cis Variants.
+    single = annotate_transcript_with_context(somatic, transcript, ctx)
+    multi = annotate_transcript_with_context((somatic,), transcript, ctx)
+    assert type(single) is Substitution
+    assert len(single.candidates) == 2
+    assert len(multi.candidates) == 2
+    assert not hasattr(TranscriptModelEffectAnnotator, "_annotate_with_context")
+
+    with pytest.raises(ValueError, match="at least one somatic variant"):
+        annotate_transcript_with_context((), transcript, ctx)
+    with pytest.raises(ValueError, match="local_aa_flank"):
+        annotate_transcript_with_context(somatic, transcript, ctx, local_aa_flank=-1)
+    with pytest.raises(ValueError, match="local_aa_flank"):
+        annotate_transcript_with_context(somatic, transcript, ctx, local_aa_flank=True)
+
+
+def test_deep_intronic_germline_snps_do_not_exhaust_phase_hypotheses():
+    # Regression test for #814 (case 1): >3 deep-intronic het germline SNPs
+    # must not collapse a coding somatic mutation to Unresolved(hypothesis_limit).
+    transcript = ensembl_grch38.transcript_by_id(CFTR_TRANSCRIPT_ID)
+    somatic = Variant("7", 117531100, "T", "A", ensembl_grch38)
+
+    exons = sorted(transcript.exons, key=lambda e: e.start)
+    intronic_germline = []
+    for e1, e2 in zip(exons, exons[1:]):
+        mid = (e1.end + e2.start) // 2
+        if mid - e1.end > 100 and e2.start - mid > 100:
+            intronic_germline.append(Variant("7", mid, "A", "G", ensembl_grch38))
+        if len(intronic_germline) == 6:
+            break
+    assert len(intronic_germline) == 6
+
+    ctx = GermlineContext.from_variants(intronic_germline, reference_name="GRCh38")
+    result = annotate_transcript_with_context(somatic, transcript, ctx)
+    assert type(result) is Substitution
+    assert result.short_description == "p.L159M"
+    assert result.mutant_protein_sequence is not None
+
+    # Also verify through default Variant.effects(germline=ctx) dispatch.
+    effects = somatic.effects(germline=ctx)
+    cftr_eff = next(e for e in effects if e.transcript_id == CFTR_TRANSCRIPT_ID)
+    assert type(cftr_eff) is Substitution
+    assert cftr_eff.short_description == "p.L159M"
+
+
+def test_utr_and_synonymous_germline_snps_do_not_exhaust_phase_hypotheses():
+    # Regression test for #814 (cases 2 & 3): >3 3'-UTR, 5'-UTR, or synonymous
+    # coding het germline SNPs must not collapse an in-frame somatic variant.
+    transcript = ensembl_grch38.transcript_by_id(CFTR_TRANSCRIPT_ID)
+    somatic = Variant("7", 117531100, "T", "A", ensembl_grch38)  # p.L159M
+
+    stop_end = max(transcript.stop_codon_spliced_offsets)
+    cds_start = min(transcript.start_codon_spliced_offsets)
+    seq = str(transcript.sequence).upper()
+
+    utr3 = [
+        _cftr_snv_at_cdna(transcript, stop_end + 20 + i * 5, "A" if seq[stop_end + 20 + i * 5] != "A" else "G")
+        for i in range(5)
+    ]
+    utr5 = [
+        _cftr_snv_at_cdna(transcript, 10 + i * 5, "A" if seq[10 + i * 5] != "A" else "G")
+        for i in range(5)
+    ]
+    syn = _find_cftr_coding_snvs(transcript, synonymous=True, count=5, min_aa=250, max_aa=600)
+
+    for label, germline_list in (("3utr", utr3), ("5utr", utr5), ("synonymous", syn)):
+        ctx = GermlineContext.from_variants(germline_list, reference_name="GRCh38")
+        result = annotate_transcript_with_context(somatic, transcript, ctx)
+        assert type(result) is Substitution, f"{label} collapsed to {result!r}"
+        assert result.short_description == "p.L159M"
+        assert result.mutant_protein_sequence is not None
+
+
+def test_distant_coding_het_snps_fall_back_to_local_flank_with_provenance():
+    # Regression test for #814 (case 4): >3 distant nonsynonymous het germline
+    # SNPs in far-away exons fall back to local_aa_flank instead of losing the
+    # somatic prediction, while local_aa_flank=None enforces full-transcript phasing.
+    transcript = ensembl_grch38.transcript_by_id(CFTR_TRANSCRIPT_ID)
+    somatic = Variant("7", 117531100, "T", "A", ensembl_grch38)  # aa 159
+    distant_coding = _find_cftr_coding_snvs(
+        transcript, synonymous=False, count=5, min_aa=500, max_aa=900)
+    ctx = GermlineContext.from_variants(distant_coding, reference_name="GRCh38")
+
+    # Default local_aa_flank=50 succeeds and records distant blocks via open_phase_blocks.
+    result = annotate_transcript_with_context(somatic, transcript, ctx)
+    assert type(result) is Substitution
+    assert result.short_description == "p.L159M"
+    assert result.mutant_protein_sequence is not None
+    assert result.search_status == "certified_local"
+    assert result.phase_summary.n_open_distant_blocks == len(distant_coding)
+    open_variants = tuple(
+        v for block in result.open_phase_blocks for side in block for v in side)
+    assert open_variants == tuple(distant_coding)
+    restored = EffectCollection.from_json(EffectCollection([result]).to_json())[0]
+    assert restored.phase_summary.n_open_distant_blocks == len(distant_coding)
+    assert restored.search_status == "certified_local"
+
+    # Strict full-transcript mode (local_aa_flank=None) still hits hypothesis_limit.
+    strict = annotate_transcript_with_context(
+        somatic, transcript, ctx, local_aa_flank=None)
+    assert type(strict) is Unresolved
+    assert strict.mechanism == "hypothesis_limit"
+
+
+def test_local_coding_het_snps_still_respect_hypothesis_limit():
+    # When >3 unphased coding het germline SNPs sit INSIDE local_aa_flank,
+    # phasing genuinely affects the local peptide, so hypothesis_limit is honest.
+    transcript = ensembl_grch38.transcript_by_id(CFTR_TRANSCRIPT_ID)
+    somatic = Variant("7", 117531100, "T", "A", ensembl_grch38)  # aa 159
+    local_coding = _find_cftr_coding_snvs(
+        transcript, synonymous=False, count=4, min_aa=135, max_aa=185)
+    ctx = GermlineContext.from_variants(local_coding, reference_name="GRCh38")
+
+    result = annotate_transcript_with_context(somatic, transcript, ctx)
+    assert type(result) is Unresolved
+    assert result.mechanism == "hypothesis_limit"
+
+
+def test_same_codon_synonymous_germline_snp_is_not_pruned():
+    # Safety check: a synonymous germline SNP in the SAME codon as a somatic
+    # variant CAN alter the cis amino acid (e.g. TTA->TTG Leu->Leu + T->A -> ATG Met vs ATA Ile).
+    transcript = ensembl_grch38.transcript_by_id(CFTR_TRANSCRIPT_ID)
+    cds_start = min(transcript.start_codon_spliced_offsets)
+    seq = str(transcript.sequence).upper()
+    # Find a TTA codon strictly inside an exon on CFTR.
+    tta_offset = None
+    for aa_idx in range(100, 1000):
+        off = cds_start + aa_idx * 3
+        if seq[off:off + 3] == "TTA":
+            tta_offset = off
+            break
+    assert tta_offset is not None
+
+    somatic = _cftr_snv_at_cdna(transcript, tta_offset, "A")          # TTA -> ATA (L->I)
+    germ_syn = _cftr_snv_at_cdna(transcript, tta_offset + 2, "G")     # TTA -> TTG (L->L, syn)
+    ctx = GermlineContext.from_variants([germ_syn], reference_name="GRCh38")
+
+    result = annotate_transcript_with_context(somatic, transcript, ctx)
+    assert len(result.candidates) == 2
+    alt_aas = {c.effect.aa_alt for c in result.candidates}
+    assert alt_aas == {"I", "M"}
+
+
+def test_germline_downstream_of_somatic_frameshift_is_not_pruned():
+    # Safety check: a reference-synonymous germline SNP downstream of a somatic
+    # frameshift is read in a new frame and must NOT be pruned.
+    transcript = ensembl_grch38.transcript_by_id(CFTR_TRANSCRIPT_ID)
+    cds_start = min(transcript.start_codon_spliced_offsets)
+    # 1 bp deletion at aa 159 (frameshift) + 1 synonymous germline SNP at aa 165.
+    fs_pos = _cftr_cdna_to_genomic(transcript, cds_start + 158 * 3)
+    fs_ref = str(transcript.sequence[cds_start + 158 * 3]).upper()
+    somatic_fs = Variant("7", fs_pos, fs_ref, "", ensembl_grch38)
+    downstream_syn = _find_cftr_coding_snvs(
+        transcript, synonymous=True, count=1, min_aa=161, max_aa=175)[0]
+    ctx = GermlineContext.from_variants([downstream_syn], reference_name="GRCh38")
+
+    result = annotate_transcript_with_context(somatic_fs, transcript, ctx)
+    # Both cis and trans phase hypotheses must be preserved.
+    phases = {
+        outcome.hypothesis.phase
+        for cand in result.candidates
+        for outcome in cand.outcomes
+    }
+    assert len(phases) == 2
+
+
+def test_deep_intronic_somatic_still_detects_germline_allele_overlap():
+    from varcode import GermlineAlleleOverlap
+
+    transcript = ensembl_grch38.transcript_by_id(CFTR_TRANSCRIPT_ID)
+    exons = sorted(transcript.exons, key=lambda e: e.start)
+    mid = (exons[0].end + exons[1].start) // 2
+    intronic = Variant("7", mid, "A", "G", ensembl_grch38)
+    ctx = GermlineContext.from_variants([intronic], reference_name="GRCh38")
+
+    result = annotate_transcript_with_context(intronic, transcript, ctx)
+    assert isinstance(result, GermlineAlleleOverlap)
+
+
+def test_retained_intron_keeps_intronic_germline_when_splice_site_disrupted():
+    # Safety check: when somatic disrupts a donor/acceptor, germline variants
+    # inside THAT disrupted intron must still be collected for intron retention,
+    # whereas deep-intronic germline SNPs in OTHER unperturbed introns are excluded.
+    @dataclasses.dataclass(frozen=True)
+    class _PointStub:
+        contig: str
+        start: int
+        end: int
+        ref: str
+        alt: str
+        trimmed_base1_start: int
+        trimmed_base1_end: int
+        trimmed_ref: str
+        trimmed_alt: str
+        is_structural: bool = False
+        reference_name: str = "GRCh38"
+
+    transcript = LongIntronTranscript()
+    somatic_donor = point(23, "G", "A")
+    # Intron 2 (disrupted): between exon 2 [20, 22] and exon 3 [120, 122]; base 60 is 'A'.
+    disrupted_intron_germ = _PointStub("x", 60, 60, "A", "G", 60, 60, "A", "G")
+    # Intron 1 (undisrupted): between exon 1 [1, 3] and exon 2 [20, 22]; base 12 is 'A'.
+    other_intron_germ = _PointStub("x", 12, 12, "A", "G", 12, 12, "A", "G")
+    ctx = GermlineContext.from_variants(
+        [other_intron_germ, disrupted_intron_germ],
+        reference_name="GRCh38",
+    )
+
+    result = annotate_transcript_with_context(
+        somatic_donor, transcript, ctx, sequence_provider=long_provider())
+    phased_variants = {
+        v
+        for cand in result.candidates
+        for outcome in cand.outcomes
+        for v, _ in outcome.hypothesis.phase
+    }
+    assert disrupted_intron_germ in phased_variants
+    assert other_intron_germ not in phased_variants

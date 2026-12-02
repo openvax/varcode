@@ -208,6 +208,7 @@ if _TYPE_CHECKING:
     from .sv_allele_parser import parse_symbolic_alt as parse_symbolic_alt
     from .transcript_layout import CrypticSplicePolicy as CrypticSplicePolicy
     from .transcript_model import (
+        annotate_transcript_with_context as annotate_transcript_with_context,
         predict_transcript_model_effect as predict_transcript_model_effect,
     )
     from .transforms import (
@@ -324,6 +325,7 @@ _LAZY_EXPORTS: dict[str, tuple[str, str]] = {
     "make_fusion_outcome": (".rna_evidence", "make_fusion_outcome"),
     "make_rna_outcome": (".rna_evidence", "make_rna_outcome"),
     "CrypticSplicePolicy": (".transcript_layout", "CrypticSplicePolicy"),
+    "annotate_transcript_with_context": (".transcript_model", "annotate_transcript_with_context"),
     "predict_transcript_model_effect": (".transcript_model", "predict_transcript_model_effect"),
     # splice effect classes
     "CrypticAcceptor": (".effects.effect_classes", "CrypticAcceptor"),
@@ -472,6 +474,7 @@ __all__ = [
     "EffectCandidate",
     "candidates_from_effects",
     "CrypticSplicePolicy",
+    "annotate_transcript_with_context",
     "predict_transcript_model_effect",
 
     # Structural variants (openvax/varcode#252 / #264)

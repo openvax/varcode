@@ -20,10 +20,10 @@ from varcode import (
     SpliceJunctionRef, discover_splice_events,
     OutcomeQueryResult, PhaseSummary,
     partition_local_phase_blocks, query_effect_outcomes, refine_effect, summarize_phase,
-    GeneLike, Genotype, InvalidContigError, MutationEffect, MutantTranscript,
+    GeneLike, Genotype, GermlineContext, InvalidContigError, MutationEffect, MutantTranscript,
     ORFAnnotation, SpanningDeletionRecord, TranscriptLike,
     Unresolved, Variant, VariantCollection, Zygosity,
-    combine_cis_snvs,
+    annotate_transcript_with_context, combine_cis_snvs,
     effect_collection_from_json, effect_collection_from_serializable_repr,
     effect_collection_to_json, effect_from_json, effect_from_serializable_repr,
     effect_serialization_classes, effect_to_json,
@@ -233,6 +233,19 @@ def check_annotation_workflow(
         assert_type(effect.mutant_transcript.wildtype_junctions, tuple[tuple[str, int, int, str], ...])
         assert_type(effect.mutant_transcript.mate_region, tuple[str, int, int, str] | None)
         assert_type(effect.mutant_transcript.exit_frame, int | None)
+
+    gctx = GermlineContext.empty()
+    assert_type(
+        annotate_transcript_with_context(variant, transcript, gctx),
+        MutationEffect | NotImplementedType,
+    )
+    assert_type(
+        annotate_transcript_with_context(
+            (variant,), transcript, gctx, local_aa_flank=None, max_phase_hypotheses=8
+        ),
+        MutationEffect | NotImplementedType,
+    )
+    annotate_transcript_with_context(variant, transcript, gctx, local_aa_flank="50")  # type: ignore[arg-type]
 
     variant.effects(raise_on_error="no")  # type: ignore[arg-type]
     variants.effects(validate_reference="no")  # type: ignore[arg-type]
