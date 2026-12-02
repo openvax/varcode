@@ -45,6 +45,7 @@ from __future__ import annotations
 
 import bisect
 import enum
+import itertools
 import logging
 import numbers
 import warnings
@@ -457,31 +458,37 @@ class GermlineContext:
         result without worrying about the underlying index mutating.
         """
         index = self._index()
-        starts, variants = index.get(contig, ((), ()))
+        entry = index.get(contig)
+        if entry is None:
+            return ()
+        starts, ends, prefix_max_ends, variants = entry
         if not starts:
             return ()
-        # Variants are indexed by start. Find candidates whose
-        # start <= end, then filter by their actual end span. Most
-        # germline variants are SNVs / short indels so the candidate
-        # window is small.
+        # Variants are sorted by start. Binary-search both bounds:
+        # - ``lo`` skips every prefix whose running max end is < start
+        #   (so none of those variants can reach ``start``, even when
+        #   large deletions appear upstream of the query window).
+        # - ``cutoff`` skips every variant with start > end.
+        lo = bisect.bisect_left(prefix_max_ends, start)
         cutoff = bisect.bisect_right(starts, end)
-        result = []
-        for i in range(cutoff):
-            v = variants[i]
-            v_end = getattr(v, "end", None) or v.start
-            if v_end >= start:
-                result.append(v)
-        return tuple(result)
+        return tuple(
+            variants[i]
+            for i in range(lo, cutoff)
+            if ends[i] >= start
+        )
 
     # --- Internals ----------------------------------------------------------
 
-    def _index(self) -> Mapping[str, Tuple[List[int], List]]:
-        """Build (or return cached) a per-contig sorted index of
-        germline variants by start position.
+    def _index(
+            self,
+    ) -> Mapping[str, Tuple[List[int], List[int], List[int], List]]:
+        """Build (or return cached) a per-contig sorted interval index
+        of germline variants by start position.
 
-        Bisect-based lookup is plenty for typical germline sizes (a
-        few million variants); an interval tree would be faster only
-        for very wide windows, which we don't use.
+        Stores ``(starts, ends, prefix_max_ends, variants)`` per contig
+        so :meth:`variants_in_window` can binary-search both the lower
+        bound (``prefix_max_ends >= start``) and upper bound
+        (``starts <= end``) in O(log N) per query.
 
         Cached on the instance via ``object.__setattr__`` because the
         dataclass is frozen.
@@ -492,11 +499,13 @@ class GermlineContext:
         by_contig: dict = {}
         for v in self.variants:
             by_contig.setdefault(v.contig, []).append(v)
-        sorted_index = {
-            contig: ([v.start for v in sorted(vs, key=lambda x: x.start)],
-                     sorted(vs, key=lambda x: x.start))
-            for contig, vs in by_contig.items()
-        }
+        sorted_index: dict[str, Tuple[List[int], List[int], List[int], List]] = {}
+        for contig, vs in by_contig.items():
+            ordered = sorted(vs, key=lambda x: x.start)
+            starts = [v.start for v in ordered]
+            ends = [getattr(v, "end", None) or v.start for v in ordered]
+            prefix_max_ends = list(itertools.accumulate(ends, max))
+            sorted_index[contig] = (starts, ends, prefix_max_ends, ordered)
         object.__setattr__(self, "_index_cache", sorted_index)
         return sorted_index
 
