@@ -16,7 +16,7 @@ jobs:
   build:
     runs-on: ubuntu-latest
     strategy:
-      fail-fast: true
+      fail-fast: false
       matrix:
         include:
           - python-version: "3.11"
@@ -101,19 +101,26 @@ jobs:
           pyensembl install --release 99 --species dog
           pyensembl install --release 2020_10 --species dog
           echo "After installing Ensembl releases" && df -h
-      - name: Run unit tests
+      - name: Run unit tests (Python 3.11, no CTracer coverage overhead)
+        if: matrix.python-version == '3.11'
+        run: |
+          ./test.sh --no-cov
+      - name: Run unit tests (Python 3.12+, PEP 669 sysmon coverage)
+        if: matrix.python-version != '3.11'
         run: |
           ./test.sh --cov-report=xml:coverage.xml
       # Experimental annotators may decline inputs. Compare protein_diff on
       # the shared point-edit domain; the full suite above separately checks
       # SV refusal, partial plugins, and explicit dual-annotator regressions.
       - name: Cross-annotator parity gate (shared point-edit domain)
-        if: matrix.python-version == '3.11' && matrix.pandas == 'pandas>=3,<4'
-        env:
-          COVERAGE_FILE: .coverage.parity
+        if: matrix.python-version == '3.12' && matrix.pandas == 'pandas>=3,<4'
         run: |
-          ./test.sh --annotator=protein_diff -m parity
+          ./test.sh --no-cov --annotator=protein_diff -m parity
       - name: Publish coverage to Coveralls
+        if: matrix.python-version != '3.11'
+        # Keep checksum validation enabled; never fail the test matrix or cancel
+        # sibling jobs on transient Coveralls reporter download issues (#807).
+        continue-on-error: true
         uses: coverallsapp/github-action@v2.3.6
         with:
           parallel: true
