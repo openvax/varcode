@@ -15,7 +15,6 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable
-from dataclasses import replace
 from functools import lru_cache
 from types import NotImplementedType
 from typing import TYPE_CHECKING, Any, Optional
@@ -23,7 +22,6 @@ from typing import TYPE_CHECKING, Any, Optional
 from .effect_hypotheses import (
     ClassifiedOutcome,
     EffectHypothesis,
-    RealizedTranscriptProduct,
     merge_classified_outcomes,
     order_realized_candidates,
 )
@@ -128,7 +126,8 @@ def _change_cdna_offset(variant, transcript):
         return None
 
 
-def _attach_candidate_set(ordered):
+def attach_candidate_set(ordered):
+    """Attach an ordered candidate tuple onto its top-ranked :class:`MutationEffect`."""
     top = ordered[0]
     top_effect = top.effect
     top_effect.candidates = ordered
@@ -137,6 +136,9 @@ def _attach_candidate_set(ordered):
     top_effect.mechanism_rank = top.ordinal_key
     top_effect.hypotheses = top.hypotheses
     return top_effect
+
+
+_attach_candidate_set = attach_candidate_set
 
 
 def _unique_alleles(variants):
@@ -151,10 +153,14 @@ def _unique_alleles(variants):
 def refine_transcript_model_effect(effect, observed):
     """Reconcile RNA products into an existing transcript-model effect's outcomes.
 
+    Delegates to :func:`varcode.refine_effect` (the canonical refinement entry
+    point exposed as ``effect.refine(...)``) when ``effect`` carries paired
+    transcript-model or ``"dna"`` outcomes.
+
     Parameters
     ----------
     effect : MutationEffect
-        Effect carrying ``realized_candidates``.
+        Effect carrying paired ``realized_candidates`` or ``"dna"`` candidates.
     observed : iterable of EffectCandidate
         RNA-observed outcome candidates.
 
@@ -166,128 +172,18 @@ def refine_transcript_model_effect(effect, observed):
 
     Notes
     -----
-    Exact full-product matches support every compatible hypothesis, including
-    distinct baselines that produce the same RNA. Partial or unmatched models
-    remain explicit observed products with an unresolved comparison; their
-    missing reference/phase mapping is never supplied by a DNA prediction.
-    RNA support changes ordering, not probabilities or translation evidence.
+    Exact full-product and splice-junction matches support every compatible
+    hypothesis, including distinct baselines that produce the same RNA. Partial
+    fragments without matching junctions and reference-completed models remain
+    explicit observed products with an unresolved comparison; their missing
+    reference/phase mapping is never supplied by a DNA prediction.
     """
-    from .dna_annotator import finalize_dna_effect
-    from .effect_candidates import EffectCandidate
-    from .mutant_transcript import MutantTranscript
-    from .rna_evidence import rna_observation_record
+    from .prediction_refinement import effect_uses_paired_model, refine_effect
 
-    observed = tuple(observed)
-    if not observed:
+    observed_tuple = tuple(observed)
+    if not observed_tuple or not effect_uses_paired_model(effect):
         return effect
-    realized = getattr(effect, "realized_candidates", None)
-    dna_cands = tuple(
-        c for c in (effect.__dict__.get("candidates") or ())
-        if isinstance(c, EffectCandidate) and c.outcomes
-    )
-    if realized:
-        outcomes = [outcome for candidate in realized for outcome in candidate.outcomes]
-        was_dna = False
-    elif dna_cands:
-        outcomes = [
-            outcome
-            for candidate in dna_cands
-            for outcome in candidate.outcomes
-        ]
-        was_dna = True
-    elif any(
-        isinstance(c, EffectCandidate) and c.source == "varcode.dna"
-        for c in (effect.__dict__.get("candidates") or ())
-    ):
-        variant = getattr(effect, "variant", None)
-        transcript = getattr(effect, "transcript", None)
-        if variant is None or transcript is None or getattr(variant, "is_structural", False):
-            return effect
-        base_effect = predict_transcript_model_effect(
-            getattr(effect, "variants", (variant,)), transcript
-        )
-        base_realized = getattr(base_effect, "realized_candidates", None)
-        if not base_realized:
-            return effect
-        outcomes = [
-            outcome
-            for candidate in base_realized
-            for outcome in candidate.outcomes
-        ]
-        was_dna = True
-    else:
-        return effect
-    if not outcomes:
-        return effect
-    changed = False
-    for observation in observed:
-        model = observation.effect.mutant_transcript
-        model_evidence = model.evidence or {} if model is not None else {}
-        record = rna_observation_record(observation)
-        record["variant"] = observation.effect.variant
-        partial = any(status in ("junction_fragment", "retained_reference_fragment")
-                      or isinstance(status, str) and status.startswith("partial")
-                      for status in (model_evidence.get("sequence_status"),
-                                     observation.evidence.get("sequence_status")))
-        completed = ("reference_completion" in model_evidence or "reference_completion" in record
-                     or observation.source == "varcode_reference_completion")
-        matches = [i for i, outcome in enumerate(outcomes)
-                   if model is not None and model.cdna_sequence and not partial and not completed
-                   and not outcome.hypothesis.evidence.get("rna_observation")
-                   and model.cdna_sequence == outcome.mutant.cdna_sequence]
-        if matches:
-            for i in matches:
-                outcome = outcomes[i]
-                support = tuple(outcome.mutant.evidence.get("rna_support", ()))
-                if record not in support:
-                    mutant = replace(outcome.mutant, evidence={
-                        **outcome.mutant.evidence, "rna_support": support + (record,)})
-                    outcomes[i] = replace(outcome, mutant=mutant)
-                    changed = True
-            continue
-        if any(outcome.hypothesis.evidence.get("rna_observation") == record
-               and outcome.mutant.cdna_sequence == (model.cdna_sequence if model else None)
-               for outcome in outcomes):
-            continue
-        if model is None:
-            model = MutantTranscript(reference_transcript=effect.transcript,
-                                     reference_segments=(), annotator_name=observation.source)
-        mutant = RealizedTranscriptProduct(
-            effect.transcript, model.cdna_sequence, model.mutant_protein_sequence,
-            evidence={**(model.evidence or {}), "rna_observation": record,
-                      "unresolved_mechanisms": ("rna_transcript_comparison",),
-                      "unresolved_reason": "Supplied RNA model is not mapped to a supported phase/splice comparison"})
-        outcomes.append(ClassifiedOutcome(
-            EffectHypothesis(phase_probability=None, evidence={
-                "phase_state": "unknown", "rna_observation": record},
-                enumeration_index=len(outcomes)), observation.effect,
-            RealizedTranscriptProduct(effect.transcript, None, None), mutant))
-        changed = True
-
-    if not changed:
-        return effect
-
-    # Reclassify through the same path as DNA products. Fresh effects also
-    # keep refinement from mutating the original candidate graph.
-    refined = []
-    for outcome in outcomes:
-        result = classify_products(
-            effect.variant, effect.transcript, outcome.baseline, outcome.mutant)
-        result.variants = getattr(outcome.effect, "variants", getattr(effect, "variants", (effect.variant,)))
-        result.splice_signal = getattr(outcome.effect, "splice_signal", None)
-        if outcome.hypothesis.evidence.get("rna_observation"):
-            # Preserve the producer's partial structure and completeness as-is.
-            if outcome.effect.mutant_transcript is not None:
-                result.mutant_transcript = outcome.effect.mutant_transcript
-        refined.append(replace(outcome, effect=result))
-    result = _attach_candidate_set(order_realized_candidates(
-        merge_classified_outcomes(refined), classification_priority))
-    for name in ("germline_unknown", "phase_source", "annotator", "annotator_version"):
-        if name in effect.__dict__:
-            setattr(result, name, getattr(effect, name))
-    if was_dna:
-        result = finalize_dna_effect(result, effect.variant, effect.transcript)
-    return result
+    return refine_effect(effect, rna_resolver=observed_tuple)
 
 
 def predict_transcript_model_effect(
@@ -1336,12 +1232,15 @@ class TranscriptModelEffectAnnotator:
         Reconcile supplied RNA models with the same phase/splice products;
         a per-variant observation need not cover every edit in the group.
         """
+        variant_tuple = tuple(variants)
         if germline_ctx:
             result = annotate_transcript_with_context(
-                variants, transcript, germline_ctx, phase_resolver=phase_resolver)
+                variant_tuple, transcript, germline_ctx, phase_resolver=phase_resolver)
         else:
-            result = self._predict_variants(variants, transcript)
+            result = self._predict_variants(variant_tuple, transcript)
         if result is not NotImplemented:
+            if not getattr(result, "variants", None):
+                result.variants = variant_tuple
             from .phasing import apply_phase_resolver_to_effects
             result = apply_phase_resolver_to_effects([result], phase_resolver)[0]
         return result

@@ -322,20 +322,13 @@ def apply_rna_evidence_to_effects(effects: Iterable, resolver) -> Iterable:
     # Lazy import to avoid an import cycle (effect_classes imports
     # from varcode.effect_candidates, which sits below us).
     from .effects.effect_classes import MultiOutcomeEffect, SpliceSite, StructuralVariantEffect
+    from .prediction_refinement import effect_uses_paired_model, refine_effect
 
     replacements = []
     changed = False
     for effect in effects:
         is_structural = getattr(getattr(effect, "variant", None), "is_structural", False)
-        realized = getattr(effect, "realized_candidates", None)
-        dna_paired = any(
-            isinstance(c, EffectCandidate) and (
-                bool(c.outcomes)
-                or (not is_structural and c.source == "varcode.dna")
-            )
-            for c in (effect.__dict__.get("candidates") or ())
-        )
-        has_paired = bool(realized or dna_paired)
+        has_paired = effect_uses_paired_model(effect)
         has_candidates = (
             isinstance(effect, (MultiOutcomeEffect, SpliceSite))
             or bool(effect.__dict__.get("candidates"))
@@ -358,9 +351,9 @@ def apply_rna_evidence_to_effects(effects: Iterable, resolver) -> Iterable:
             replacements.append(effect)
             continue
         if has_paired:
-            from .transcript_model import refine_transcript_model_effect
-            replacements.append(refine_transcript_model_effect(effect, observed_tuple))
-            changed = True
+            refined = refine_effect(effect, rna_resolver=observed_tuple)
+            changed = changed or refined is not effect
+            replacements.append(refined)
             continue
         if not has_candidates:
             # An intronic/noncoding DNA call must not hide an observed SV model.

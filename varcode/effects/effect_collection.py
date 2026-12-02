@@ -325,6 +325,74 @@ class EffectCollection(Collection):
 
         return self.filter(retain)
 
+    def collapse_cis_haplotypes(self) -> Self:
+        """Drop per-variant effects already absorbed into a cis-haplotype effect on the same transcript.
+
+        When :meth:`VariantCollection.effects` runs with a ``phase_resolver``,
+        known-cis somatic variants emit both individual effects and a joint
+        haplotype effect (carrying ``len(effect.variants) > 1``) for backwards
+        compatibility. Call this method—or pass ``collapse_cis=True`` to
+        :meth:`VariantCollection.effects`—to omit nonexistent single-variant
+        ghost effects on transcripts where those variants are phased in cis.
+
+        Single-variant effects on transcripts without a joint cis group,
+        unphased or trans variants, effects without a transcript (such as
+        :class:`Intergenic` or :class:`Failure`), and all joint haplotype
+        effects are preserved intact. Extra-ORF effects are matched per
+        ``(transcript_id, orf_id)`` placement so canonical-transcript and
+        extra-ORF consequences do not collide.
+
+        Returns
+        -------
+        EffectCollection
+            New collection preserving annotator provenance and sort order.
+            Idempotent across repeated calls.
+        """
+        def _variant_key(variant: object) -> tuple[object, ...]:
+            contig = getattr(variant, "contig", None)
+            start = getattr(variant, "start", None)
+            if contig is None or start is None:
+                return (variant,)
+            end = getattr(variant, "end", None)
+            return (
+                str(contig),
+                int(start),
+                int(end) if end is not None else None,
+                getattr(variant, "ref", None),
+                getattr(variant, "alt", None),
+                getattr(variant, "sv_type", None),
+                getattr(variant, "mate_contig", None),
+                getattr(variant, "mate_start", None),
+            )
+
+        def _placement_key(effect: MutationEffect) -> tuple[str | None, str | None]:
+            orf_ann = getattr(effect, "orf_annotation", None)
+            orf_id = getattr(orf_ann, "orf_id", None) if orf_ann is not None else None
+            return (effect.transcript_id, orf_id)
+
+        absorbed: dict[tuple[str | None, str | None], set[tuple[object, ...]]] = {}
+        for effect in self:
+            members = getattr(effect, "variants", ()) or ()
+            if len(members) > 1 and effect.transcript_id is not None:
+                bucket = absorbed.setdefault(_placement_key(effect), set())
+                for member in members:
+                    bucket.add(_variant_key(member))
+
+        if not absorbed:
+            return self.clone_with_new_elements(self.elements)
+
+        kept = []
+        for effect in self:
+            members = getattr(effect, "variants", ()) or ()
+            if len(members) > 1 or effect.transcript_id is None:
+                kept.append(effect)
+                continue
+            placement_absorbed = absorbed.get(_placement_key(effect))
+            if placement_absorbed is not None and _variant_key(effect.variant) in placement_absorbed:
+                continue
+            kept.append(effect)
+        return self.clone_with_new_elements(kept)
+
     def detailed_string(self) -> str:
         """
         Create a long string with all transcript effects for each mutation,

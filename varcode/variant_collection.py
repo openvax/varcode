@@ -297,7 +297,7 @@ class VariantCollection(Collection):
             annotator: str | EffectAnnotator | None = None,
             phase_resolver=None, rna_resolver=None,
             germline=None, validate_reference: bool = True, extra_orfs=None,
-            transcript_filter=None,
+            transcript_filter=None, *, collapse_cis: bool = False,
     ) -> EffectCollection:
         """
         Splice-disrupting effects are always wrapped in a
@@ -365,12 +365,22 @@ class VariantCollection(Collection):
             use only the selected placements. A non-callable value raises
             even for an empty collection.
 
+        collapse_cis : bool, default False
+            When True, omit individual per-variant effects on any transcript
+            where those variants are already combined into a joint cis-haplotype
+            effect (equivalent to calling
+            :meth:`EffectCollection.collapse_cis_haplotypes`). Leave False
+            (default) to retain both individual and joint effects for backwards
+            compatibility.
+
         Returns
         -------
         EffectCollection
             Individual consequences plus any joint haplotype or additional ORF
-            effects. Empty input returns an empty collection. Failure and
-            unresolved outcomes remain explicit according to the error policy.
+            effects (or collapsed cis-haplotype consequences when
+            ``collapse_cis=True``). Empty input returns an empty collection.
+            Failure and unresolved outcomes remain explicit according to the
+            error policy.
         """
         from datetime import datetime, timezone
 
@@ -428,12 +438,16 @@ class VariantCollection(Collection):
                     annotator=ORFHaplotypeAnnotator(), germline=germline,
                     raise_on_error=strict))
             per_variant.extend(additional)
-        return EffectCollection(per_variant,
+        collection = EffectCollection(
+            per_variant,
             annotator=getattr(annotator_instance, "name", None),
             annotator_version=getattr(annotator_instance, "version", None),
             annotated_at=datetime.now(timezone.utc).isoformat(
                 timespec="seconds"),
         )
+        if collapse_cis:
+            return collection.collapse_cis_haplotypes()
+        return collection
 
     def reference_names(self) -> set[str]:
         """

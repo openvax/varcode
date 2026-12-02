@@ -1,5 +1,14 @@
 # Change Log
 
+## v14.2.0
+
+- Consolidate RNA and phasing refinement behind `effect.refine(...)` / `varcode.refine_effect(...)` as the single canonical refinement entry point:
+  - Resolve newly phased blocks out of `open_phase_blocks` when refining `certified_local` effects with a `phase_resolver` (e.g. DNA-local → RNA long-range phasing), preserving DNA-established cis/trans phase where the new resolver has no coverage and upgrading `search_status` to `"exhaustive"` once all open blocks resolve.
+  - Route `GermlineContext` passed to `effect.refine(germline=...)` through `annotate_transcript_with_context()` rather than raw whole-transcript `variants_in_window()`.
+  - Query `rna_resolver.observed_outcomes` and `phase_resolver.mutant_transcript` across every member of `effect.variants` on joint cis-haplotype effects.
+  - Funnel `refine_transcript_model_effect()`, `apply_rna_evidence_to_effects()`, and `apply_phase_resolver_to_effects()` for paired/`"dna"` effects through `refine_effect()`, unifying junction-level matching (including short-read `junction_fragment` observations), partial/reference-completion safety guards, 4-tier allele-linked vs unphased ranking, molecule deduplication, conflict detection, and `open_phase_blocks` / `search_status` preservation.
+- Add `EffectCollection.collapse_cis_haplotypes()` and `VariantCollection.effects(..., collapse_cis=True)` (default `False` for backwards compatibility) so downstream consumers can drop nonexistent single-variant ghost effects on transcripts where those variants are phased into a joint cis-haplotype effect.
+
 ## v14.1.1
 
 - Support `--no-cov` in `test.sh`, run Python 3.11 CI without CTracer coverage overhead (retaining PEP 669 `sysmon` coverage on Python 3.12–3.14), move the parity gate to Python 3.12, set `fail-fast: false`, and make the Coveralls upload step non-blocking so transient Coveralls reporter checksum/download failures do not fail or cancel passing test runs (#807).

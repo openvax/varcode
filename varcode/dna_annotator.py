@@ -153,6 +153,17 @@ def _extract_novel_and_back_junctions(
     return tuple(novel), tuple(back)
 
 
+def novel_junctions_for_signature(
+    junction_signature: Tuple[Tuple[Any, ...], ...],
+    transcript: Any,
+) -> Tuple[JunctionTuple, ...]:
+    """Return 1-based inclusive ascending novel splice junctions for ``junction_signature``."""
+    strand = "-" if getattr(transcript, "on_backward_strand", False) else "+"
+    ref_joins = _reference_exon_joins(transcript)
+    novel, _ = _extract_novel_and_back_junctions(junction_signature, strand, ref_joins)
+    return novel
+
+
 def _cds_bounds(transcript: Any) -> Optional[Tuple[int, int]]:
     """Return inclusive spliced ``(cds_start, cds_end)``, tolerating poly-A stops."""
     if not getattr(transcript, "is_protein_coding", False):
