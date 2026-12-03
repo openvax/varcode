@@ -416,8 +416,13 @@ class HaplotypeEffect(TranscriptMutationEffect, MultiOutcomeEffect):
     def _get_modifies_protein_sequence(self) -> bool | None:
         """Compare joint mutant protein against original protein (None when unavailable)."""
         mutant = self.mutant_protein_sequence
-        original = self.original_protein_sequence
-        if mutant is None or original is None:
+        if mutant is None:
+            return None
+        try:
+            original = self.original_protein_sequence
+        except (AttributeError, KeyError, ValueError, RuntimeError, OSError):
+            return None
+        if original is None:
             return None
         return mutant != original
 
@@ -430,13 +435,13 @@ class HaplotypeEffect(TranscriptMutationEffect, MultiOutcomeEffect):
         transcript = self.transcript
         if model is None or model.cdna_sequence is None or transcript is None:
             return None
-        ref_seq = getattr(transcript, "sequence", None)
-        if ref_seq is None:
-            return None
         try:
+            ref_seq = getattr(transcript, "sequence", None)
             start_offsets = getattr(transcript, "start_codon_spliced_offsets", None)
             stop_offsets = getattr(transcript, "stop_codon_spliced_offsets", None)
-        except ValueError:
+        except (AttributeError, KeyError, ValueError, RuntimeError, OSError):
+            return None
+        if ref_seq is None:
             return None
         if not start_offsets or not stop_offsets:
             return False
