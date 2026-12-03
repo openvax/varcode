@@ -1,5 +1,10 @@
 # Change Log
 
+## v14.2.1
+
+- Bump minimum `orfdata` requirement to `orfdata>=0.63.4,<1` so `extra_orfs` and `ReferenceORF` binding pick up the `same_annotation()` fix for catalogues omitting `assembly_accession` on modern PyEnsembl releases (openvax/orfdata#230, #231).
+- Clean up stale `"optional orf dependency"` docstrings in `EffectCollection.to_proteome` and `varcode.orf`.
+
 ## v14.2.0
 
 - Consolidate RNA and phasing refinement behind `effect.refine(...)` / `varcode.refine_effect(...)` as the single canonical refinement entry point:

@@ -1,6 +1,6 @@
 """Reference open reading frames using Varcode's transcript-model engine.
 
-The optional orfdata catalogue supplies reference observations, never patient
+ORFdata catalogues supply reference observations, never patient
 translation evidence. Canonical ``effects()`` results are unchanged.
 """
 
