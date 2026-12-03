@@ -413,6 +413,43 @@ class HaplotypeEffect(TranscriptMutationEffect, MultiOutcomeEffect):
         return getattr(
             self.mutant_transcript, "mutant_protein_sequence", None)
 
+    def _get_modifies_protein_sequence(self) -> bool | None:
+        """Compare joint mutant protein against original protein (None when unavailable)."""
+        mutant = self.mutant_protein_sequence
+        original = self.original_protein_sequence
+        if mutant is None or original is None:
+            return None
+        return mutant != original
+
+    def _get_modifies_coding_sequence(self) -> bool | None:
+        """True if coding sequence changes, False if unchanged, None when unavailable."""
+        protein_changed = self._get_modifies_protein_sequence()
+        if protein_changed is True:
+            return True
+        model = self.mutant_transcript
+        transcript = self.transcript
+        if model is None or model.cdna_sequence is None or transcript is None:
+            return None
+        ref_seq = getattr(transcript, "sequence", None)
+        if ref_seq is None:
+            return None
+        try:
+            start_offsets = getattr(transcript, "start_codon_spliced_offsets", None)
+            stop_offsets = getattr(transcript, "stop_codon_spliced_offsets", None)
+        except ValueError:
+            return None
+        if not start_offsets or not stop_offsets:
+            return False
+        cds_start = min(start_offsets)
+        cds_end = max(stop_offsets) + 1
+        if model.edits:
+            return any(
+                (edit.cdna_start < cds_end and edit.cdna_end > cds_start)
+                or (edit.cdna_start == edit.cdna_end and cds_start <= edit.cdna_start < cds_end)
+                for edit in model.edits
+            )
+        return str(model.cdna_sequence)[cds_start:cds_end] != str(ref_seq)[cds_start:cds_end]
+
     def __str__(self):
         return "HaplotypeEffect(%d variants, transcript=%s, source=%s)" % (
             len(self.variants),

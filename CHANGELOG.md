@@ -1,5 +1,10 @@
 # Change Log
 
+## v14.2.3
+
+- Fix `HaplotypeEffect` inheriting `_default_modifies_protein_sequence = False` so `modifies_protein_sequence`, `local_modifies_protein_sequence`, `modifies_coding_sequence`, `altered_protein_interval`, and `EffectCollection.drop_silent_and_noncoding()` accurately reflect joint cis protein/coding changes (#821).
+- Restore historical Varcode 11.x–13.x archive class aliases (including `('varcode.germline', 'PhasePartition')`, `('varcode.effects.effect_classes', ...)`, `('varcode.effects.effect_classes', 'HypothesisLimit')`, `('varcode.effect_hypotheses', 'RealizedEffectCandidate')`, `_EffectReference`, and `_AssembledAllele`) in `effect_serialization_classes()` and legacy `HypothesisLimit` state normalization in `Unresolved.from_dict()` / `structural_effect_from_dict()` so saved pre-14 native JSON archives continue to deserialize cleanly (#824).
+
 ## v14.2.2
 
 - Remove two annotation tests whose inputs and assertions are covered by the phase-candidate and intergenic mutant-transcript tests.
