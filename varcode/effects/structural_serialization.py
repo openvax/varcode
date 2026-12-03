@@ -182,7 +182,8 @@ def _registry_bundle() -> tuple[
         Completeness,
         GermlineContext,
     )
-    from ..germline_phasing import PhasePartition
+    from ..germline_phasing import PhaseHypothesis, PhasePartition
+    from ..mutant_transcript import AssembledAllele
     from ..orf import (
         ORFAnnotation,
         ORFOutcome,
@@ -232,6 +233,7 @@ def _registry_bundle() -> tuple[
         ORFDiscoveryAssessment,
         Completeness,
         GermlineContext,
+        PhaseHypothesis,
         PhasePartition,
         RNAEvidence,
         ORFAnnotation,
@@ -247,7 +249,7 @@ def _registry_bundle() -> tuple[
     }
 
     try:
-        from orfdata import ReferenceORF
+        from orfdata import PinnedEnsemblGenome, ReferenceORF
         from orfdata.catalog import CatalogStatus
         from orfdata.rna import ProteinProduct, RNAFeature
         reviewed.update({
@@ -255,6 +257,10 @@ def _registry_bundle() -> tuple[
             CatalogStatus,
             ProteinProduct,
             RNAFeature,
+            # Legacy pinned-genome subclass (orfdata>=0.53.0 returns plain
+            # pyensembl.Genome; retain PinnedEnsemblGenome so pre-0.53 archives
+            # still decode through the finite allowlist).
+            PinnedEnsemblGenome,
         })
     except ImportError:
         pass
@@ -262,12 +268,41 @@ def _registry_bundle() -> tuple[
     by_key: dict[tuple[str, str], type] = {
         (cls.__module__, cls.__qualname__): cls for cls in reviewed
     }
+    # Retain legacy ("varcode.effects.effect_classes", Name) keys for pre-13.2
+    # archives written before effect_classes was split into domain modules (#824).
+    from . import effect_classes
+
+    for export_name in effect_classes.__all__:
+        exported_cls = getattr(effect_classes, export_name)
+        if isinstance(exported_cls, type) and exported_cls in reviewed:
+            by_key.setdefault(
+                ("varcode.effects.effect_classes", exported_cls.__qualname__),
+                exported_cls,
+            )
+    # Explicit legacy archive read aliases for saved Varcode 11.x-13.x JSON graphs.
+    by_key.update({
+        ("varcode.effects.base", "HypothesisLimit"): effect_classes.Unresolved,
+        ("varcode.effects.effect_classes", "HypothesisLimit"): effect_classes.Unresolved,
+        ("varcode.effect_hypotheses", "RealizedEffectCandidate"): EffectCandidate,
+        ("varcode.germline", "PhaseHypothesis"): PhaseHypothesis,
+        ("varcode.germline", "PhasePartition"): PhasePartition,
+        ("varcode.effects.structural_serialization", "_EffectReference"): EffectReference,
+        ("varcode.mutant_transcript", "_AssembledAllele"): AssembledAllele,
+        ("varcode.effects.structural", "_AssembledAllele"): AssembledAllele,
+        ("varcode.orf", "_ORFTranscript"): ORFTranscriptView,
+        ("varcode.uorf", "UORFAnnotation"): ORFAnnotation,
+        ("varcode.uorf", "ORFTranscript"): ORFTranscriptView,
+        ("varcode.orf_serialization", "_ReferenceGenome"): ReferenceGenomeSnapshot,
+        ("varcode.orf_serialization", "_Feature"): TranscriptFeatureSnapshot,
+        ("varcode.orf_serialization", "_ReferenceTranscript"): ReferenceTranscriptSnapshot,
+    })
     from ..variant import variant_ascending_position_sort_key
     from .effect_collection import default_effect_sort_key
     from .effect_ordering import multi_gene_effect_sort_key
 
     allowed_callables: dict[tuple[str, str], Any] = {
         ("varcode.effects.effect_collection", "default_effect_sort_key"): default_effect_sort_key,
+        ("varcode.effects.effect_collection", "_default_effect_sort_key"): default_effect_sort_key,
         ("varcode.effects.effect_ordering", "multi_gene_effect_sort_key"): multi_gene_effect_sort_key,
         ("varcode.variant", "variant_ascending_position_sort_key"): variant_ascending_position_sort_key,
     }
@@ -469,6 +504,14 @@ def structural_effect_from_dict(
                     for name, item in restored.__dict__.items():
                         object.__setattr__(objects[index], name, item)
                 else:
+                    from .base import Unresolved, normalize_legacy_hypothesis_limit_state
+
+                    if (
+                        cls is Unresolved
+                        and "mechanism" not in values
+                        and ("max_hypotheses" in values or "phase" in values)
+                    ):
+                        values = normalize_legacy_hypothesis_limit_state(values)
                     cls.__init__(objects[index], **values)
                 decoded_attached = decode(attached)
                 for name, item in decoded_attached.items():

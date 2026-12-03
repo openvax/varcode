@@ -284,3 +284,66 @@ def test_joint_membership_and_provenance_survive_json(name, variants, transcript
         assert candidate.hypotheses[0].evidence["rna_observation"]["variant"] == variants[1]
     else:
         assert joint.mutant_protein_sequence == "MA"
+
+
+def test_haplotype_effect_modifies_protein_and_altered_interval(variants, transcript):
+    """#821: HaplotypeEffect reports protein/coding change flags and altered_protein_interval."""
+    # 1. Protein-changing cis haplotype (GTA -> TAA premature stop)
+    effects = VariantCollection(variants).effects(annotator="fast", phase_resolver=Phase())
+    joint, = joint_effects(effects, transcript)
+    assert isinstance(joint, HaplotypeEffect)
+    assert joint.mutant_protein_sequence != joint.original_protein_sequence
+    assert joint.modifies_protein_sequence is True
+    assert joint.local_modifies_protein_sequence is True
+    assert joint.modifies_coding_sequence is True
+    expected_stop = (
+        transcript.spliced_offset(variants[0].start)
+        - min(transcript.start_codon_spliced_offsets)
+    ) // 3
+    assert joint.altered_protein_interval == (expected_stop, expected_stop)
+    assert joint in EffectCollection([joint]).drop_silent_and_noncoding()
+
+    # 2. Silent cis haplotype (mutant protein equals original protein, coding bases differ)
+    same_protein_model = MutantTranscript.from_sequence(
+        transcript.sequence,
+        reference_transcript=transcript,
+        mutant_protein_sequence=transcript.protein_sequence,
+        annotator_name="test",
+    )
+    cds_start = min(transcript.start_codon_spliced_offsets)
+    mut_cdna = (
+        transcript.sequence[: cds_start + 5]
+        + ("A" if transcript.sequence[cds_start + 5] != "A" else "G")
+        + transcript.sequence[cds_start + 6 :]
+    )
+    silent_model = MutantTranscript.from_sequence(
+        mut_cdna,
+        reference_transcript=transcript,
+        mutant_protein_sequence=transcript.protein_sequence,
+        annotator_name="test",
+    )
+    silent_hap = HaplotypeEffect(variants, transcript, silent_model, phase_source="test_phase")
+    assert silent_hap.modifies_protein_sequence is False
+    assert silent_hap.local_modifies_protein_sequence is False
+    assert silent_hap.modifies_coding_sequence is True
+    assert silent_hap.altered_protein_interval is None
+    assert silent_hap not in EffectCollection([silent_hap]).drop_silent_and_noncoding()
+
+    unchanged_hap = HaplotypeEffect(
+        variants, transcript, same_protein_model, phase_source="test_phase"
+    )
+    assert unchanged_hap.modifies_protein_sequence is False
+    assert unchanged_hap.modifies_coding_sequence is False
+
+    # 3. Unknown mutant protein (None) -> tri-state None
+    unknown_model = MutantTranscript(
+        reference_transcript=transcript,
+        cdna_sequence=None,
+        mutant_protein_sequence=None,
+        annotator_name="test",
+    )
+    unknown_hap = HaplotypeEffect(variants, transcript, unknown_model, phase_source="test_phase")
+    assert unknown_hap.modifies_protein_sequence is None
+    assert unknown_hap.local_modifies_protein_sequence is None
+    assert unknown_hap.modifies_coding_sequence is None
+    assert unknown_hap.altered_protein_interval is None
