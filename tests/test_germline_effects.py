@@ -154,13 +154,6 @@ class TestSameCodonOverlap:
         assert e.germline_phase_state == "unknown"
         assert len(e.candidates) == 2
 
-    def test_two_hypotheses_for_one_germline_variant(self):
-        ann = get_default_annotator()
-        e = predict_germline_aware_effect(
-            _somatic(), _cftr(), self._ctx(), ann)
-        # One germline → 2^1 = 2 hypotheses (cis, trans).
-        assert len(e.candidates) == 2
-
     def test_outcomes_carry_haplotype_evidence(self):
         ann = get_default_annotator()
         e = predict_germline_aware_effect(
