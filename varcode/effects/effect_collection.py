@@ -208,9 +208,9 @@ class EffectCollection(Collection):
     def to_proteome(self, *, sample_id=None, run_id=None):
         """Export ordinary and ncORF outcomes to ORFdata's shared Proteome.
 
-        All supplied alternatives and omitted outcomes are retained. Requires
-        the optional ``orf`` dependency. See :func:`varcode.to_proteome` for
-        the source identity, reference and offline provenance contracts.
+        All supplied alternatives and omitted outcomes are retained. See
+        :func:`varcode.to_proteome` for the source identity, reference and
+        offline provenance contracts.
         """
         from ..proteome import to_proteome
         return to_proteome(self, sample_id=sample_id, run_id=run_id)
