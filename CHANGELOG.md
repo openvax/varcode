@@ -1,5 +1,9 @@
 # Change Log
 
+## v14.2.2
+
+- Remove two annotation tests whose inputs and assertions are covered by the phase-candidate and intergenic mutant-transcript tests.
+
 ## v14.2.1
 
 - Bump minimum `orfdata` requirement to `orfdata>=0.63.4,<1` so `extra_orfs` and `ReferenceORF` binding pick up the `same_annotation()` fix for catalogues omitting `assembly_accession` on modern PyEnsembl releases (openvax/orfdata#230, #231).

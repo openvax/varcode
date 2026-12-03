@@ -208,27 +208,6 @@ def test_sv_breakend_with_mate_in_different_gene_is_fusion():
     assert effect.partner_transcript.is_protein_coding is True
 
 
-def test_sv_breakend_mate_intergenic_is_translocation():
-    """BND whose mate lands in intergenic space is
-    TranslocationToIntergenic."""
-    cftr = _cftr()
-    # chr22:15,500,000 is a verified intergenic position in the
-    # chr22 p-arm heterochromatin — no overlapping transcripts in
-    # Ensembl 81.
-    sv = StructuralVariant(
-        contig="7",
-        start=cftr.start + 500,
-        sv_type="BND",
-        alt="N]22:15500000]",
-        mate_contig="22",
-        mate_start=15_500_000,
-        mate_orientation="]]",
-        genome=ensembl_grch38,
-    )
-    effect = _ANNOTATOR.annotate_on_transcript(sv, cftr)
-    assert isinstance(effect, TranslocationToIntergenic)
-
-
 # --------------------------------------------------------------------
 # EffectCandidate extensibility
 # --------------------------------------------------------------------
