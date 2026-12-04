@@ -88,7 +88,7 @@ class ExtraORFInput:
         # ORFdata collections retain records that could not be placed. Do not
         # erase those failures by coercing the collection to just its iterable,
         # unless the caller only asked for ORFdata's ORFs on the genome.
-        if report_excluded:
+        if report_excluded and catalog is not None:
             self.excluded = tuple((catalog.get(item.orf_id), item.reason)
                                   for item in getattr(value, "excluded", ()))
 

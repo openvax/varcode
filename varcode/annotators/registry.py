@@ -21,7 +21,7 @@ alternatives; ``protein_diff`` is deprecated.
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Generator
 from contextlib import contextmanager
 from typing import TYPE_CHECKING, TypeVar, cast
 import warnings
@@ -181,7 +181,7 @@ def resolve_annotator(
 
 
 @contextmanager
-def use_annotator(name_or_instance: str | EffectAnnotator) -> Iterator[None]:
+def use_annotator(name_or_instance: str | EffectAnnotator) -> Generator[None, None, None]:
     """Context manager that temporarily swaps the default annotator.
 
     Useful for sequential comparisons and scoped overrides::

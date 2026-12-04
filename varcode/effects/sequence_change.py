@@ -335,10 +335,14 @@ def _partial_sequence_changes(model, transcript, table, initiator=None):
     never returns False or infers loss from missing ends.
     """
     evidence = model.evidence or {}
+    raw_start = evidence.get("cds_start")
+    raw_end = evidence.get("cds_end")
+    if raw_start is None or raw_end is None:
+        return None, None
     try:
         # Any integer type (e.g. numpy); not missing or fractional bounds.
-        start = operator.index(evidence.get("cds_start"))
-        end = operator.index(evidence.get("cds_end"))
+        start = operator.index(raw_start)
+        end = operator.index(raw_end)
     except TypeError:
         return None, None
     sequence = model.cdna_sequence

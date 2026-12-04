@@ -79,7 +79,11 @@ def codon_table_by_id(code):
 
 def _reference_code(transcript):
     assignment = getattr(transcript, "genetic_code", None)
-    if getattr(assignment, "source", None) == "reference" and assignment.table_id is None:
+    if (
+        assignment is not None
+        and getattr(assignment, "source", None) == "reference"
+        and assignment.table_id is None
+    ):
         raise ValueError(
             "Explicitly unset %s genetic code for contig %r; "
             "supply a translation table in the annotation/model or reference metadata"

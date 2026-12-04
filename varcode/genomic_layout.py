@@ -77,6 +77,7 @@ class LayoutSegment:
         if self.strand not in ("+", "-"):
             raise ValueError("strand must be '+' or '-', got %r" % self.strand)
         if has_coordinates:
+            assert self.start is not None and self.end is not None
             if self.start < 1 or self.end < self.start:
                 raise ValueError(
                     "invalid one-based interval %r:%r-%r" % (
@@ -89,8 +90,9 @@ class LayoutSegment:
             raise ValueError("inserted segments require non-empty sequence")
 
     @property
-    def length(self):
-        if self.start is None:
+    def length(self) -> int:
+        if self.start is None or self.end is None:
+            assert self.sequence is not None
             return len(self.sequence)
         return self.end - self.start + 1
 
@@ -98,7 +100,7 @@ class LayoutSegment:
         """Reference position of a base offset, or ``None`` if inserted."""
         if offset < 0 or offset >= self.length:
             raise IndexError(offset)
-        if self.start is None:
+        if self.start is None or self.end is None:
             return None
         if self.strand == "+":
             return self.start + offset
@@ -288,7 +290,7 @@ class GenomicLayout:
         """
         origins = []
         for segment in self.segments:
-            if segment.start is None:
+            if segment.start is None or segment.end is None:
                 origins.extend([(None, None, segment.origin_kind)] * segment.length)
             else:
                 positions = (range(segment.start, segment.end + 1)
@@ -406,12 +408,15 @@ class GenomicLayout:
         length = self.circular_contigs.get(contig)
         if length is None:
             return ((start, end),)
-        covered = [segment for segment in self.segments
-                   if segment.contig == contig and segment.start is not None]
+        covered = [
+            (segment.start, segment.end)
+            for segment in self.segments
+            if segment.contig == contig and segment.start is not None and segment.end is not None
+        ]
         if not covered:
             return ((start, end),)
-        low = min(segment.start for segment in covered)
-        high = max(segment.end for segment in covered)
+        low = min(seg_start for seg_start, _ in covered)
+        high = max(seg_end for _, seg_end in covered)
         found = tuple(
             (start + lap * length, end + lap * length) for lap in (-1, 0, 1)
             if start + lap * length <= high and end + lap * length >= low)
@@ -543,14 +548,16 @@ class GenomicLayout:
             return self.replace(insert_at, insert_at, (inserted,))
 
         covered = [
-            segment
+            (segment.start, segment.end)
             for segment in self.segments
             if segment.contig == variant.contig
+            and segment.start is not None
+            and segment.end is not None
             and segment.origin_kind in ("reference", "alternate")]
         if not covered:
             return self
-        layout_start = min(segment.start for segment in covered)
-        layout_end = max(segment.end for segment in covered)
+        layout_start = min(seg_start for seg_start, _ in covered)
+        layout_end = max(seg_end for _, seg_end in covered)
         if end < layout_start or start > layout_end:
             return self
         # A DUP or INV needs the whole affected body and its junctions.
@@ -564,8 +571,8 @@ class GenomicLayout:
                     kind, variant.contig, variant.affected_start,
                     variant.affected_end, self.genomic(variant.contig, layout_start),
                     self.genomic(variant.contig, layout_end)))
-        start = max(start, min(segment.start for segment in covered))
-        end = min(end, max(segment.end for segment in covered))
+        start = max(start, layout_start)
+        end = min(end, layout_end)
         if start > end:
             return self
         low, high, strand = self._span_offsets(variant.contig, start, end)
@@ -629,7 +636,7 @@ class GenomicLayout:
             raise ValueError("breakend keeps must be 'left' or 'right'")
         kept = []
         for segment in self.segments:
-            if segment.contig != contig:
+            if segment.contig != contig or segment.start is None or segment.end is None:
                 continue
             if keeps == "left":
                 overlap_start = segment.start

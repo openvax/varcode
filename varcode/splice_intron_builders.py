@@ -256,7 +256,7 @@ def _apply_point_variant_to_genomic_sequence(
     for an inserted base. This lets cryptic-site offsets be translated
     back to genomic coordinates after an indel changes sequence length.
     """
-    origins = list(range(sequence_start, sequence_start + len(sequence)))
+    origins: list[int | None] = list(range(sequence_start, sequence_start + len(sequence)))
     if getattr(variant, "is_structural", False):
         return (sequence, origins) if keep_origins else sequence
 

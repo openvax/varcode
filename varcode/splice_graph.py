@@ -302,20 +302,22 @@ def splice_axes(
                         ))
                         option_rank += 1
                     continue
-            kwargs = {
-                "mechanism": mechanism,
-                "ordinal_rank": option_rank,
-                "evidence": (
-                    {**base_evidence, "cryptic_search_policy": policy.as_evidence()}
-                    if mechanism == "cryptic"
-                    else base_evidence
-                ),
-            }
+            option_evidence = (
+                {**base_evidence, "cryptic_search_policy": policy.as_evidence()}
+                if mechanism == "cryptic"
+                else base_evidence
+            )
             if mechanism == "exon_skip":
                 occurrence = status.run_key[1]
-                kwargs["skipped_runs"] = tuple(
+                skipped_runs = tuple(
                     key for key in ((number, occurrence) for number in skipped_exons)
                     if key == status.run_key or key in run_keys)
+                options.append(SpliceOption(
+                    mechanism=mechanism,
+                    ordinal_rank=option_rank,
+                    evidence=option_evidence,
+                    skipped_runs=skipped_runs,
+                ))
             else:
                 required = [status.run_key]
                 if mechanism == "intron_retention" and status.run_key in run_keys:
@@ -325,8 +327,12 @@ def splice_axes(
                         if status.key.side == "donor" else run_index - 1)
                     if 0 <= neighbor_index < len(run_keys):
                         required.append(run_keys[neighbor_index])
-                kwargs["required_runs"] = tuple(required)
-            options.append(SpliceOption(**kwargs))
+                options.append(SpliceOption(
+                    mechanism=mechanism,
+                    ordinal_rank=option_rank,
+                    evidence=option_evidence,
+                    required_runs=tuple(required),
+                ))
             option_rank += 1
         axes.append(SpliceAxis(
             key=status.key,

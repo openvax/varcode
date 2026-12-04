@@ -260,7 +260,7 @@ def realize_exon_path(transcript, layout, kept_run_keys=None):
     """Splice selected exon runs and translate through the shared assembler."""
     runs = build_exon_runs(transcript, layout)
     kept = set(kept_run_keys) if kept_run_keys is not None else None
-    selected = runs if kept_run_keys is None else tuple(
+    selected = runs if kept is None else tuple(
         run for run in runs if run.key in kept)
     return _assemble_product(
         transcript, layout,

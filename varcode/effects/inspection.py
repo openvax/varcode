@@ -51,7 +51,7 @@ class EffectInspectionMixin:
         """Sorted axes of unresolved uncertainty for this effect."""
         from ..summary.builder import infer_uncertainty_axes
 
-        return infer_uncertainty_axes(self)  # type: ignore[arg-type]
+        return infer_uncertainty_axes(cast("MutationEffect", self))
 
     def summary(
         self,
@@ -63,7 +63,9 @@ class EffectInspectionMixin:
         from ..summary.builder import summarize_effect
 
         return summarize_effect(
-            self, max_outcomes=max_outcomes, equivalence=equivalence  # type: ignore[arg-type]
+            cast("MutationEffect", self),
+            max_outcomes=max_outcomes,
+            equivalence=equivalence,
         )
 
     def format_summary(
@@ -89,14 +91,14 @@ class EffectInspectionMixin:
         """Discoverable exon-level splice sites and dual-ranked splice events."""
         from ..splice_events import discover_splice_events
 
-        return discover_splice_events(self)  # type: ignore[arg-type]
+        return discover_splice_events(cast("MutationEffect", self))
 
     @property
     def phase_summary(self) -> PhaseSummary:
         """Structured summary of resolved, locally unphased, and open distant phase blocks."""
         from ..prediction_refinement import summarize_phase
 
-        return summarize_phase(self)  # type: ignore[arg-type]
+        return summarize_phase(cast("MutationEffect", self))
 
     def query_outcomes(
         self,
@@ -109,7 +111,7 @@ class EffectInspectionMixin:
         from ..prediction_refinement import query_effect_outcomes
 
         return query_effect_outcomes(
-            self,  # type: ignore[arg-type]
+            cast("MutationEffect", self),
             max_outcomes=max_outcomes,
             max_work=max_work,
             equivalence=equivalence,
@@ -127,7 +129,7 @@ class EffectInspectionMixin:
         from ..prediction_refinement import refine_effect
 
         return refine_effect(
-            self,  # type: ignore[arg-type]
+            cast("MutationEffect", self),
             phase_resolver=phase_resolver,
             rna_resolver=rna_resolver,
             germline=germline,

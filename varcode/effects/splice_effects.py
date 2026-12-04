@@ -14,9 +14,9 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any, cast
 
-from .base import Exonic, Intronic, MultiOutcomeEffect, TranscriptMutationEffect
+from .base import Exonic, Intronic, MultiOutcomeEffect, MutationEffect, TranscriptMutationEffect
 
 if TYPE_CHECKING:
     from ..effect_candidates import EffectCandidate
@@ -64,12 +64,12 @@ class SpliceSite:
     def _get_modifies_coding_sequence(self) -> bool | None:
         if self._has_splice_candidates():
             return True
-        return super()._get_modifies_coding_sequence()  # type: ignore[misc]
+        return cast("Any", super())._get_modifies_coding_sequence()
 
     def _get_modifies_protein_sequence(self) -> bool | None:
         if self._has_splice_candidates():
             return True
-        return super()._get_modifies_protein_sequence()  # type: ignore[misc]
+        return cast("Any", super())._get_modifies_protein_sequence()
 
     @property
     def effect_if_splicing_unchanged(self):
@@ -79,17 +79,19 @@ class SpliceSite:
     @property
     def candidate_proteins(self) -> dict[type, str]:
         """Mapping from each candidate effect class to its computed mutant protein."""
+        candidates = cast("MutationEffect", self).candidates
         return {
             type(c.effect): str(p) if (p := getattr(c.effect, "mutant_protein_sequence", None)) else ""
-            for c in self.candidates  # type: ignore[attr-defined]
+            for c in candidates
         }
 
     @property
     def mutant_protein_sequences(self) -> set[str]:
         """Set of distinct non-empty mutant protein sequences across candidates."""
+        candidates = cast("MutationEffect", self).candidates
         return {
             str(p)
-            for c in self.candidates  # type: ignore[attr-defined]
+            for c in candidates
             if (p := getattr(c.effect, "mutant_protein_sequence", None))
         }
 

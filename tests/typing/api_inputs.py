@@ -1,4 +1,4 @@
-"""Static consumer checks; checked by mypy, never executed as tests."""
+"""Static consumer checks; checked by ty, never executed as tests."""
 
 from collections import OrderedDict
 from collections.abc import Mapping, Sequence
@@ -60,8 +60,8 @@ def check_candidate_traversal(effect: MutationEffect) -> None:
     assert_type(summary.outcomes, tuple[OutcomeSummary, ...])
     if summary.outcomes:
         assert_type(summary.outcomes[0].protein, ProteinPreview)
-    effect.format_summary("bogus")  # type: ignore[arg-type]
-    effect.summary(equivalence="bogus")  # type: ignore[arg-type]
+    effect.format_summary("bogus")  # ty: ignore[invalid-argument-type]
+    effect.summary(equivalence="bogus")  # ty: ignore[invalid-argument-type]
     se = effect.splice_events
     assert_type(se, SpliceEventCollection)
     assert_type(discover_splice_events(effect), SpliceEventCollection)
@@ -73,7 +73,7 @@ def check_candidate_traversal(effect: MutationEffect) -> None:
         assert_type(skips[0].predicted_junctions, tuple[SpliceJunctionRef, ...])
         assert_type(skips[0].within_mechanism_rank, int)
         assert_type(skips[0].overall_rank, int)
-    se.format("bogus")  # type: ignore[arg-type]
+    se.format("bogus")  # ty: ignore[invalid-argument-type]
     ps = effect.phase_summary
     assert_type(ps, PhaseSummary)
     assert_type(summarize_phase(effect), PhaseSummary)
@@ -90,7 +90,7 @@ def check_candidate_traversal(effect: MutationEffect) -> None:
             assert_type(classification_priority(terminal), int)
     for terminal in iter_candidate_effects(effect):
         assert_type(terminal, MutationEffect | None)
-    iter_candidate_paths("not an effect")  # type: ignore[arg-type]
+    iter_candidate_paths("not an effect")  # ty: ignore[invalid-argument-type]
 
 
 def check_inputs(variant: Variant, other: object, path: Path) -> None:
@@ -110,13 +110,13 @@ def check_inputs(variant: Variant, other: object, path: Path) -> None:
 
     # These ignores must remain necessary (warn_unused_ignores is enabled),
     # proving the public exports reject incompatible arguments statically.
-    load_vcf(b"variants.vcf")  # type: ignore[arg-type]
-    load_maf(42)  # type: ignore[arg-type]
-    load_maf_dataframe(b"variants.maf")  # type: ignore[arg-type]
-    read_vcf_into_dataframe(42)  # type: ignore[arg-type]
-    normalize_nucleotide_string(None)  # type: ignore[arg-type]
-    normalize_contig_name(None)  # type: ignore[arg-type]
-    resolve_contig_name("chr1", [1])  # type: ignore[list-item]
+    load_vcf(b"variants.vcf")  # ty: ignore[invalid-argument-type]
+    load_maf(42)  # ty: ignore[invalid-argument-type]
+    load_maf_dataframe(b"variants.maf")  # ty: ignore[invalid-argument-type]
+    read_vcf_into_dataframe(42)  # ty: ignore[invalid-argument-type]
+    normalize_nucleotide_string(None)  # ty: ignore[invalid-argument-type]
+    normalize_contig_name(None)  # ty: ignore[invalid-argument-type]
+    resolve_contig_name("chr1", [1])  # ty: ignore[invalid-argument-type]
 
 
 class DecliningAnnotator:
@@ -158,7 +158,7 @@ def check_annotation_workflow(
     assert_type(effects.with_uncertainty("splicing"), EffectCollection)
     assert_type(effects.summary(), str)
     assert_type(effects._repr_html_(), str)
-    effects[0].not_a_real_field  # type: ignore[attr-defined]
+    effects[0].not_a_real_field  # ty: ignore[missing-attribute]
     assert_type(effects.drop_silent_and_noncoding(), EffectCollection)
     assert_type(effects.collapse_cis_haplotypes(), EffectCollection)
     assert_type(variants.effects(collapse_cis=True), EffectCollection)
@@ -192,7 +192,7 @@ def check_annotation_workflow(
         variant, transcript, "germline_composition", reference_effect=effect)
     assert_type(unresolved.reference_effect, MutationEffect | None)
     assert_type(unresolved.priority_class, type[MutationEffect])
-    Unresolved(variant, transcript, "missing", reference_effect="missense")  # type: ignore[arg-type]
+    Unresolved(variant, transcript, "missing", reference_effect="missense")  # ty: ignore[invalid-argument-type]
 
     plugin = DecliningAnnotator()
     assert_type(register_annotator(plugin), DecliningAnnotator)
@@ -248,21 +248,21 @@ def check_annotation_workflow(
         ),
         MutationEffect | NotImplementedType,
     )
-    annotate_transcript_with_context(variant, transcript, gctx, local_aa_flank="50")  # type: ignore[arg-type]
+    annotate_transcript_with_context(variant, transcript, gctx, local_aa_flank="50")  # ty: ignore[invalid-argument-type]
 
-    variant.effects(raise_on_error="no")  # type: ignore[arg-type]
-    variants.effects(validate_reference="no")  # type: ignore[arg-type]
-    get_annotator(42)  # type: ignore[arg-type]
-    registered_annotators(include_deprecated="yes")  # type: ignore[arg-type]
-    use_annotator(None)  # type: ignore[arg-type]
-    register_annotator(InvalidAnnotator())  # type: ignore[type-var]
-    variant.effects(annotator=InvalidAnnotator())  # type: ignore[arg-type]
-    effect.mutant_protein_sequence.upper()  # type: ignore[union-attr]
-    effect.format_short_description(deletion_notation="invalid")  # type: ignore[arg-type]
-    effect_to_json("not an effect")  # type: ignore[arg-type]
-    effect_from_json(42)  # type: ignore[arg-type]
-    effect_collection_to_json(effect)  # type: ignore[arg-type]
-    effect_collection_from_json(42)  # type: ignore[arg-type]
+    variant.effects(raise_on_error="no")  # ty: ignore[invalid-argument-type]
+    variants.effects(validate_reference="no")  # ty: ignore[invalid-argument-type]
+    get_annotator(42)  # ty: ignore[invalid-argument-type]
+    registered_annotators(include_deprecated="yes")  # ty: ignore[invalid-argument-type]
+    use_annotator(None)  # ty: ignore[invalid-argument-type]
+    register_annotator(InvalidAnnotator())  # ty: ignore[invalid-argument-type]
+    variant.effects(annotator=InvalidAnnotator())  # ty: ignore[invalid-argument-type]
+    effect.mutant_protein_sequence.upper()  # ty: ignore[missing-union-attribute]
+    effect.format_short_description(deletion_notation="invalid")  # ty: ignore[invalid-argument-type]
+    effect_to_json("not an effect")  # ty: ignore[invalid-argument-type]
+    effect_from_json(42)  # ty: ignore[invalid-argument-type]
+    effect_collection_to_json(effect)  # ty: ignore[invalid-argument-type]
+    effect_collection_from_json(42)  # ty: ignore[invalid-argument-type]
 
 
 class _CustomGeneAdapter:
@@ -366,9 +366,9 @@ def check_typed_traversal_and_protocols(
         assert_type(custom_effect.gene.name, str)
 
     # Negative checks: unchecked None / wrong types must be rejected statically
-    custom_effect.transcript.id  # type: ignore[union-attr]
-    custom_effect.gene.name  # type: ignore[union-attr]
-    top_expr.short_description  # type: ignore[union-attr]
-    loaded.for_sample(123)  # type: ignore[arg-type]
-    loaded[0].effect_on_transcript("not a transcript")  # type: ignore[arg-type]
-    effects.effect_expression("not a mapping")  # type: ignore[arg-type]
+    custom_effect.transcript.id  # ty: ignore[missing-union-attribute]
+    custom_effect.gene.name  # ty: ignore[missing-union-attribute]
+    top_expr.short_description  # ty: ignore[missing-union-attribute]
+    loaded.for_sample(123)  # ty: ignore[invalid-argument-type]
+    loaded[0].effect_on_transcript("not a transcript")  # ty: ignore[invalid-argument-type]
+    effects.effect_expression("not a mapping")  # ty: ignore[invalid-argument-type]

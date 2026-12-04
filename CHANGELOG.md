@@ -1,5 +1,10 @@
 # Change Log
 
+## v14.2.4
+
+- Migrate static type checking from `mypy` to `ty` (`[tool.ty]` in `pyproject.toml`, `lint.sh`, and the `lint` dependency group) and expand coverage from the gradual 46-file subset to the entire `varcode` package plus `tests/typing/api_inputs.py`.
+- Resolve package-wide `ty` diagnostics across `varcode/` (including `MutationEffect` dynamic-attribute annotations, `EffectInspectionMixin` and `SpliceSite` mixin typing, `VCFHeader.get_metadata()` unwrapping in `_resolve_vcf_genome_and_header`, `pandas.DataFrame.to_dict("records")` in `load_maf` replacing deprecated `iterrows()`, `Generator` return annotation on `use_annotator`, and `None`-narrowing across `genomic_layout`, `effect_hypotheses`, `orf`, `orf_discovery`, `proteome`, `genome`, `extra_orfs`, `effects/codon_tables`, and `effects/sequence_change`).
+
 ## v14.2.3
 
 - Fix `HaplotypeEffect` inheriting `_default_modifies_protein_sequence = False` so `modifies_protein_sequence`, `local_modifies_protein_sequence`, `modifies_coding_sequence`, `altered_protein_interval`, and `EffectCollection.drop_silent_and_noncoding()` accurately reflect joint cis protein/coding changes (#821).

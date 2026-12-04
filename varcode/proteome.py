@@ -268,7 +268,7 @@ def _product(product=None, *, effect=None, baseline=False):
             start_complete=product.start_codon_present, stop_complete=stop,
             native=_archive(product))
     discovered = getattr(effect, "discovered_orf", None)
-    if discovered is not None:
+    if discovered is not None and effect is not None:
         model = effect.baseline_transcript if baseline else effect.mutant_transcript
         return dict(protein_sequence=model.mutant_protein_sequence,
                     cdna_sequence=model.cdna_sequence,
