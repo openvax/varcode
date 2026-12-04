@@ -147,12 +147,6 @@ class ReferenceTranscriptSnapshot(Serializable):
         return cls(data, ReferenceGenomeSnapshot.capture(transcript.genome), exons, stored_gene)
 
 
-# Backwards-compatible aliases for legacy serialized archives.
-_ReferenceGenome = ReferenceGenomeSnapshot
-_Feature = TranscriptFeatureSnapshot
-_ReferenceTranscript = ReferenceTranscriptSnapshot
-
-
 def orf_graph_types():
     from orfdata import catalog, evidence_summary, initiation_context, model, reference, rna
     from orfdata import liftover

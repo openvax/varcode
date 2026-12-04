@@ -124,10 +124,6 @@ class ORFTranscriptView:
         return isinstance(other, ORFTranscriptView) and self.id == other.id
 
 
-# Backwards-compatible alias for legacy serialized archives.
-_ORFTranscript = ORFTranscriptView
-
-
 def bind_orf_reference(record, transcript, genome_build, *, reference_context=None):
     """Bind an ``ORFRecord`` to ``transcript`` after checking ``genome_build``."""
     if genome_build != record.genome_build:

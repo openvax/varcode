@@ -71,8 +71,9 @@ The following legacy names were deprecated in 11.x and removed in 12.0 (#693):
 | `varcode.uorf` (`UORFAnnotation`, `ORFTranscript`, `load_uorf_catalog`, `annotate_uorf_variants`, `annotate_uorf_product`, `predict_uorf_effects`) | `varcode.orf` (`ORFAnnotation`, `record.bind(transcript)`, `orfdata.load_uorf_catalog` / `load_orf_catalog`, `annotate_orf_variants`, `annotate_orf_rna_product`, `predict_orf_effects`) |
 
 Saved Variant JSON that stores the genome under its old `"ensembl"` key and
-saved effect/proteome metadata referencing `"realized"` or `varcode.uorf`
-still load cleanly without warning.
+saved CSV/proteome metadata referencing `"realized"` still load cleanly
+without warning. Pre-14 native effect-graph JSON archives are not supported in
+Varcode 14+; re-serialize archives with canonical Varcode 14 class paths.
 
 ### Removed out-of-scope modules (12.2)
 

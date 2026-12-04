@@ -458,74 +458,39 @@ def test_hypothesis_limit_unresolved_round_trips():
     assert round_tripped.details == {"max_hypotheses": 1, "phase": phase}
 
 
-def test_legacy_varcode_13_archive_aliases_and_hypothesis_limit_decode():
-    """#824: Historical Varcode 13 archive class keys remain decodable via effect_serialization_classes()."""
-    from varcode.effects import TranslocationToUnannotatedContig, Unresolved
-    from varcode.germline_phasing import PhaseHypothesis, PhasePartition
-
+def test_pre_14_legacy_archive_aliases_are_rejected():
+    """Varcode 14+ serialization allowlist exposes canonical class keys only (no pre-14 aliases)."""
     full_reg = effect_serialization_classes()
     graph_reg = effect_serialization_classes(effect_graph_only=True)
 
-    for key, expected in (
-        (("varcode.germline", "PhasePartition"), PhasePartition),
-        (("varcode.effects.effect_classes", "Substitution"), Substitution),
-        (
-            ("varcode.effects.effect_classes", "TranslocationToUnannotatedContig"),
-            TranslocationToUnannotatedContig,
-        ),
-        (("varcode.effects.effect_classes", "HypothesisLimit"), Unresolved),
-        (("varcode.effects.base", "HypothesisLimit"), Unresolved),
-        (("varcode.effect_hypotheses", "RealizedEffectCandidate"), EffectCandidate),
-        (("varcode.effects.structural_serialization", "_EffectReference"), EffectReference),
-        (("varcode.mutant_transcript", "_AssembledAllele"), AssembledAllele),
+    for legacy_key in (
+        ("varcode.germline", "PhasePartition"),
+        ("varcode.germline", "PhaseHypothesis"),
+        ("varcode.effects.effect_classes", "Substitution"),
+        ("varcode.effects.effect_classes", "TranslocationToUnannotatedContig"),
+        ("varcode.effects.effect_classes", "HypothesisLimit"),
+        ("varcode.effects.base", "HypothesisLimit"),
+        ("varcode.effect_hypotheses", "RealizedEffectCandidate"),
+        ("varcode.effects.structural_serialization", "_EffectReference"),
+        ("varcode.mutant_transcript", "_AssembledAllele"),
+        ("varcode.effects.structural", "_AssembledAllele"),
+        ("varcode.orf", "_ORFTranscript"),
+        ("varcode.uorf", "UORFAnnotation"),
+        ("varcode.orf_serialization", "_ReferenceGenome"),
+        ("varcode.orf_serialization", "_Feature"),
+        ("varcode.orf_serialization", "_ReferenceTranscript"),
     ):
-        assert full_reg[key] is expected
-        assert graph_reg[key] is expected
-    assert full_reg[("varcode.germline", "PhaseHypothesis")] is PhaseHypothesis
+        assert legacy_key not in full_reg
+        assert legacy_key not in graph_reg
 
-    # Decode a Varcode 13.1-shaped HypothesisLimit JSON archive using legacy class paths
-    # and top-level max_hypotheses / phase fields.
     genome = cached_release(81)
     transcript = genome.transcript_by_id("ENST00000003084")
     somatic = Variant("7", 117531100, "T", "A", genome)
-    germline = Variant("7", 117531101, "T", "C", genome)
-    phase = PhasePartition(germline=(germline,))
     ref_effect = somatic.effect_on_transcript(transcript, annotator="fast")
-
-    ref_payload = json.loads(effect_to_json(ref_effect))
-    ref_payload["__class__"] = {
+    legacy_payload = json.loads(effect_to_json(ref_effect))
+    legacy_payload["__class__"] = {
         "__module__": "varcode.effects.effect_classes",
         "__name__": "Substitution",
     }
-    phase_payload = json.loads(
-        effect_to_json(
-            Unresolved(
-                somatic,
-                transcript,
-                mechanism="hypothesis_limit",
-                details={"max_hypotheses": 1, "phase": phase},
-            )
-        )
-    )["details"]["phase"]
-    phase_payload["__class__"] = {
-        "__module__": "varcode.germline",
-        "__name__": "PhasePartition",
-    }
-    legacy_payload = {
-        "variant": ref_payload["variant"],
-        "transcript": ref_payload["transcript"],
-        "max_hypotheses": 1,
-        "phase": phase_payload,
-        "reference_effect": ref_payload,
-        "__class__": {
-            "__module__": "varcode.effects.effect_classes",
-            "__name__": "HypothesisLimit",
-        },
-    }
-    decoded = effect_from_json(json.dumps(legacy_payload))
-    assert type(decoded) is Unresolved
-    assert decoded.mechanism == "hypothesis_limit"
-    assert decoded.max_hypotheses == 1
-    assert decoded.phase == phase
-    assert type(decoded.reference_effect) is Substitution
-    assert decoded.reference_effect.short_description == ref_effect.short_description
+    with pytest.raises(ValueError, match="Unsupported class or function metadata"):
+        effect_from_json(json.dumps(legacy_payload))

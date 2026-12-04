@@ -45,10 +45,6 @@ class AssembledAllele(DataclassSerializable):
     sequence: str
 
 
-# Backwards-compatible alias for existing serialized/pickled graphs.
-_AssembledAllele = AssembledAllele
-
-
 @dataclass(frozen=True)
 class TranscriptEdit(DataclassSerializable):
     """A single edit applied to a transcript's spliced mRNA.

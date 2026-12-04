@@ -67,10 +67,6 @@ def default_effect_sort_key(effect: MutationEffect) -> int:
     return -effect_priority(effect)
 
 
-# Backwards-compatible alias for legacy serialized EffectCollection archives.
-_default_effect_sort_key = default_effect_sort_key
-
-
 class EffectCollection(Collection):
     """
     Collection of MutationEffect objects and helpers for grouping or filtering
@@ -642,7 +638,7 @@ class EffectCollection(Collection):
 
         return render_effect_collection_html(self)
 
-    def to_csv(  # ty: ignore[incompatible-method-override]
+    def to_csv(
             self,
             path: str | os.PathLike[str],
             include_header: bool = True,
