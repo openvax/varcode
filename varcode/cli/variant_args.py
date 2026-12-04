@@ -28,7 +28,7 @@ def configure_cli_logging():
     # as_file, rather than str(), so that logging.conf is also readable when varcode
     # is zip-imported (zipapp, pex, shiv, zipped egg), where files() hands back a
     # zipfile.Path that open() can't use.
-    with resources.as_file(resources.files(__package__) / "logging.conf") as logging_conf:
+    with resources.as_file(resources.files(__package__ or "varcode.cli") / "logging.conf") as logging_conf:
         logging.config.fileConfig(logging_conf, disable_existing_loggers=False)
 
 

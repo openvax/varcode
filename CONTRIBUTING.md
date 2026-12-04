@@ -29,7 +29,7 @@ python -m pip install build twine 'setuptools>=64'
 The `test` and `lint` dependency groups
 (pip 25.1 or later) hold what working on Varcode needs: `test` has the pinned
 Osteosarc adapter, Biotite for independent sequence checks, pysam and pytest;
-`lint` has Ruff and the same pinned mypy version used in CI. `test.sh` also
+`lint` has Ruff and ty (configured in `[tool.ty]` in `pyproject.toml`). `test.sh` also
 runs serially if `pytest-xdist` is missing.
 Activate this environment before invoking the scripts so Python and its tools
 come from the same installation. `./develop.sh` installs just the editable
@@ -86,13 +86,11 @@ For a focused test run, use `python -m pytest tests/test_vcf_limits.py`.
 set `TEST_SH_MAX=2` to cap it when running other suites concurrently.
 The CI parity check is `./test.sh --annotator=protein_diff -m parity`.
 
-Typing is incremental. The package includes `py.typed`; `./lint.sh` checks
-the five input/comparison modules listed in `[tool.mypy]` and a small consumer
-example in `tests/typing/api_inputs.py`. Function bodies are checked even
-where signatures are still unannotated. Imported legacy modules and third-party
-libraries without stubs remain permissive; the marker does not mean every
-Varcode API has complete annotations. Expand the configured scope as modules
-gain annotations, keeping the consumer checks in sync.
+The package includes `py.typed`; `./lint.sh` runs `ty check` across the entire
+`varcode` package and the static consumer checks in `tests/typing/api_inputs.py`
+(configured in `[tool.ty]` in `pyproject.toml`), with unused ignore comments
+treated as errors so negative consumer assertions remain enforced. Keep the
+consumer checks in sync when changing public APIs.
 
 Every PR includes a version bump in `varcode/version.py`, relevant changelog
 notes, and issue links. Wait for green GitHub checks before merging; follow

@@ -18,6 +18,7 @@ populated with :class:`~varcode.ReferenceSegment` entries.
 """
 
 from dataclasses import dataclass, replace
+from typing import Any, cast
 
 from ..circular_origin import TranscriptFrame, feature_overlaps, transcript_exons
 from ..mutant_transcript import AssembledAllele, MutantTranscript, ReferenceSegment
@@ -104,7 +105,7 @@ class LocalEvent:
     junction's kept sides describe (#551).
     """
 
-    variant: object
+    variant: Any
     sv_type: str
     start: int
     end: int
@@ -331,7 +332,7 @@ def build_deletion_mutant_transcript(variant, transcript):
             ReferenceSegment(transcript, kept_from, full_len, label="del_kept"))
     segments = tuple(segments)
     joined = None if "sequence_status" in evidence else "".join(
-        s.source.sequence[s.start:s.end] for s in segments)
+        cast(Any, s.source).sequence[s.start:s.end] for s in segments)
     return MutantTranscript(
         reference_transcript=transcript,
         reference_segments=segments,
@@ -364,7 +365,7 @@ def build_duplication_mutant_transcript(variant, transcript):
             strand="+", label="post_dup"),
     )
     joined = None if "sequence_status" in evidence else "".join(
-        s.source.sequence[s.start:s.end] for s in segments)
+        cast(Any, s.source).sequence[s.start:s.end] for s in segments)
     return MutantTranscript(
         reference_transcript=transcript,
         reference_segments=segments,

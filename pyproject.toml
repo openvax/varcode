@@ -50,7 +50,7 @@ test = [
     "pytest-cov",
     "pytest-xdist",
 ]
-lint = ["ruff", "mypy==2.4.0", "pandas-stubs==3.0.5.260914"]
+lint = ["ruff", "ty>=1.1,<2", "pandas-stubs>=3,<4"]
 
 [tool.pytest.ini_options]
 markers = [
@@ -71,63 +71,13 @@ ignore = ["E501", "F841", "E731", "E741", "E722", "E721"]
 "__init__.py" = ["F401"]
 "test*/*" = ["F401"]
 
-# Gradual adoption: check the input/comparison APIs and their function bodies.
-# Imported legacy modules and third-party packages without stubs remain gradual.
-[tool.mypy]
-python_version = "3.11"
-files = [
-    "varcode/protocols.py",
-    "varcode/effect_traversal.py",
-    "varcode/provenance.py",
-    "varcode/product_coordinates.py",
-    "varcode/protein_completeness.py",
-    "varcode/effects/protein_interval.py",
-    "varcode/effect_candidates.py",
-    "varcode/effect_summary.py",
-    "varcode/summary/__init__.py",
-    "varcode/summary/models.py",
-    "varcode/summary/context.py",
-    "varcode/summary/builder.py",
-    "varcode/summary/text.py",
-    "varcode/summary/html.py",
-    "varcode/splice_events.py",
-    "varcode/prediction_refinement.py",
-    "varcode/effects/inspection.py",
-    "varcode/contigs.py",
-    "varcode/nucleotides.py",
-    "varcode/reference.py",
-    "varcode/dna_annotator.py",
-    "varcode/variant.py",
-    "varcode/annotators/__init__.py",
-    "varcode/annotators/registry.py",
-    "varcode/variant_collection.py",
-    "varcode/effects/base.py",
-    "varcode/effects/coding_effects.py",
-    "varcode/effects/effect_classes.py",
-    "varcode/effects/hypothesis_limit.py",
-    "varcode/effects/effect_collection.py",
-    "varcode/effects/splice_effects.py",
-    "varcode/effects/structural_effects.py",
-    "varcode/effects/structural_serialization.py",
-    "varcode/mutant_transcript.py",
-    "varcode/phasing.py",
-    "varcode/rna_evidence.py",
-    "varcode/structural_variant.py",
-    "varcode/transforms/__init__.py",
-    "varcode/transforms/breakends.py",
-    "varcode/transforms/cis_snvs.py",
-    "varcode/transforms/indels.py",
-    "varcode/vcf.py",
-    "varcode/sv_allele_parser.py",
-    "varcode/maf.py",
-    "varcode/proteome.py",
-    "tests/typing/api_inputs.py",
-]
-follow_imports = "silent"
-ignore_missing_imports = true
-check_untyped_defs = true
-warn_unused_ignores = true
+# Package-wide static type checking with ty (including static consumer checks).
+[tool.ty.environment]
+python-version = "3.11"
 
-[[tool.mypy.overrides]]
-module = ["varcode", "varcode.*"]
-implicit_reexport = false
+[tool.ty.src]
+include = ["varcode", "tests/typing"]
+
+[tool.ty.rules]
+unused-ignore-comment = "error"
+unused-type-ignore-comment = "error"

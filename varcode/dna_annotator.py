@@ -625,11 +625,12 @@ def _flatten_to_candidates(effect: Any, transcript: Any) -> Tuple[EffectCandidat
 # ---------------------------------------------------------------------------
 
 
-_TRANSCRIPT_FAST_PATH_CACHE: WeakKeyDictionary[Any, Any] = WeakKeyDictionary()
+_TRANSCRIPT_FAST_PATH_CACHE: WeakKeyDictionary[
+    Any, Optional[Tuple[str, Tuple[Tuple[int, int], ...], int, str, str]]
+] = WeakKeyDictionary()
 _STANDARD_FORWARD = STANDARD.forward_table
 _STANDARD_STOPS = STANDARD.stop_codons
 _ACGT = frozenset("ACGT")
-_MISSING = object()
 
 
 def _transcript_fast_path_info(
@@ -637,11 +638,9 @@ def _transcript_fast_path_info(
 ) -> Optional[Tuple[str, Tuple[Tuple[int, int], ...], int, str, str]]:
     """Cached per-transcript safety check for the interior coding fast-path."""
     try:
-        cached = _TRANSCRIPT_FAST_PATH_CACHE.get(transcript, _MISSING)
-    except TypeError:
-        cached = _MISSING
-    if cached is not _MISSING:
-        return cached
+        return _TRANSCRIPT_FAST_PATH_CACHE[transcript]
+    except (KeyError, TypeError):
+        pass
 
     result: Optional[Tuple[str, Tuple[Tuple[int, int], ...], int, str, str]] = None
     strand = "-" if transcript.on_backward_strand else "+"

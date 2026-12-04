@@ -141,6 +141,11 @@ class MutationEffect(EffectInspectionMixin, Serializable):
     transcript: TranscriptLike | None = None
     orf_annotation: ORFAnnotation | None = None
     discovered_orf: Any | None = None
+    annotator: str | None
+    annotator_version: str | None
+    variants: tuple[Any, ...]
+    excluded_from_mrna: bool
+    affected_exons: tuple[Any, ...]
 
     @property
     def gene(self) -> GeneLike | None:

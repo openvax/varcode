@@ -134,7 +134,7 @@ Full documentation: [openvax.github.io/varcode](https://openvax.github.io/varcod
 
 ```bash
 ./develop.sh   # editable install into the active environment
-./lint.sh      # Ruff and mypy
+./lint.sh      # Ruff and ty
 ./test.sh      # pytest; needs the Ensembl releases listed in CONTRIBUTING.md
 mkdocs build --strict
 ```

@@ -150,7 +150,7 @@ transcript_effect_priority_list = [
     HaplotypeEffect,
 ]
 
-transcript_effect_priority_dict = {
+transcript_effect_priority_dict: dict[type[MutationEffect], int] = {
     transcript_effect_class: priority
     for (priority, transcript_effect_class)
     in enumerate(transcript_effect_priority_list)

@@ -186,7 +186,9 @@ class Genome(Serializable):
 
     # A DNA wrapper keeps its existing identity semantics, independently of
     # Serializable's value-based default implementations.
-    __eq__ = object.__eq__
+    def __eq__(self, other):
+        return self is other
+
     __hash__ = object.__hash__
 
     def to_dict(self):
@@ -234,7 +236,8 @@ class Genome(Serializable):
         (or None to resume native access) before making further lookups.
         """
         if self._owns_fasta:
-            self._fasta_override.close()
+            if self._fasta_override is not None:
+                self._fasta_override.close()
             self._owns_fasta = False
 
     def __setstate__(self, state):

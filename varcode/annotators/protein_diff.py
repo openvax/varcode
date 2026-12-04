@@ -79,15 +79,18 @@ class ProteinDiffEffectAnnotator:
     def annotate_with_context(
             self, variant, transcript, germline_ctx, phase_resolver=None):
         """Share the default's patient-baseline path for point edits."""
-        return FastEffectAnnotator.annotate_with_context(
-            self, variant, transcript, germline_ctx,
+        if getattr(variant, "is_structural", False):
+            return NotImplemented
+        from ..germline import predict_germline_aware_effect
+        return predict_germline_aware_effect(
+            variant, transcript, germline_ctx, annotator=self,
             phase_resolver=phase_resolver)
 
     def annotate_haplotype(
             self, variants, transcript, germline_ctx=None, phase_resolver=None):
         """Use the shared point-edit builder for joint predictions."""
-        return FastEffectAnnotator.annotate_haplotype(
-            self, variants, transcript, germline_ctx=germline_ctx,
+        return FastEffectAnnotator().annotate_haplotype(
+            variants, transcript, germline_ctx=germline_ctx,
             phase_resolver=phase_resolver)
 
     def annotate_on_transcript(self, variant, transcript):

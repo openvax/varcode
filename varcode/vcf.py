@@ -207,7 +207,9 @@ def _resolve_vcf_genome_and_header(
     if genome is None:
         if reference_vcf_key is None or reference_vcf_key not in header.metadata:
             raise ValueError("Unable to infer reference genome for %s" % (path,))
-        genome = header.metadata[reference_vcf_key]
+        genome = header.get_metadata(reference_vcf_key)
+        if genome is None:
+            raise ValueError("Unable to infer reference genome for %s" % (path,))
 
     # Preserve the complete UCSC selector, including any explicit release,
     # so variants retain both their reference identity and contig convention.

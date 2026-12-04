@@ -262,14 +262,14 @@ class VariantCollection(Collection):
         return super().__iter__()
 
     @overload
-    def __getitem__(self, index: int) -> Variant: ...
+    def __getitem__(self, idx: int) -> Variant: ...
 
     @overload
-    def __getitem__(self, index: slice) -> Sequence[Variant]: ...
+    def __getitem__(self, idx: slice) -> Sequence[Variant]: ...
 
-    def __getitem__(self, index: int | slice) -> Variant | Sequence[Variant]:
+    def __getitem__(self, idx: int | slice) -> Variant | Sequence[Variant]:
         """Index a variant or slice the underlying sequence (not a collection)."""
-        return super().__getitem__(index)
+        return super().__getitem__(idx)
 
     def filter(self, filter_fn: Callable[[Variant], bool]) -> Self:
         """Select variants while retaining collection type and metadata."""
@@ -279,7 +279,7 @@ class VariantCollection(Collection):
         """Group variants into collections retaining their native metadata."""
         return super().groupby(key_fn)
 
-    def clone_with_new_elements(self, new_elements: Iterable[Variant]) -> Self:
+    def clone_with_new_elements(self, new_elements: Iterable[Variant]) -> Self:  # ty: ignore[incompatible-method-override]
         """
         Create another VariantCollection of the same class and with
         same state (including metadata) but possibly different entries.
@@ -787,7 +787,7 @@ class VariantCollection(Collection):
         return pd.DataFrame.from_records(
             rows, columns=self._DATAFRAME_COLUMNS + structural_columns + diagnostic_columns)
 
-    def to_csv(self, path, include_header=True):
+    def to_csv(self, path, include_header=True):  # ty: ignore[incompatible-method-override]
         """Write this collection to CSV.
 
         Parameters

@@ -153,14 +153,14 @@ class EffectCollection(Collection):
         return super().__iter__()
 
     @overload
-    def __getitem__(self, index: int) -> MutationEffect: ...
+    def __getitem__(self, idx: int) -> MutationEffect: ...
 
     @overload
-    def __getitem__(self, index: slice) -> Sequence[MutationEffect]: ...
+    def __getitem__(self, idx: slice) -> Sequence[MutationEffect]: ...
 
-    def __getitem__(self, index: int | slice) -> MutationEffect | Sequence[MutationEffect]:
+    def __getitem__(self, idx: int | slice) -> MutationEffect | Sequence[MutationEffect]:
         """Index an effect or slice the underlying sequence (not a collection)."""
-        return super().__getitem__(index)
+        return super().__getitem__(idx)
 
     def filter(self, filter_fn: Callable[[MutationEffect], bool]) -> Self:
         """Select effects while retaining collection type and provenance."""
@@ -182,7 +182,7 @@ class EffectCollection(Collection):
                 f"got {type(result).__name__}")
         return result
 
-    def clone_with_new_elements(self, new_elements: Iterable[MutationEffect]) -> Self:
+    def clone_with_new_elements(self, new_elements: Iterable[MutationEffect]) -> Self:  # ty: ignore[incompatible-method-override]
         # Forward annotator provenance explicitly — sercol's base
         # clone_with_new_elements only carries distinct/sort_key/sources,
         # so without this the cloned collection would silently lose
@@ -642,7 +642,7 @@ class EffectCollection(Collection):
 
         return render_effect_collection_html(self)
 
-    def to_csv(
+    def to_csv(  # ty: ignore[incompatible-method-override]
             self,
             path: str | os.PathLike[str],
             include_header: bool = True,

@@ -155,7 +155,7 @@ def _row_variant(x, genomes):
              if _cell(x, column) is None]
     if empty:
         raise ValueError("MAF row has no %s: %s" % (", ".join(empty), x))
-    ref = x.Reference_Allele
+    ref = x["Reference_Allele"]
 
     # The alt is the first tumor allele that differs from the reference.
     # An empty cell (NaN) is no allele, not the alt "nan".
@@ -168,7 +168,7 @@ def _row_variant(x, genomes):
     # names them "7" and "MT", as load_vcf converts them. Variant leaves
     # hg19's chrM alone, since it isn't Ensembl's MT (#707).
     return Variant(
-        _integral(x.Chromosome), x.Start_Position, str(ref), str(alts[0]), genomes[x.NCBI_Build],
+        _integral(x["Chromosome"]), x["Start_Position"], str(ref), str(alts[0]), genomes[x["NCBI_Build"]],
         convert_ucsc_contig_names=True)
 
 
@@ -239,7 +239,7 @@ def load_maf(
         for build in maf_df.NCBI_Build.dropna().unique()}
     variants = []
     metadata = {}
-    for _, x in maf_df.iterrows():
+    for x in maf_df.to_dict("records"):
         try:
             variant = _row_variant(x, genomes)
         except ValueError as error:

@@ -27,14 +27,14 @@ Before telling the user a change is "complete":
 ## Scripts
 
 - `./develop.sh` — editable install (dev mode)
-- `./lint.sh` — Ruff plus gradual mypy checks
+- `./lint.sh` — Ruff plus package-wide ty type checks
 - `./test.sh` — pytest (with coverage where configured)
 - `./deploy.sh [--dry-run] [version]` — clean synchronized main/master + unused-tag checks → lint → test → build → twine check → upload → tag → push. Dry runs stop before upload; version changes always go through a PR.
 
 ## Code Style
 
 - Python 3.11+
-- Lint: Ruff and mypy (config in `pyproject.toml`; install the `lint` dependency group)
+- Lint: Ruff and ty (config in `pyproject.toml`; install the `lint` dependency group)
 - Docstrings: numpy style
 - Public API changes: follow `docs/dev/api-quality.md`; keep explicit exports,
   generated reference entries, and static consumer checks in sync. Document

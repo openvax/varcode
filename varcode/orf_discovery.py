@@ -8,6 +8,7 @@ from collections import defaultdict
 from dataclasses import dataclass
 from hashlib import sha256
 import json
+from typing import Any
 
 from serializable import DataclassSerializable
 
@@ -298,12 +299,12 @@ def discover_created_orfs(effect, *, policy=None):
         candidate = next((item for item in reversed(path)
                           if isinstance(item, EffectCandidate)
                           and item.effect is node), None)
-        context = dict(source_effect=type(node).__name__, candidate_path=tuple(
+        context: dict[str, Any] = dict(source_effect=type(node).__name__, candidate_path=tuple(
             dict(source=getattr(item, "source", None), evidence=plain_json_value(getattr(item, "evidence", {})),
                  ordinal_key=getattr(item, "ordinal_key", None)) for item in path))
         if node is not None and node.reference_transcript is not None:
             context.update(transcript_id=node.transcript_id,
-                           reference=reference_metadata(node.reference_transcript.genome))
+                           reference=reference_metadata(getattr(node.reference_transcript, "genome", None)))
         if isinstance(candidate, EffectCandidate):
             outcomes = candidate.outcomes or (None,)
             phase_mass = (
@@ -324,7 +325,9 @@ def discover_created_orfs(effect, *, policy=None):
                     "unavailable", ("paired_products_unavailable",), (), 0, None, None, context))
             else:
                 assessments.append(discover_created_orfs_in_products(
-                    outcome.baseline, outcome.mutant, variant=node.variant, policy=policy,
+                    outcome.baseline, outcome.mutant,
+                    variant=node.variant if node is not None else effect.variant,
+                    policy=policy,
                     hypothesis=outcome.hypothesis,
                     source_evidence=dict(
                         context,

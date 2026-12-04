@@ -6,7 +6,7 @@ translation evidence. Canonical ``effects()`` results are unchanged.
 
 from dataclasses import asdict, dataclass, field, fields, is_dataclass
 from hashlib import sha256
-from typing import TYPE_CHECKING, Mapping, Optional, Tuple
+from typing import TYPE_CHECKING, Any, Mapping, Optional, Tuple, cast
 
 from .effect_hypotheses import EffectHypothesis, RealizedTranscriptProduct
 from .effects.classify import classify_from_protein_diff
@@ -331,7 +331,10 @@ class ORFAnnotation:
 
     @property
     def orf_id(self):
-        return self.reference.orf_id if self.reference is not None else self.record.orf_id
+        if self.reference is not None:
+            return self.reference.orf_id
+        assert self.record is not None
+        return self.record.orf_id
 
     @property
     def data(self):
@@ -358,7 +361,7 @@ class ORFAnnotation:
         if self.unavailable_operations:
             result["unavailable_operations"] = dict(self.unavailable_operations)
         if self.reference is not None:
-            transcript = self.reference.transcript
+            transcript = cast(Any, self.reference.transcript)
             result.update(
                 reference=self.reference.to_dict(),
                 resolved_transcript=dict(id=transcript.id,
@@ -387,8 +390,9 @@ class ORFProductAnnotation:
 
     def to_dict(self):
         """Export this ORF product annotation as a JSON-compatible dictionary."""
-        result = dict(schema="varcode.orf_product.v1", model=(None if self.reference.record is None
-                                                            else self.reference.record.to_dict()),
+        record = self.reference.record
+        result = dict(schema="varcode.orf_product.v1", model=(None if record is None
+                                                            else cast(Any, record).to_dict()),
                       reference=self.reference.to_dict(), status=self.status)
         if self.product is None:
             result.update(reason=self.reason, cdna_sequence=self.cdna_sequence,

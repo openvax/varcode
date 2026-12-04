@@ -103,12 +103,11 @@ class SplicePlan:
     @property
     def probability(self):
         """Joint probability only when every selected option is calibrated."""
-        probabilities = [option.probability for _, option in self.choices]
-        if any(value is None for value in probabilities):
-            return None
         result = 1.0
-        for value in probabilities:
-            result *= value
+        for _, option in self.choices:
+            if option.probability is None:
+                return None
+            result *= option.probability
         return result
 
 
@@ -194,15 +193,22 @@ class RealizedTranscriptProduct:
         annotated start does not establish an alternative translated protein.
         """
         from .mutant_transcript import MutantTranscript
-        context = dict(
-            reference_transcript=self.transcript,
-            mutant_protein_sequence=(
-                None if self.start_codon_present is False else self.protein_sequence),
-            annotator_name="transcript_model",
-            evidence=dict(self.evidence))
+        mutant_protein = (
+            None if self.start_codon_present is False else self.protein_sequence)
+        evidence = dict(self.evidence)
         if self.cdna_sequence is not None:
-            return MutantTranscript.from_sequence(self.cdna_sequence, **context)
-        return MutantTranscript(reference_segments=(), **context)
+            return MutantTranscript.from_sequence(
+                self.cdna_sequence,
+                reference_transcript=self.transcript,
+                mutant_protein_sequence=mutant_protein,
+                annotator_name="transcript_model",
+                evidence=evidence)
+        return MutantTranscript(
+            reference_segments=(),
+            reference_transcript=self.transcript,
+            mutant_protein_sequence=mutant_protein,
+            annotator_name="transcript_model",
+            evidence=evidence)
 
     def local_protein(self, offset, flank=30):
         """Protein window around a change, or the full product if unknown."""
@@ -327,15 +333,15 @@ def merge_classified_outcomes(outcomes, protein_flank=30, cdna_flank=90):
                 and phase_probability is not None
                 else None)
         probability = (
-            sum(probabilities)
+            sum(value for value in probabilities if value is not None)
             if all(value is not None for value in probabilities) else None)
         # Several splice plans can describe the same phase assignment. Count
         # its mass once, rather than inflating it for each baseline choice.
-        phase_probabilities = dict(
+        phase_probabilities = list(dict(
             (_phase_identity(outcome.hypothesis.phase),
-             outcome.hypothesis.phase_probability) for outcome in group).values()
+             outcome.hypothesis.phase_probability) for outcome in group).values())
         phase_mass = (
-            sum(phase_probabilities)
+            sum(value for value in phase_probabilities if value is not None)
             if all(value is not None for value in phase_probabilities)
             else None)
         candidates.append(EffectCandidate(
