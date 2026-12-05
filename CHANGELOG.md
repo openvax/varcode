@@ -1,5 +1,11 @@
 # Change Log
 
+## v14.3.0
+
+- Clean break on pre-14 native JSON archive support:
+  - Remove all pre-14 legacy archive class aliases (`('varcode.germline', 'PhasePartition')`, `('varcode.germline', 'PhaseHypothesis')`, `('varcode.effects.effect_classes', <Name>)`, `HypothesisLimit`, `RealizedEffectCandidate`, `_EffectReference`, `_AssembledAllele`, `_ORFTranscript`, `varcode.uorf`, `_ReferenceGenome`, `_Feature`, `_ReferenceTranscript`, `_default_effect_sort_key`, and `orfdata.PinnedEnsemblGenome`) from `effect_serialization_classes()` and update its docstring accordingly.
+  - Remove legacy `HypothesisLimit` state normalization (`Unresolved.from_dict()` / `normalize_legacy_hypothesis_limit_state()`) and dead module-level archive alias bindings (`_AssembledAllele`, `_ORFTranscript`, `_ReferenceGenome`, `_Feature`, `_ReferenceTranscript`, `_default_effect_sort_key`).
+
 ## v14.2.4
 
 - Migrate static type checking from `mypy` to `ty` (`[tool.ty]` in `pyproject.toml`, `lint.sh`, and the `lint` dependency group) and expand coverage from the gradual 46-file subset to the entire `varcode` package plus `tests/typing/api_inputs.py`.

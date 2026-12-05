@@ -67,10 +67,6 @@ def default_effect_sort_key(effect: MutationEffect) -> int:
     return -effect_priority(effect)
 
 
-# Backwards-compatible alias for legacy serialized EffectCollection archives.
-_default_effect_sort_key = default_effect_sort_key
-
-
 class EffectCollection(Collection):
     """
     Collection of MutationEffect objects and helpers for grouping or filtering

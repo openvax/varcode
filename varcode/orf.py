@@ -6,7 +6,7 @@ translation evidence. Canonical ``effects()`` results are unchanged.
 
 from dataclasses import asdict, dataclass, field, fields, is_dataclass
 from hashlib import sha256
-from typing import TYPE_CHECKING, Any, Mapping, Optional, Tuple, cast
+from typing import TYPE_CHECKING, Any, Mapping, Optional, Tuple
 
 from .effect_hypotheses import EffectHypothesis, RealizedTranscriptProduct
 from .effects.classify import classify_from_protein_diff
@@ -122,10 +122,6 @@ class ORFTranscriptView:
 
     def __eq__(self, other):
         return isinstance(other, ORFTranscriptView) and self.id == other.id
-
-
-# Backwards-compatible alias for legacy serialized archives.
-_ORFTranscript = ORFTranscriptView
 
 
 def bind_orf_reference(record, transcript, genome_build, *, reference_context=None):
@@ -361,7 +357,7 @@ class ORFAnnotation:
         if self.unavailable_operations:
             result["unavailable_operations"] = dict(self.unavailable_operations)
         if self.reference is not None:
-            transcript = cast(Any, self.reference.transcript)
+            transcript: Any = self.reference.transcript
             result.update(
                 reference=self.reference.to_dict(),
                 resolved_transcript=dict(id=transcript.id,
@@ -390,9 +386,9 @@ class ORFProductAnnotation:
 
     def to_dict(self):
         """Export this ORF product annotation as a JSON-compatible dictionary."""
-        record = self.reference.record
+        record: Any = self.reference.record
         result = dict(schema="varcode.orf_product.v1", model=(None if record is None
-                                                            else cast(Any, record).to_dict()),
+                                                            else record.to_dict()),
                       reference=self.reference.to_dict(), status=self.status)
         if self.product is None:
             result.update(reason=self.reason, cdna_sequence=self.cdna_sequence,

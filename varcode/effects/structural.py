@@ -21,7 +21,7 @@ from dataclasses import replace
 
 from ..circular_origin import TranscriptFrame
 from ..protein_completeness import ProteinCompleteness, translated_completeness
-from ..mutant_transcript import AssembledAllele, TranscriptEdit, retained_cds_start
+from ..mutant_transcript import TranscriptEdit, retained_cds_start
 from ..structural_variant import affected_span
 from ..sv_allele_parser import breakend_sides
 from .classify import classify_from_protein_diff
@@ -81,9 +81,6 @@ from .transcript_helpers import (
     poly_a_completion,
     three_prime_utr_offset,
 )
-
-# Existing assembled-SV pickles use this legacy module path.
-_AssembledAllele = AssembledAllele
 
 
 def deletes_whole_transcript(variant, transcript):

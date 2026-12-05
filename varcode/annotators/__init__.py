@@ -13,7 +13,7 @@
 """One built-in default DNA annotator and explicit opt-in alternatives.
 
 ``dna`` (:class:`DNAEffectAnnotator`) is the default. ``transcript_model``
-retains the nested ``RealizedEffectCandidate`` graph, ``fast`` retains the
+retains paired ``EffectCandidate`` outcomes, ``fast`` retains the
 Varcode 10 compatibility implementation, and ``protein_diff`` is deprecated.
 Third parties register any object satisfying :class:`EffectAnnotator`; they
 need no capability list.
