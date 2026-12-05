@@ -638,7 +638,7 @@ class EffectCollection(Collection):
 
         return render_effect_collection_html(self)
 
-    def to_csv(
+    def to_csv(  # ty: ignore[incompatible-method-override]
             self,
             path: str | os.PathLike[str],
             include_header: bool = True,

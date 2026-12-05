@@ -787,7 +787,7 @@ class VariantCollection(Collection):
         return pd.DataFrame.from_records(
             rows, columns=self._DATAFRAME_COLUMNS + structural_columns + diagnostic_columns)
 
-    def to_csv(self, path, include_header=True):
+    def to_csv(self, path, include_header=True):  # ty: ignore[incompatible-method-override]
         """Write this collection to CSV.
 
         Parameters
