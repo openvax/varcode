@@ -168,6 +168,7 @@ if _TYPE_CHECKING:
         annotate_orf_product as annotate_orf_product,
         annotate_orf_rna_product as annotate_orf_rna_product,
         annotate_orf_variants as annotate_orf_variants,
+        bind_orf_reference as bind_orf_reference,
         load_orf_catalog as load_orf_catalog,
         predict_orf_effects as predict_orf_effects,
     )
@@ -381,6 +382,7 @@ _LAZY_EXPORTS: dict[str, tuple[str, str]] = {
     "annotate_orf_variants": (".orf", "annotate_orf_variants"),
     "annotate_orf_rna_product": (".orf", "annotate_orf_rna_product"),
     "annotate_orf_product": (".orf", "annotate_orf_product"),
+    "bind_orf_reference": (".orf", "bind_orf_reference"),
     "predict_orf_effects": (".orf", "predict_orf_effects"),
     "load_orf_catalog": (".orf", "load_orf_catalog"),
     "DiscoveredORF": (".orf_discovery", "DiscoveredORF"),
@@ -427,7 +429,7 @@ _LAZY_SUBMODULES: frozenset[str] = frozenset({
 __all__ = [
     "ORFAnnotation", "ORFOutcome", "ORFProduct", "ORFProductAnnotation",
     "annotate_orf_variants", "annotate_orf_rna_product", "annotate_orf_product",
-    "predict_orf_effects", "load_orf_catalog",
+    "bind_orf_reference", "predict_orf_effects", "load_orf_catalog",
     "__version__",
     "to_proteome",
     "Candidate", "CandidatePath", "get_effect_candidates",

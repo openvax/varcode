@@ -6,6 +6,7 @@ from pathlib import Path
 from types import NotImplementedType
 from typing import Any, assert_type
 
+from orfdata import ORFRecord, ReferenceORF
 from pyensembl import Transcript
 
 from varcode import (
@@ -23,7 +24,7 @@ from varcode import (
     GeneLike, Genotype, GermlineContext, InvalidContigError, MutationEffect, MutantTranscript,
     ORFAnnotation, SpanningDeletionRecord, TranscriptLike,
     Unresolved, Variant, VariantCollection, Zygosity,
-    annotate_transcript_with_context, combine_cis_snvs,
+    annotate_transcript_with_context, bind_orf_reference, combine_cis_snvs,
     effect_collection_from_json, effect_collection_from_serializable_repr,
     effect_collection_to_json, effect_from_json, effect_from_serializable_repr,
     effect_serialization_classes, effect_to_json,
@@ -372,3 +373,19 @@ def check_typed_traversal_and_protocols(
     loaded.for_sample(123)  # ty: ignore[invalid-argument-type]
     loaded[0].effect_on_transcript("not a transcript")  # ty: ignore[invalid-argument-type]
     effects.effect_expression("not a mapping")  # ty: ignore[invalid-argument-type]
+
+
+def check_bind_orf_reference(record: ORFRecord, transcript: Transcript) -> None:
+    bound = bind_orf_reference(record, transcript, "GRCh38")
+    assert_type(bound, ReferenceORF)
+    assert_type(
+        bind_orf_reference(
+            record,
+            transcript,
+            any_transcript=True,
+            allow_annotation_release_mismatch=False,
+        ),
+        ReferenceORF,
+    )
+    bind_orf_reference(record, transcript, 123)  # ty: ignore[invalid-argument-type]
+    bind_orf_reference(record, transcript, allow_annotation_release_mismatch="yes")  # ty: ignore[invalid-argument-type]
