@@ -18,7 +18,7 @@ from .nucleotides import complement, reverse_complement
 from .transcript_model import predict_transcript_model_effect
 
 if TYPE_CHECKING:
-    from orfdata import InitiationContext, ORFRecord, ReferenceORF
+    from orfdata import InitiationContext, ORFRecord, ReferenceContext, ReferenceORF
 
 
 def load_orf_catalog(*args, **kwargs):
@@ -124,12 +124,88 @@ class ORFTranscriptView:
         return isinstance(other, ORFTranscriptView) and self.id == other.id
 
 
-def bind_orf_reference(record, transcript, genome_build, *, reference_context=None):
-    """Bind an ``ORFRecord`` to ``transcript`` after checking ``genome_build``."""
-    if genome_build != record.genome_build:
+def bind_orf_reference(
+    record: "ORFRecord",
+    transcript: Any,
+    genome_build: Optional[str] = None,
+    *,
+    reference_context: Optional["ReferenceContext"] = None,
+    any_transcript: bool = False,
+    allow_annotation_release_mismatch: bool = True,
+) -> "ReferenceORF":
+    """Bind an ``ORFRecord`` to ``transcript`` after checking reference compatibility.
+
+    When ``record`` carries a pinned ``reference_context`` from another
+    annotation release of the same genome assembly (for example, an Ensembl
+    107 GRCh38 catalogue record bound against an Ensembl 115 GRCh38
+    transcript) and ``allow_annotation_release_mismatch`` is ``True``, binding
+    relaxes the pinned annotation-release and transcript-version checks while
+    still requiring a matching base transcript identifier (unless
+    ``any_transcript=True``), the same assembly/species/strain/taxon, the
+    exact spliced coding exon path, and the exact translated protein sequence.
+
+    Parameters
+    ----------
+    record : orfdata.ORFRecord
+        Reference ORF catalogue record to bind.
+    transcript : TranscriptLike
+        Parent reference transcript carrying the ORF.
+    genome_build : str or None, optional
+        Expected genome assembly name (e.g. ``"GRCh38"``). When supplied, it
+        must match ``record.genome_build``.
+    reference_context : orfdata.ReferenceContext or None, optional
+        Explicit reference context for ``transcript`` when its genome lacks
+        complete annotation metadata.
+    any_transcript : bool, default False
+        If ``True``, allow binding to any transcript carrying the exact
+        spliced coding path and protein sequence, even if its identifier does
+        not match ``record.transcript_id``.
+    allow_annotation_release_mismatch : bool, default True
+        If ``True``, allow cross-release same-assembly placement (matching
+        ``orfdata.extra_orfs``) when ``record.reference_context`` pins a
+        different annotation release of the same assembly.
+
+    Returns
+    -------
+    orfdata.ReferenceORF
+        Validated reference ORF bound to ``transcript``.
+
+    Raises
+    ------
+    ValueError
+        If the assembly, species, taxon, strain, transcript identity, splice
+        path, coding sequence, or translated protein disagrees.
+    """
+    if genome_build is not None and genome_build != record.genome_build:
         raise ValueError("ORF assembly mismatch")
-    from orfdata import ReferenceORF
-    return ReferenceORF(record, transcript, context=reference_context)
+    from orfdata import ReferenceContext, ReferenceORF
+    from orfdata.model import match_transcript_id, same_annotation, same_assembly
+
+    resolved_context = ReferenceContext.from_genome(
+        transcript.genome, context=reference_context
+    )
+    pinned = getattr(record, "reference_context", None)
+    cross_release = (
+        allow_annotation_release_mismatch
+        and pinned is not None
+        and not same_annotation(pinned, resolved_context)
+        and same_assembly(pinned, resolved_context)
+    )
+    if cross_release:
+        if not any_transcript and match_transcript_id(record.transcript_id, transcript) is None:
+            raise ValueError("ORF transcript identity mismatch")
+        return ReferenceORF(
+            record,
+            transcript,
+            context=reference_context,
+            any_transcript=True,
+        )
+    return ReferenceORF(
+        record,
+        transcript,
+        context=reference_context,
+        any_transcript=any_transcript,
+    )
 
 
 def _reference_provider(view, fallback=None):
@@ -566,7 +642,7 @@ def annotate_bound_orf_variants(
         germline_variants=(), phase_resolver=None,
         sequence_provider=None, max_hypotheses=64,
         homozygous_germline=(), metadata=None, reference=None,
-        reference_context=None):
+        reference_context=None, allow_annotation_release_mismatch=True):
     """Annotate one known-cis group against a validated reference ORF frame.
 
     Parameters
@@ -608,8 +684,11 @@ def annotate_bound_orf_variants(
         raise ValueError("At least one variant is required")
     if reference is not None and reference_context is not None and reference.context.key != reference_context.key:
         raise ValueError("Bound ORF and explicit reference context disagree")
-    view = ORFTranscriptView(bind_orf_reference(record, transcript, genome_build,
-                              reference_context=reference_context) if reference is None else reference)
+    view = ORFTranscriptView(bind_orf_reference(
+        record, transcript, genome_build,
+        reference_context=reference_context,
+        allow_annotation_release_mismatch=allow_annotation_release_mismatch,
+    ) if reference is None else reference)
     germline_variants = tuple(germline_variants)
     for variant in (*variants, *germline_variants):
         if variant.reference_name != genome_build:

@@ -10,6 +10,7 @@ EffectCollection containing additional ORF consequences.
 | Task | Entry point | Result |
 |---|---|---|
 | Load reference records | `load_orf_catalog(...)` | ORFdata catalogue |
+| Bind a catalogue record to a transcript | `bind_orf_reference(record, transcript, ...)` | Bound ReferenceORF |
 | Annotate a validated reference ORF | `annotate_orf_variants(variants, reference)` | ORFAnnotation |
 | Annotate overlapping catalogue records | `predict_orf_effects(variants, ...)` | Tuple of ORFAnnotation objects |
 | Compare a mapped observed RNA product | `annotate_orf_rna_product(reference, product)` | ORFProductAnnotation |
@@ -25,6 +26,8 @@ reference context; a protein string alone cannot supply that mapping.
 ## Annotation functions
 
 ::: varcode.load_orf_catalog
+
+::: varcode.bind_orf_reference
 
 ::: varcode.annotate_orf_variants
 

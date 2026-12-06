@@ -482,3 +482,95 @@ def test_placements_follow_the_annotation_however_it_is_wrapped(native):
     # An array is never compared to "all"; an array of bound ORFs is a collection, as before.
     effects = variant.effects(extra_orfs=np.array([reference, reference], dtype=object))
     assert {a.orf_id for a in effects.orf_annotations} == {"c7riboseqorf56"}
+
+
+def test_cross_release_same_assembly_catalog_binding(native):
+    """Records pinned to another annotation release of the same assembly bind cleanly (isovar#781)."""
+    from varcode import bind_orf_reference, predict_orf_effects
+
+    variant, reference, catalog = native
+    transcript = reference.transcript
+    base_record = reference.record
+    pinned_other_release = orfdata.ReferenceContext(
+        9606, "homo_sapiens", "GRCh38", "ensembl", "107"
+    )
+
+    # 1. Same assembly, different Ensembl release (107 -> 95), exact transcript ID
+    cross_record = replace(base_record, reference_context=pinned_other_release)
+    bound = bind_orf_reference(cross_record, transcript, "GRCh38")
+    assert bound.orf_id == base_record.orf_id
+    assert bound.transcript is transcript
+    assert bound.context.annotation_version == "95"
+
+    # Also works through Variant.effects(extra_orfs=catalog) and predict_orf_effects()
+    cross_catalog = orfdata.ORFCatalog([cross_record], catalog.metadata)
+    effects = variant.effects(extra_orfs=cross_catalog)
+    extra = [e for e in effects if e.orf is not None]
+    assert len(extra) == 1 and extra[0].short_description == "p.P2A"
+    annotations = predict_orf_effects(variant, catalog=cross_catalog)
+    assert len(annotations) == 1 and annotations[0].reference is not None
+
+    # 2. Same assembly, different Ensembl release, bumped transcript version suffix
+    # (e.g. ENST...2 in Ensembl 107 -> ENST...3 in Ensembl 115, as in TBC1D22A-DT)
+    bumped_record = replace(
+        cross_record,
+        transcript_id="%s.999" % transcript.id,
+    )
+    bumped_bound = bind_orf_reference(bumped_record, transcript)
+    assert bumped_bound.orf_id == base_record.orf_id
+    assert not bumped_bound.on_source_transcript
+    bumped_effects = variant.effects(
+        extra_orfs=orfdata.ORFCatalog([bumped_record], catalog.metadata)
+    )
+    assert any(e.orf is not None and e.short_description == "p.P2A" for e in bumped_effects)
+
+    # 3. Opt-out: allow_annotation_release_mismatch=False enforces strict pinned release
+    with pytest.raises(ValueError, match="reference context mismatch"):
+        bind_orf_reference(
+            cross_record,
+            transcript,
+            "GRCh38",
+            allow_annotation_release_mismatch=False,
+        )
+    strict_ann, = predict_orf_effects(
+        variant,
+        catalog=cross_catalog,
+        allow_annotation_release_mismatch=False,
+    )
+    assert strict_ann.reference is None
+    assert "reference context mismatch" in (strict_ann.unresolved_reason or "")
+
+    # 4. Unrelated transcript ID is still rejected unless any_transcript=True
+    wrong_id_record = replace(cross_record, transcript_id="ENST00000000000.1")
+    with pytest.raises(ValueError, match="transcript identity mismatch"):
+        bind_orf_reference(wrong_id_record, transcript, "GRCh38")
+    assert bind_orf_reference(wrong_id_record, transcript, "GRCh38", any_transcript=True).orf_id == base_record.orf_id
+
+    # 5. Conflicting assembly_accession, strain, or protein sequence still fails strictly
+    wrong_accession = replace(
+        base_record,
+        reference_context=orfdata.ReferenceContext(
+            9606, "homo_sapiens", "GRCh38", "ensembl", "107",
+            assembly_accession="GCA_000001405.15",
+        ),
+    )
+    with pytest.raises(ValueError, match="reference context mismatch"):
+        bind_orf_reference(wrong_accession, transcript, "GRCh38")
+
+    wrong_strain = replace(
+        base_record,
+        reference_context=orfdata.ReferenceContext(
+            9606, "homo_sapiens", "GRCh38", "ensembl", "107",
+            strain="other_strain",
+        ),
+    )
+    with pytest.raises(ValueError, match="reference context mismatch"):
+        bind_orf_reference(wrong_strain, transcript, "GRCh38")
+
+    wrong_protein = replace(
+        cross_record,
+        protein_sequence="A" * len(cross_record.protein_sequence),
+        peptides=(),
+    )
+    with pytest.raises(ValueError, match="protein/stop mismatch"):
+        bind_orf_reference(wrong_protein, transcript, "GRCh38")

@@ -1,5 +1,11 @@
 # Change Log
 
+## v14.4.0
+
+- Support cross-release same-assembly `orfdata` catalogue binding in `bind_orf_reference()`, `predict_orf_effects()`, and `Variant.effects(extra_orfs=catalog)` (matching `orfdata.extra_orfs`, unblocking `openvax/isovar#781`):
+  - When an `ORFRecord` carries a pinned `reference_context` from another annotation release of the same assembly (e.g. an Ensembl 107 GRCh38 optional catalogue bound against an Ensembl 115 GRCh38 transcript), `bind_orf_reference()` relaxes the pinned annotation-release and transcript-version checks while still requiring a matching base transcript ID (unless `any_transcript=True`), the same assembly/species/strain/taxon, the exact spliced coding exon path, and the exact translated protein sequence.
+  - Export `bind_orf_reference` from the top-level `varcode` package and add optional `any_transcript` and `allow_annotation_release_mismatch` parameters (`genome_build` is now optional).
+
 ## v14.3.0
 
 - Clean break on pre-14 native JSON archive support:
