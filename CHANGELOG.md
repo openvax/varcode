@@ -1,5 +1,14 @@
 # Change Log
 
+## v14.5.0
+
+- Fix `transcript_model` (and default `dna` annotator) crashing with `ValueError` / `KeyError` when a somatic variant overlaps a cis germline edit at the same site or within a cis germline deletion (#830):
+  - Surface an explicit `Unresolved(mechanism="germline_composition")` outcome (carrying `reference_effect` for severity ranking and serialization) on conflicting cis phase hypotheses instead of raising, while preserving normal resolved trans candidates, `germline_phase_state`, and `germline_variants_in_window`.
+  - Keep genuine `ReferenceMismatchError` on untouched reference bases (and conflicting somatic-vs-somatic edits) raising as before; fix `GenomicLayout._apply_point_image()` so somatic deletions spanning a smaller cis germline deletion raise a layout composition conflict rather than a spurious `ReferenceMismatchError`.
+- Add member-aware per-variant lookup on `EffectCollection` for collapsed cis-haplotype effects (#832):
+  - Add `EffectCollection.effects_for_variant(variant, *, include_haplotype_members=True)` matching both `effect.variant` and `effect.variants` via normalized coordinates/alleles.
+  - Add optional `include_haplotype_members: bool = False` keyword parameter to `EffectCollection.groupby_variant()` and `EffectCollection.top_priority_effect_per_variant()`.
+
 ## v14.4.1
 
 - Treat overlapping / split multi-allelic germline variants at the same locus as physically mutually exclusive during phase partitioning and hypothesis enumeration so they are never placed together in `PhaseHypothesis.cis` and no longer raise `KeyError` / `ValueError` in `GenomicLayout` (#829):

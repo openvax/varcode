@@ -476,18 +476,33 @@ class GenomicLayout:
 
         low, high, strand = self._span_offsets(contig, start, end)
         if validate_reference:
+            sliced = self.slice(low, high)
             try:
-                existing = self.slice(low, high).materialize()
+                existing = sliced.materialize()
             except SequenceUnavailable:
                 # Tier 0 can still realize the coordinate edit; it simply
                 # cannot validate an intronic reference allele without FASTA.
                 existing = None
-            if existing is not None:
+            if existing is None:
+                if (
+                    high - low != len(ref)
+                    or any(segment.origin_kind not in ("reference", "duplicated")
+                           for segment in sliced.segments)
+                ):
+                    raise ValueError(
+                        "Reference span %s:%d-%d overlaps an existing layout edit" % (
+                            contig,
+                            variant.trimmed_base1_start,
+                            variant.trimmed_base1_end))
+            else:
                 expected = (
                     ref if strand == "+" else reverse_complement(ref))
                 if existing.upper() != expected:
-                    if all(segment.origin_kind in ("reference", "duplicated")
-                           for segment in self.slice(low, high).segments):
+                    if (
+                        len(existing) == len(expected)
+                        and all(segment.origin_kind in ("reference", "duplicated")
+                                for segment in sliced.segments)
+                    ):
                         from .errors import ReferenceMismatchError
                         forward = existing if strand == "+" else reverse_complement(existing)
                         raise ReferenceMismatchError(

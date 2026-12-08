@@ -330,10 +330,15 @@ def check_typed_traversal_and_protocols(
     assert_type(custom_vc.groupby_gene_name(), dict[str, _CustomVariantCollection])
     assert_type(custom_ec.drop_silent_and_noncoding(), _CustomEffectCollection)
     assert_type(custom_ec.groupby_gene_id(), dict[str | None, _CustomEffectCollection])
+    assert_type(custom_ec.effects_for_variant(loaded[0]), _CustomEffectCollection)
+    assert_type(custom_ec.groupby_variant(include_haplotype_members=True), dict[Variant, _CustomEffectCollection])
 
     # End-to-end typed load_vcf -> VariantCollection -> effects -> EffectCollection traversal
     effects = loaded.effects()
+    assert_type(effects.effects_for_variant(loaded[0]), EffectCollection)
+    assert_type(effects.effects_for_variant(loaded[0], include_haplotype_members=False), EffectCollection)
     assert_type(effects.groupby_variant(), dict[Variant, EffectCollection])
+    assert_type(effects.groupby_variant(include_haplotype_members=True), dict[Variant, EffectCollection])
     assert_type(effects.groupby_transcript(), dict[TranscriptLike | None, EffectCollection])
     assert_type(effects.groupby_transcript_id(), dict[str | None, EffectCollection])
     assert_type(effects.groupby_transcript_name(), dict[str | None, EffectCollection])
@@ -342,6 +347,10 @@ def check_typed_traversal_and_protocols(
     assert_type(effects.groupby_gene_name(), dict[str | None, EffectCollection])
     assert_type(effects.gene_counts(), dict[str | None, int])
     assert_type(effects.top_priority_effect_per_variant(), OrderedDict[Variant, MutationEffect])
+    assert_type(
+        effects.top_priority_effect_per_variant(include_haplotype_members=True),
+        OrderedDict[Variant, MutationEffect],
+    )
     assert_type(effects.top_priority_effect_per_transcript_id(), OrderedDict[str | None, MutationEffect])
     assert_type(effects.top_priority_effect_per_gene_id(), OrderedDict[str | None, MutationEffect])
     assert_type(effects.effect_expression({"ENST1": 1.5}), OrderedDict[MutationEffect, float])
@@ -373,6 +382,10 @@ def check_typed_traversal_and_protocols(
     loaded.for_sample(123)  # ty: ignore[invalid-argument-type]
     loaded[0].effect_on_transcript("not a transcript")  # ty: ignore[invalid-argument-type]
     effects.effect_expression("not a mapping")  # ty: ignore[invalid-argument-type]
+    effects.effects_for_variant("not a variant")  # ty: ignore[invalid-argument-type]
+    effects.effects_for_variant(loaded[0], include_haplotype_members="yes")  # ty: ignore[invalid-argument-type]
+    effects.groupby_variant(include_haplotype_members="yes")  # ty: ignore[invalid-argument-type]
+    effects.top_priority_effect_per_variant(include_haplotype_members="yes")  # ty: ignore[invalid-argument-type]
 
 
 def check_bind_orf_reference(record: ORFRecord, transcript: Transcript) -> None:

@@ -47,10 +47,30 @@ from .effect_ordering import (
 if TYPE_CHECKING:
     from ..orf import ORFAnnotation
     from ..protocols import GeneLike, TranscriptLike
+    from ..structural_variant import StructuralVariant
     from ..variant import Variant
     from .effect_classes import MutationEffect
 
 _Key = TypeVar("_Key")
+
+
+def _variant_key(variant: object) -> tuple[object, ...]:
+    """Normalized coordinate/allele identity key for matching equivalent variants."""
+    contig = getattr(variant, "contig", None)
+    start = getattr(variant, "start", None)
+    if contig is None or start is None:
+        return (variant,)
+    end = getattr(variant, "end", None)
+    return (
+        str(contig),
+        int(start),
+        int(end) if end is not None else None,
+        getattr(variant, "ref", None),
+        getattr(variant, "alt", None),
+        getattr(variant, "sv_type", None),
+        getattr(variant, "mate_contig", None),
+        getattr(variant, "mate_start", None),
+    )
 
 
 def _effect_genome(effect):
@@ -193,8 +213,98 @@ class EffectCollection(Collection):
                 "annotated_at": self.annotated_at,
             })
 
-    def groupby_variant(self) -> dict[Variant, Self]:
-        return self.groupby(key_fn=lambda effect: effect.variant)
+    def effects_for_variant(
+            self,
+            variant: Variant | StructuralVariant,
+            *,
+            include_haplotype_members: bool = True,
+    ) -> Self:
+        """Select every effect covering ``variant``.
+
+        Matches by normalized coordinates and alleles so distinct equivalent
+        :class:`~varcode.Variant` instances match reliably.
+
+        Parameters
+        ----------
+        variant : Variant or StructuralVariant
+            Target variant to look up.
+        include_haplotype_members : bool, default True
+            When ``True`` (default), match both ``effect.variant`` and any
+            constituent member in ``effect.variants`` (for example, non-first
+            members of a joint cis-haplotype effect after
+            ``collapse_cis=True``). When ``False``, match only
+            ``effect.variant``.
+
+        Returns
+        -------
+        EffectCollection
+            New collection preserving annotator provenance, sort order, and
+            subclass type. Empty when no effect matches ``variant``.
+        """
+        target_key = _variant_key(variant)
+        matched = []
+        for effect in self:
+            if _variant_key(effect.variant) == target_key:
+                matched.append(effect)
+                continue
+            if include_haplotype_members:
+                members = getattr(effect, "variants", ()) or ()
+                if any(_variant_key(member) == target_key for member in members):
+                    matched.append(effect)
+        return self.clone_with_new_elements(matched)
+
+    def groupby_variant(
+            self,
+            *,
+            include_haplotype_members: bool = False,
+    ) -> dict[Variant, Self]:
+        """Group effects by variant.
+
+        Parameters
+        ----------
+        include_haplotype_members : bool, default False
+            When ``False`` (default), each effect is grouped strictly under
+            ``effect.variant``. When ``True``, joint cis-haplotype effects
+            carrying multiple entries in ``effect.variants`` are indexed under
+            every unique constituent member variant (deduplicated per effect
+            by normalized coordinates/alleles), preserving collection order
+            and annotator provenance on every bucket.
+
+        Returns
+        -------
+        dict of Variant to EffectCollection
+            Mapping from each variant key to a cloned collection of matching
+            effects. Empty collection returns ``{}``.
+        """
+        if not include_haplotype_members:
+            return self.groupby(key_fn=lambda effect: effect.variant)
+
+        canonical_variants: dict[tuple[object, ...], Variant] = {}
+        grouped: dict[tuple[object, ...], list[MutationEffect]] = {}
+        for effect in self:
+            raw_members = getattr(effect, "variants", ()) or ()
+            if raw_members:
+                members = (
+                    (*raw_members, effect.variant)
+                    if effect.variant is not None
+                    else raw_members
+                )
+            else:
+                members = (effect.variant,)
+            seen_for_effect: set[tuple[object, ...]] = set()
+            for member in members:
+                key = _variant_key(member)
+                if key in seen_for_effect:
+                    continue
+                seen_for_effect.add(key)
+                if key not in canonical_variants:
+                    canonical_variants[key] = member
+                    grouped[key] = []
+                grouped[key].append(effect)
+        return {
+            canonical_variants[key]: self.clone_with_new_elements(effects)
+            for key, effects in grouped.items()
+        }
 
     @property
     def orf_annotations(self) -> tuple[ORFAnnotation, ...]:
@@ -344,23 +454,6 @@ class EffectCollection(Collection):
             New collection preserving annotator provenance and sort order.
             Idempotent across repeated calls.
         """
-        def _variant_key(variant: object) -> tuple[object, ...]:
-            contig = getattr(variant, "contig", None)
-            start = getattr(variant, "start", None)
-            if contig is None or start is None:
-                return (variant,)
-            end = getattr(variant, "end", None)
-            return (
-                str(contig),
-                int(start),
-                int(end) if end is not None else None,
-                getattr(variant, "ref", None),
-                getattr(variant, "alt", None),
-                getattr(variant, "sv_type", None),
-                getattr(variant, "mate_contig", None),
-                getattr(variant, "mate_start", None),
-            )
-
         def _placement_key(effect: MutationEffect) -> tuple[str | None, str | None]:
             orf_ann = getattr(effect, "orf_annotation", None)
             orf_id = getattr(orf_ann, "orf_id", None) if orf_ann is not None else None
@@ -436,12 +529,26 @@ class EffectCollection(Collection):
         """
         return top_priority_effect(self.elements)
 
-    def top_priority_effect_per_variant(self) -> OrderedDict[Variant, MutationEffect]:
-        """Highest priority effect for each unique variant"""
+    def top_priority_effect_per_variant(
+            self,
+            *,
+            include_haplotype_members: bool = False,
+    ) -> OrderedDict[Variant, MutationEffect]:
+        """Highest priority effect for each unique variant.
+
+        Parameters
+        ----------
+        include_haplotype_members : bool, default False
+            Forwarded to :meth:`groupby_variant`. When ``True``, every
+            constituent member in ``effect.variants`` on a joint cis-haplotype
+            effect receives an entry in the returned mapping.
+        """
         return OrderedDict(
             (variant, top_priority_effect(variant_effects))
             for (variant, variant_effects)
-            in self.groupby_variant().items())
+            in self.groupby_variant(
+                include_haplotype_members=include_haplotype_members
+            ).items())
 
     def top_priority_effect_per_transcript_id(self) -> OrderedDict[str | None, MutationEffect]:
         """Highest priority effect for each unique transcript ID"""
