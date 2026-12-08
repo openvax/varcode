@@ -4,4 +4,3 @@ pandas>=3.0.0,<4.0.0
 pyensembl>=2.36.0
 orfdata>=0.63.4,<1
 serializable>=1.1.0
-sercol>=1.0.3

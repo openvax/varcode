@@ -1,5 +1,11 @@
 # Change Log
 
+## v14.6.0
+
+- Move the `Collection` base class into `varcode.collection` as a typed `Generic[_T]` base class and drop the external `sercol` dependency (`openvax/sercol#24`):
+  - `VariantCollection(Collection[Variant])` and `EffectCollection(Collection["MutationEffect"])` inherit typed `__iter__`, `__getitem__`, `filter`, `groupby`, `multi_groupby`, `filter_above_threshold`, `filter_any_above_threshold`, `source`/`path`, `short_string`/`to_string`, `to_json`, and dunder methods directly without redundant forwarding wrappers or `ty` ignore comments.
+  - Preserve `sort_key=False` (unsorted order) across `EffectCollection.clone_with_new_elements()`, `filter()`, and `groupby()`.
+
 ## v14.5.0
 
 - Fix `transcript_model` (and default `dna` annotator) crashing with `ValueError` / `KeyError` when a somatic variant overlaps a cis germline edit at the same site or within a cis germline deletion (#830):

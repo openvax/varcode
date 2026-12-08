@@ -54,7 +54,7 @@ def test_variant_collection_subclass_and_metadata_preservation():
     assert isinstance(vc.difference(VariantCollection([v2])), _TaggedVariantCollection)
     assert isinstance(vc.clone_without_ucsc_data(), _TaggedVariantCollection)
 
-    # Slicing preserves Sercol's underlying tuple/sequence return rather than
+    # Slicing preserves Collection's underlying sequence return rather than
     # silently wrapping into a collection.
     sliced = vc[:1]
     assert not isinstance(sliced, VariantCollection)

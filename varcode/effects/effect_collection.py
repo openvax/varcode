@@ -15,12 +15,13 @@
 from __future__ import annotations
 
 from collections import OrderedDict
-from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from collections.abc import Iterable, Mapping
 import os
-from typing import TYPE_CHECKING, Literal, Self, TypeVar, overload
+from typing import TYPE_CHECKING, Literal, Self
 
 import pandas as pd
-from sercol import Collection
+
+from ..collection import Collection
 
 from ..csv_helpers import (
     CONTIG_COLUMN_ALIASES,
@@ -50,8 +51,6 @@ if TYPE_CHECKING:
     from ..structural_variant import StructuralVariant
     from ..variant import Variant
     from .effect_classes import MutationEffect
-
-_Key = TypeVar("_Key")
 
 
 def _variant_key(variant: object) -> tuple[object, ...]:
@@ -87,7 +86,7 @@ def default_effect_sort_key(effect: MutationEffect) -> int:
     return -effect_priority(effect)
 
 
-class EffectCollection(Collection):
+class EffectCollection(Collection["MutationEffect"]):
     """
     Collection of MutationEffect objects and helpers for grouping or filtering
     them.
@@ -165,27 +164,6 @@ class EffectCollection(Collection):
             annotator_version=self.annotator_version,
             annotated_at=self.annotated_at)
 
-    def __iter__(self) -> Iterator[MutationEffect]:
-        return super().__iter__()
-
-    @overload
-    def __getitem__(self, idx: int) -> MutationEffect: ...
-
-    @overload
-    def __getitem__(self, idx: slice) -> Sequence[MutationEffect]: ...
-
-    def __getitem__(self, idx: int | slice) -> MutationEffect | Sequence[MutationEffect]:
-        """Index an effect or slice the underlying sequence (not a collection)."""
-        return super().__getitem__(idx)
-
-    def filter(self, filter_fn: Callable[[MutationEffect], bool]) -> Self:
-        """Select effects while retaining collection type and provenance."""
-        return super().filter(filter_fn)
-
-    def groupby(self, key_fn: Callable[[MutationEffect], _Key]) -> dict[_Key, Self]:
-        """Group effects into collections retaining their native metadata."""
-        return super().groupby(key_fn)
-
     @classmethod
     def from_json(cls, json_string: str | bytes) -> Self:
         """Decode an archived :class:`EffectCollection` using the finite reviewed class allowlist."""
@@ -198,20 +176,17 @@ class EffectCollection(Collection):
                 f"got {type(result).__name__}")
         return result
 
-    def clone_with_new_elements(self, new_elements: Iterable[MutationEffect]) -> Self:  # ty: ignore[incompatible-method-override]
-        # Forward annotator provenance explicitly — sercol's base
-        # clone_with_new_elements only carries distinct/sort_key/sources,
-        # so without this the cloned collection would silently lose
-        # its #271 provenance metadata.
-        return Collection.clone_with_new_elements(
-            self,
+    def clone_with_new_elements(self, new_elements: Iterable[MutationEffect]) -> Self:
+        """Create another EffectCollection of the same class with preserved provenance."""
+        return self.__class__(
             new_elements,
-            rename_dict={"elements": "effects"},
-            extra_kwargs={
-                "annotator": self.annotator,
-                "annotator_version": self.annotator_version,
-                "annotated_at": self.annotated_at,
-            })
+            distinct=self.distinct,
+            sort_key=False if self.sort_key is None else self.sort_key,
+            sources=self.sources,
+            annotator=self.annotator,
+            annotator_version=self.annotator_version,
+            annotated_at=self.annotated_at,
+        )
 
     def effects_for_variant(
             self,
@@ -745,7 +720,7 @@ class EffectCollection(Collection):
 
         return render_effect_collection_html(self)
 
-    def to_csv(  # ty: ignore[incompatible-method-override]
+    def to_csv(
             self,
             path: str | os.PathLike[str],
             include_header: bool = True,
