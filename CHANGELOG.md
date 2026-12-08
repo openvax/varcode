@@ -1,5 +1,11 @@
 # Change Log
 
+## v14.4.1
+
+- Treat overlapping / split multi-allelic germline variants at the same locus as physically mutually exclusive during phase partitioning and hypothesis enumeration so they are never placed together in `PhaseHypothesis.cis` and no longer raise `KeyError` / `ValueError` in `GenomicLayout` (#829):
+  - Bipartite overlap components (including every diploid split multi-allelic pair such as deletion + SNV at the same position, or deletion overlapping downstream SNVs) are linked in trans in `partition_germline_by_phase()`, keeping them as a single mutually exclusive phase block and propagating phase when a `phase_resolver` places one allele.
+  - Non-bipartite components (3+ mutually overlapping alleles), directly constructed `PhasePartition` instances, conflicting `homozygous` calls, and heteroplasmic hemizygous (`chrM`/`chrY`) alleles are pruned to conflict-free `cis` hypotheses rather than crashing layout application.
+
 ## v14.4.0
 
 - Support cross-release same-assembly `orfdata` catalogue binding in `bind_orf_reference()`, `predict_orf_effects()`, and `Variant.effects(extra_orfs=catalog)` (matching `orfdata.extra_orfs`, unblocking `openvax/isovar#781`):
