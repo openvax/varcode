@@ -32,6 +32,13 @@ from .germline import (
     default_germline_window,
     detect_germline_overlap,
 )
+from .germline_conflicts import (
+    bipartite_conflict_edges,
+    conflict_adjacency,
+    count_valid_phase_hypotheses,
+    enumerate_valid_cis_sets,
+    has_cis_conflict,
+)
 from .phasing import query_in_cis
 
 logger = logging.getLogger(__name__)
@@ -99,8 +106,11 @@ class PhasePartition(DataclassSerializable):
 
     @property
     def hypothesis_count(self) -> int:
-        """One hypothesis per assignment of each block to a haplotype."""
-        return 2 ** len(self.blocks)
+        """Number of physically valid phase hypotheses across :attr:`blocks`."""
+        blocks = self.blocks
+        if not blocks or not has_cis_conflict(self.germline):
+            return 2 ** len(blocks)
+        return count_valid_phase_hypotheses(self.cis, blocks)
 
     def hypotheses(
             self, max_hypotheses: int = DEFAULT_MAX_PHASE_HYPOTHESES,
@@ -109,10 +119,11 @@ class PhasePartition(DataclassSerializable):
 
         Known phase gives one hypothesis (``phase_state`` ``"phased"``,
         or ``"implicit"`` on hemizygous contigs). Otherwise there is one
-        ``"unknown"`` hypothesis per assignment of the :attr:`blocks`.
-        Haplotype labels depend only on the cis set: ``"A"`` when every
-        germline variant is cis, ``"B"`` when none is, otherwise
-        ``"A_mixed_<mask>"`` over :attr:`germline`.
+        ``"unknown"`` hypothesis per physically valid assignment of
+        :attr:`blocks` (overlapping/multi-allelic germline variants are never
+        placed together in ``cis``). Haplotype labels depend only on the cis
+        set: ``"A"`` when every germline variant is cis, ``"B"`` when none is,
+        otherwise ``"A_mixed_<mask>"`` over :attr:`germline`.
 
         Raises
         ------
@@ -124,13 +135,17 @@ class PhasePartition(DataclassSerializable):
         if not blocks:
             return (self._hypothesis(
                 self.cis, "implicit" if self.implicit else "phased"),)
-        if self.hypothesis_count > max_hypotheses:
-            raise HypothesisLimitError(max_hypotheses)
+        if not has_cis_conflict(self.germline):
+            if self.hypothesis_count > max_hypotheses:
+                raise HypothesisLimitError(max_hypotheses)
+            return tuple(
+                self._hypothesis(self.cis + tuple(
+                    v for i, (one, other) in enumerate(blocks)
+                    for v in (one if mask >> i & 1 else other)), "unknown")
+                for mask in range(self.hypothesis_count))
         return tuple(
-            self._hypothesis(self.cis + tuple(
-                v for i, (one, other) in enumerate(blocks)
-                for v in (one if mask >> i & 1 else other)), "unknown")
-            for mask in range(self.hypothesis_count))
+            self._hypothesis(cis, "unknown")
+            for cis in enumerate_valid_cis_sets(self.cis, blocks, max_hypotheses))
 
     def _hypothesis(self, cis, phase_state):
         in_cis = [v in cis for v in self.germline]
@@ -169,28 +184,85 @@ def partition_germline_by_phase(
     """
     germline = tuple(germline_variants)
     homozygous = tuple(homozygous)
-    if str(somatic_variant.contig).lstrip("chr").upper() in ("M", "MT", "Y"):
+    germline_adj = conflict_adjacency(germline)
+    is_hemizygous = str(somatic_variant.contig).lstrip("chr").upper() in ("M", "MT", "Y")
+    if is_hemizygous and not any(germline_adj):
         return PhasePartition(germline=germline, cis=germline, implicit=True)
-    rest = [g for g in germline if g not in homozygous]
+    if is_hemizygous:
+        fixed_cis = tuple(
+            g for idx, g in enumerate(germline) if not germline_adj[idx]
+        )
+    else:
+        conflicting_hom = [
+            g for idx, g in enumerate(germline)
+            if g in homozygous and germline_adj[idx]
+        ]
+        if conflicting_hom:
+            logger.warning(
+                "Conflicting overlapping germline variants marked homozygous "
+                "(%s); treating them as mutually exclusive alternatives",
+                conflicting_hom,
+            )
+        fixed_cis = tuple(
+            g for idx, g in enumerate(germline)
+            if g in homozygous and not germline_adj[idx]
+        )
+    rest = [g for g in germline if g not in fixed_cis]
     # Union-find over the somatic variant (node 0), ``rest``, and any
     # additional cis-group members. Parity is 0 for the same haplotype
     # as the parent node and 1 for the other one.
     nodes = [somatic_variant] + rest
+    rest_count = len(rest)
+    rest_adj = conflict_adjacency(rest)
     cis_variants = tuple(cis_variants)
     for variant in cis_variants:
-        if not detect_germline_overlap(variant, nodes + list(homozygous)):
+        if not detect_germline_overlap(variant, nodes + list(fixed_cis)):
             nodes.append(variant)
     parent = list(range(len(nodes)))
     parity = [0] * len(nodes)
-    for i, variant in enumerate(nodes):
-        if detect_germline_overlap(variant, cis_variants):
-            parent[i] = 0
 
     def find(i):
         if parent[i] != i:
             root, root_parity = find(parent[i])
             parent[i], parity[i] = root, parity[i] ^ root_parity
         return parent[i], parity[i]
+
+    def can_merge(root_a, root_b, flip) -> bool:
+        if not any(rest_adj):
+            return True
+        resolved = [find(idx + 1) for idx in range(rest_count)]
+        for u in range(rest_count):
+            if not rest_adj[u]:
+                continue
+            r_u, p_u = resolved[u]
+            if r_u != root_a:
+                continue
+            for v in rest_adj[u]:
+                r_v, p_v = resolved[v]
+                if r_v == root_b and (p_u ^ flip) == p_v:
+                    return False
+        return True
+
+    for i, variant in enumerate(nodes):
+        if i == 0:
+            continue
+        if detect_germline_overlap(variant, cis_variants):
+            root_i, par_i = find(i)
+            root_0, par_0 = find(0)
+            flip = par_i ^ par_0
+            if root_i != root_0 and can_merge(root_i, root_0, flip):
+                parent[root_i] = root_0
+                parity[root_i] = flip
+
+    # Link bipartite overlap components (e.g. diploid split multi-allelic pairs)
+    # in trans; non-bipartite components (3+ mutually overlapping alleles) stay
+    # unlinked and are pruned for conflict-free cis sets in hypotheses().
+    for u, v in bipartite_conflict_edges(rest_adj):
+        (root_u, par_u), (root_v, par_v) = find(u + 1), find(v + 1)
+        flip = par_u ^ par_v ^ 1
+        if root_u != root_v and can_merge(root_u, root_v, flip):
+            parent[root_u] = root_v
+            parity[root_u] = flip
 
     for i in range(len(nodes)):
         for j in range(i + 1, len(nodes)):
@@ -200,8 +272,15 @@ def partition_germline_by_phase(
             (root_i, parity_i), (root_j, parity_j) = find(i), find(j)
             relation = 0 if answer else 1
             if root_i != root_j:
+                flip = parity_i ^ parity_j ^ relation
+                if not can_merge(root_i, root_j, flip):
+                    logger.warning(
+                        "Ignoring phase answer for %s and %s that contradicts "
+                        "physical mutual exclusion of overlapping alleles",
+                        nodes[i], nodes[j])
+                    continue
                 parent[root_i] = root_j
-                parity[root_i] = parity_i ^ parity_j ^ relation
+                parity[root_i] = flip
             elif parity_i ^ parity_j != relation:
                 logger.warning(
                     "Ignoring phase answer for %s and %s that contradicts "
@@ -218,7 +297,7 @@ def partition_germline_by_phase(
             trans.append(g)
     return PhasePartition(
         germline=germline,
-        cis=tuple(g for g in germline if g in homozygous or g in cis),
+        cis=tuple(g for g in germline if g in fixed_cis or g in cis),
         trans=tuple(trans),
         linked=tuple(
             (tuple(g for g, p in members if p == members[0][1]),

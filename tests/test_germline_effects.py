@@ -868,3 +868,139 @@ class TestComposesWithRNAEvidence:
         for outcome in e.candidates:
             assert "haplotype" in outcome.evidence
             assert "phase_state" in outcome.evidence
+
+
+class TestMultiAllelicOverlappingGermlinePhasing:
+    """Overlapping / split multi-allelic germline alleles cannot co-occur in cis (#829)."""
+
+    def test_split_multiallelic_del_and_snv_are_linked_in_trans_and_never_co_occur(self):
+        somatic = _somatic()
+        g_del = Variant("7", GERMLINE_POS, GERMLINE_REF, "", genome=ensembl_grch38)
+        g_snv = Variant("7", GERMLINE_POS, GERMLINE_REF, GERMLINE_ALT, genome=ensembl_grch38)
+        g_other = Variant("7", GERMLINE_POS + 3, "T", "A", genome=ensembl_grch38)
+
+        phase = partition_germline_by_phase(somatic, [g_other, g_del, g_snv])
+        assert phase.linked == (((g_del,), (g_snv,)),)
+        assert phase.hypothesis_count == 4
+        hyps = phase.hypotheses()
+        assert len(hyps) == 4
+        assert all(not (g_del in h.cis and g_snv in h.cis) for h in hyps)
+        assert {h.cis for h in hyps} == {
+            (g_del,),
+            (g_snv,),
+            (g_other, g_del),
+            (g_other, g_snv),
+        }
+
+    def test_overlapping_deletion_and_two_snvs_form_bipartite_trans_block(self):
+        somatic = _somatic()
+        g_del = Variant("7", 117_531_103, "ATC", "", genome=ensembl_grch38)
+        g_snv1 = Variant("7", 117_531_103, "A", "G", genome=ensembl_grch38)
+        g_snv2 = Variant("7", 117_531_105, "C", "T", genome=ensembl_grch38)
+
+        phase = partition_germline_by_phase(somatic, [g_del, g_snv1, g_snv2])
+        assert phase.linked == (((g_del,), (g_snv1, g_snv2)),)
+        assert phase.hypothesis_count == 2
+        assert {h.cis for h in phase.hypotheses()} == {(g_del,), (g_snv1, g_snv2)}
+
+    def test_three_mutually_overlapping_alleles_enumerate_only_conflict_free_cis_sets(self):
+        somatic = _somatic()
+        g_del = Variant("7", GERMLINE_POS, GERMLINE_REF, "", genome=ensembl_grch38)
+        g_c = Variant("7", GERMLINE_POS, GERMLINE_REF, "C", genome=ensembl_grch38)
+        g_g = Variant("7", GERMLINE_POS, GERMLINE_REF, "G", genome=ensembl_grch38)
+
+        phase = partition_germline_by_phase(somatic, [g_del, g_c, g_g])
+        assert phase.linked == ()
+        assert phase.hypothesis_count == 4
+        hyps = phase.hypotheses()
+        assert {h.cis for h in hyps} == {(), (g_del,), (g_c,), (g_g,)}
+
+    def test_direct_phase_partition_filters_overlapping_cis_combinations(self):
+        g_del = Variant("7", GERMLINE_POS, GERMLINE_REF, "", genome=ensembl_grch38)
+        g_snv = Variant("7", GERMLINE_POS, GERMLINE_REF, GERMLINE_ALT, genome=ensembl_grch38)
+        phase = PhasePartition(germline=(g_del, g_snv))
+        assert phase.hypothesis_count == 3
+        assert {h.cis for h in phase.hypotheses()} == {(), (g_del,), (g_snv,)}
+
+    def test_phase_resolver_propagates_trans_and_rejects_conflicting_cis(self, caplog):
+        somatic = _somatic()
+        g_del = Variant("7", GERMLINE_POS, GERMLINE_REF, "", genome=ensembl_grch38)
+        g_snv = Variant("7", GERMLINE_POS, GERMLINE_REF, GERMLINE_ALT, genome=ensembl_grch38)
+
+        class _ByVariantResolver:
+            def __init__(self, mapping):
+                self._mapping = mapping
+
+            def in_cis(self, v1, v2):
+                return self._mapping.get((v1, v2), self._mapping.get((v2, v1)))
+
+        # Phasing one allele in cis automatically places the overlapping allele in trans.
+        phase = partition_germline_by_phase(
+            somatic, [g_del, g_snv], _ByVariantResolver({(somatic, g_del): True})
+        )
+        assert phase.cis == (g_del,)
+        assert phase.trans == (g_snv,)
+        assert len(phase.hypotheses()) == 1
+
+        # Contradicting resolver claiming both overlapping alleles are in cis is rejected.
+        caplog.clear()
+        contradictory = partition_germline_by_phase(
+            somatic,
+            [g_del, g_snv],
+            _ByVariantResolver({(somatic, g_del): True, (somatic, g_snv): True}),
+        )
+        assert contradictory.cis == (g_del,)
+        assert contradictory.trans == (g_snv,)
+        assert "contradicts" in caplog.text
+
+    def test_conflicting_homozygous_and_hemizygous_alleles_stay_mutually_exclusive(self, caplog):
+        somatic = _somatic()
+        g_del = Variant("7", GERMLINE_POS, GERMLINE_REF, "", genome=ensembl_grch38)
+        g_snv = Variant("7", GERMLINE_POS, GERMLINE_REF, GERMLINE_ALT, genome=ensembl_grch38)
+
+        phase_hom = partition_germline_by_phase(
+            somatic, [g_del, g_snv], homozygous=(g_del, g_snv)
+        )
+        assert phase_hom.cis == ()
+        assert {h.cis for h in phase_hom.hypotheses()} == {(g_del,), (g_snv,)}
+        assert "mutually exclusive" in caplog.text
+
+        # Mitochondrial heteroplasmy at a single position
+        mt_som = Variant("MT", 100, "A", "G", genome=ensembl_grch38)
+        mt_g1 = Variant("MT", 105, "C", "", genome=ensembl_grch38)
+        mt_g2 = Variant("MT", 105, "C", "T", genome=ensembl_grch38)
+        mt_g3 = Variant("MT", 120, "G", "A", genome=ensembl_grch38)
+        phase_mt = partition_germline_by_phase(mt_som, [mt_g1, mt_g2, mt_g3])
+        assert phase_mt.cis == (mt_g3,)
+        assert {h.cis for h in phase_mt.hypotheses()} == {(mt_g1, mt_g3), (mt_g2, mt_g3)}
+
+    def test_adjacent_non_overlapping_germline_snvs_still_allow_joint_cis(self):
+        somatic = _somatic()
+        g1 = Variant("7", GERMLINE_POS, GERMLINE_REF, GERMLINE_ALT, genome=ensembl_grch38)
+        g2 = Variant("7", GERMLINE_POS + 1, "C", "A", genome=ensembl_grch38)
+        phase = partition_germline_by_phase(somatic, [g1, g2])
+        assert phase.hypothesis_count == 4
+        assert (g1, g2) in {h.cis for h in phase.hypotheses()}
+
+    def test_end_to_end_multiallelic_germline_del_and_snv_does_not_raise(self):
+        """Regression for #829: split multi-allelic del + SNV in GermlineContext."""
+        somatic = _somatic()
+        g_del = Variant("7", GERMLINE_POS, GERMLINE_REF, "", genome=ensembl_grch38)
+        g_snv = Variant("7", GERMLINE_POS, GERMLINE_REF, GERMLINE_ALT, genome=ensembl_grch38)
+        g_other = Variant("7", GERMLINE_POS + 3, "T", "A", genome=ensembl_grch38)
+
+        germ = GermlineContext.from_variants(
+            [g_other, g_del, g_snv], reference_name="GRCh38"
+        )
+        effects = somatic.effects(
+            germline=germ,
+            transcript_filter=lambda t: t.id == CFTR_ID,
+            raise_on_error=True,
+        )
+        assert len(effects) == 1
+        effect = effects[0]
+        assert effect.candidates
+        for candidate in effect.candidates:
+            for outcome in candidate.outcomes:
+                cis = {v for v, side in outcome.hypothesis.phase if side == "cis"}
+                assert not (g_del in cis and g_snv in cis)
