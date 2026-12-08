@@ -15,15 +15,16 @@
 from __future__ import annotations
 
 from collections import OrderedDict
-from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 import os
-from typing import TYPE_CHECKING, Any, Literal, Self, TypeVar, overload
+from typing import TYPE_CHECKING, Any, Literal, Self
 import warnings
 
 import pandas as pd
-from sercol import Collection
 from serializable import DataclassSerializable
+
+from .collection import Collection
 
 from .effects import EffectCollection, Failure
 from .csv_helpers import (
@@ -46,8 +47,6 @@ from .version import __version__ as _varcode_version
 if TYPE_CHECKING:
     from .annotators import EffectAnnotator
     from .protocols import GeneLike
-
-_Key = TypeVar("_Key")
 
 
 @dataclass(frozen=True)
@@ -165,7 +164,7 @@ def _combine_spanning_deletion_records(
     return collections[0].spanning_deletion_records
 
 
-class VariantCollection(Collection):
+class VariantCollection(Collection[Variant]):
     """Ordered collection of `Variant` objects with source metadata.
 
     Supports set-like operations, gene and transcript grouping, expression and
@@ -258,28 +257,7 @@ class VariantCollection(Collection):
             result["spanning_deletion_records"] = self.spanning_deletion_records
         return result
 
-    def __iter__(self) -> Iterator[Variant]:
-        return super().__iter__()
-
-    @overload
-    def __getitem__(self, idx: int) -> Variant: ...
-
-    @overload
-    def __getitem__(self, idx: slice) -> Sequence[Variant]: ...
-
-    def __getitem__(self, idx: int | slice) -> Variant | Sequence[Variant]:
-        """Index a variant or slice the underlying sequence (not a collection)."""
-        return super().__getitem__(idx)
-
-    def filter(self, filter_fn: Callable[[Variant], bool]) -> Self:
-        """Select variants while retaining collection type and metadata."""
-        return super().filter(filter_fn)
-
-    def groupby(self, key_fn: Callable[[Variant], _Key]) -> dict[_Key, Self]:
-        """Group variants into collections retaining their native metadata."""
-        return super().groupby(key_fn)
-
-    def clone_with_new_elements(self, new_elements: Iterable[Variant]) -> Self:  # ty: ignore[incompatible-method-override]
+    def clone_with_new_elements(self, new_elements: Iterable[Variant]) -> Self:
         """
         Create another VariantCollection of the same class and with
         same state (including metadata) but possibly different entries.
@@ -787,7 +765,7 @@ class VariantCollection(Collection):
         return pd.DataFrame.from_records(
             rows, columns=self._DATAFRAME_COLUMNS + structural_columns + diagnostic_columns)
 
-    def to_csv(self, path, include_header=True):  # ty: ignore[incompatible-method-override]
+    def to_csv(self, path, include_header=True):
         """Write this collection to CSV.
 
         Parameters

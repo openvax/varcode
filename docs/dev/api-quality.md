@@ -11,7 +11,7 @@ The common traversal helpers (`get_effect_candidates`, `iter_candidate_effects`,
 Collection iteration, indexing, filtering, cloning, specialized grouping, and
 metadata-preserving set operations are typed (`VariantCollection` and
 `EffectCollection`, preserving subclasses via `Self`); slicing preserves
-Sercol's underlying-sequence return rather than silently creating a new
+`Collection`'s underlying-sequence return rather than silently creating a new
 collection. Structural `GeneLike` and `TranscriptLike` protocols describe
 ordinary PyEnsembl, ORF, and RNA transcript/gene views, and the modular effect
 class files (`base.py`, `splice_effects.py`, `coding_effects.py`,
