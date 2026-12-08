@@ -1,5 +1,12 @@
 # Change Log
 
+## v14.6.1
+
+- Harden `test.sh` against local OOM and pytest-xdist respawn storms (#834):
+  - Serialize concurrent local `./test.sh` runs across sibling OpenVax repos via OS-managed `flock` (`/tmp/openvax-pytest-<uid>.lock`, skipped in CI, nested runs, or when `TEST_SH_ALLOW_CONCURRENT=1`).
+  - Use macOS `memory_pressure` (with conservative `vm_stat` fallback), reserve `RAM_RESERVE_GB=4` locally (`0` in CI), default `PER_WORKER_GB=4.0`, and fail safe to 1 worker on probe errors.
+  - Add `--max-worker-restart=0` under xdist, pin BLAS/OpenMP/Accelerate/loky threads to 1 per worker, and reject unsafe `-n` overrides (`auto`, `logical`, or `N > WORKERS`).
+
 ## v14.6.0
 
 - Move the `Collection` base class into `varcode.collection` as a typed `Generic[_T]` base class and drop the external `sercol` dependency (`openvax/sercol#24`):
