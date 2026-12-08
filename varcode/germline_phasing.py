@@ -28,88 +28,20 @@ from .germline import (
     Completeness,
     DEFAULT_MAX_PHASE_HYPOTHESES,
     GermlineContext,
-    _contig_key,
     check_max_hypotheses,
     default_germline_window,
     detect_germline_overlap,
 )
+from .germline_conflicts import (
+    bipartite_conflict_edges,
+    conflict_adjacency,
+    count_valid_phase_hypotheses,
+    enumerate_valid_cis_sets,
+    has_cis_conflict,
+)
 from .phasing import query_in_cis
 
 logger = logging.getLogger(__name__)
-
-
-def _point_edit_span(variant):
-    """Return ``(contig_key, start, end)`` for a point variant, or ``None`` for structural edits."""
-    if getattr(variant, "is_structural", False):
-        return None
-    start = getattr(variant, "trimmed_base1_start", None)
-    if start is None:
-        return None
-    ref = getattr(variant, "trimmed_ref", "")
-    end = variant.trimmed_base1_end if ref else start
-    contig_key = _contig_key(
-        variant.contig,
-        reference_name=getattr(variant, "reference_name", None),
-        chrm_is_rcrs=bool(getattr(variant, "chrm_is_rcrs", False)),
-    )
-    return contig_key, start, end
-
-
-def _spans_overlap(first_span, second_span) -> bool:
-    if first_span is None or second_span is None:
-        return False
-    return (
-        first_span[0] == second_span[0]
-        and first_span[1] <= second_span[2]
-        and second_span[1] <= first_span[2]
-    )
-
-
-def _variants_conflict_in_cis(first, second) -> bool:
-    """Return whether two distinct point variants overlap in reference coordinates and cannot co-occur in cis."""
-    if first == second:
-        return False
-    return _spans_overlap(_point_edit_span(first), _point_edit_span(second))
-
-
-def _conflict_adjacency(variants):
-    """Return conflict adjacency sets (by index) among ``variants``."""
-    spans = [_point_edit_span(v) for v in variants]
-    adj = [set() for _ in range(len(variants))]
-    for i in range(len(variants)):
-        span_i = spans[i]
-        if span_i is None:
-            continue
-        for j in range(i + 1, len(variants)):
-            if variants[i] != variants[j] and _spans_overlap(span_i, spans[j]):
-                adj[i].add(j)
-                adj[j].add(i)
-    return adj
-
-
-def _has_cis_conflict(variants) -> bool:
-    """Return whether any two distinct variants in ``variants`` conflict in cis."""
-    return any(_conflict_adjacency(variants))
-
-
-def _is_bipartite_component(component, adj) -> bool:
-    """Return whether the induced subgraph on ``component`` is 2-colorable."""
-    colors = {}
-    for start in component:
-        if start in colors:
-            continue
-        colors[start] = 0
-        queue = [start]
-        while queue:
-            node = queue.pop()
-            next_color = 1 - colors[node]
-            for neighbor in adj[node]:
-                if neighbor not in colors:
-                    colors[neighbor] = next_color
-                    queue.append(neighbor)
-                elif colors[neighbor] != next_color:
-                    return False
-    return True
 
 
 @dataclass(frozen=True)
@@ -172,103 +104,13 @@ class PhasePartition(DataclassSerializable):
         return self.linked + tuple(
             ((v,), ()) for v in self.unphased if v not in grouped)
 
-    def _valid_block_sides(self, blocks):
-        """Return per-block allowed choices ``((0, other), (1, one))`` avoiding cis conflicts."""
-        fixed_spans = [_point_edit_span(v) for v in self.cis]
-        result = []
-        for one, other in blocks:
-            sides = []
-            for bit, side in ((0, other), (1, one)):
-                side_spans = [_point_edit_span(v) for v in side]
-                conflict = False
-                for i in range(len(side)):
-                    if side_spans[i] is None:
-                        continue
-                    for j in range(i + 1, len(side)):
-                        if side[i] != side[j] and _spans_overlap(side_spans[i], side_spans[j]):
-                            conflict = True
-                            break
-                    if conflict:
-                        break
-                    for fixed_v, fixed_span in zip(self.cis, fixed_spans):
-                        if side[i] != fixed_v and _spans_overlap(side_spans[i], fixed_span):
-                            conflict = True
-                            break
-                    if conflict:
-                        break
-                if not conflict:
-                    sides.append((bit, side, side_spans))
-            result.append(tuple(sides))
-        return result
-
     @property
     def hypothesis_count(self) -> int:
         """Number of physically valid phase hypotheses across :attr:`blocks`."""
         blocks = self.blocks
-        if not blocks or not _has_cis_conflict(self.germline):
+        if not blocks or not has_cis_conflict(self.germline):
             return 2 ** len(blocks)
-        if _has_cis_conflict(self.cis):
-            return 0
-        valid_sides = self._valid_block_sides(blocks)
-        if any(not sides for sides in valid_sides):
-            return 0
-        # Build conflict graph over blocks and multiply counts across connected components.
-        block_items = [
-            [(v, _point_edit_span(v)) for _, side, _ in sides for v in side]
-            for sides in valid_sides
-        ]
-        block_adj = [set() for _ in range(len(blocks))]
-        for i in range(len(blocks)):
-            for j in range(i + 1, len(blocks)):
-                if any(
-                    v1 != v2 and _spans_overlap(s1, s2)
-                    for v1, s1 in block_items[i]
-                    for v2, s2 in block_items[j]
-                ):
-                    block_adj[i].add(j)
-                    block_adj[j].add(i)
-        visited = set()
-        total = 1
-        for start in range(len(blocks)):
-            if start in visited:
-                continue
-            comp = []
-            stack = [start]
-            visited.add(start)
-            while stack:
-                node = stack.pop()
-                comp.append(node)
-                for neighbor in block_adj[node]:
-                    if neighbor not in visited:
-                        visited.add(neighbor)
-                        stack.append(neighbor)
-            if len(comp) == 1:
-                total *= len(valid_sides[comp[0]])
-                continue
-            comp.sort()
-            chosen: list[tuple] = []
-
-            def count_component(pos: int) -> int:
-                if pos == len(comp):
-                    return 1
-                sub = 0
-                for _, side, side_spans in valid_sides[comp[pos]]:
-                    if any(
-                        v1 != v2 and _spans_overlap(s1, s2)
-                        for v1, s1 in zip(side, side_spans)
-                        for v2, s2 in chosen
-                    ):
-                        continue
-                    prev_len = len(chosen)
-                    chosen.extend(zip(side, side_spans))
-                    sub += count_component(pos + 1)
-                    del chosen[prev_len:]
-                return sub
-
-            total *= count_component(0)
-            if total == 0:
-                return 0
-        return total
+        return count_valid_phase_hypotheses(self.cis, blocks)
 
     def hypotheses(
             self, max_hypotheses: int = DEFAULT_MAX_PHASE_HYPOTHESES,
@@ -293,7 +135,7 @@ class PhasePartition(DataclassSerializable):
         if not blocks:
             return (self._hypothesis(
                 self.cis, "implicit" if self.implicit else "phased"),)
-        if not _has_cis_conflict(self.germline):
+        if not has_cis_conflict(self.germline):
             if self.hypothesis_count > max_hypotheses:
                 raise HypothesisLimitError(max_hypotheses)
             return tuple(
@@ -301,33 +143,9 @@ class PhasePartition(DataclassSerializable):
                     v for i, (one, other) in enumerate(blocks)
                     for v in (one if mask >> i & 1 else other)), "unknown")
                 for mask in range(self.hypothesis_count))
-
-        valid_sides = self._valid_block_sides(blocks)
-        results: list[PhaseHypothesis] = []
-        chosen_items: list[tuple] = []
-
-        def backtrack(idx: int) -> None:
-            if idx < 0:
-                if len(results) >= max_hypotheses:
-                    raise HypothesisLimitError(max_hypotheses)
-                cis = self.cis + tuple(v for v, _ in chosen_items)
-                results.append(self._hypothesis(cis, "unknown"))
-                return
-            for _, side, side_spans in valid_sides[idx]:
-                if any(
-                    v1 != v2 and _spans_overlap(s1, s2)
-                    for v1, s1 in zip(side, side_spans)
-                    for v2, s2 in chosen_items
-                ):
-                    continue
-                prev_len = len(chosen_items)
-                chosen_items.extend(zip(side, side_spans))
-                backtrack(idx - 1)
-                del chosen_items[prev_len:]
-
-        if not _has_cis_conflict(self.cis):
-            backtrack(len(blocks) - 1)
-        return tuple(results)
+        return tuple(
+            self._hypothesis(cis, "unknown")
+            for cis in enumerate_valid_cis_sets(self.cis, blocks, max_hypotheses))
 
     def _hypothesis(self, cis, phase_state):
         in_cis = [v in cis for v in self.germline]
@@ -366,7 +184,7 @@ def partition_germline_by_phase(
     """
     germline = tuple(germline_variants)
     homozygous = tuple(homozygous)
-    germline_adj = _conflict_adjacency(germline)
+    germline_adj = conflict_adjacency(germline)
     is_hemizygous = str(somatic_variant.contig).lstrip("chr").upper() in ("M", "MT", "Y")
     if is_hemizygous and not any(germline_adj):
         return PhasePartition(germline=germline, cis=germline, implicit=True)
@@ -395,7 +213,7 @@ def partition_germline_by_phase(
     # as the parent node and 1 for the other one.
     nodes = [somatic_variant] + rest
     rest_count = len(rest)
-    rest_adj = _conflict_adjacency(rest)
+    rest_adj = conflict_adjacency(rest)
     cis_variants = tuple(cis_variants)
     for variant in cis_variants:
         if not detect_germline_overlap(variant, nodes + list(fixed_cis)):
@@ -436,35 +254,15 @@ def partition_germline_by_phase(
                 parent[root_i] = root_0
                 parity[root_i] = flip
 
-    # Physically overlapping / multi-allelic germline alleles cannot sit on
-    # the same haplotype. For any 2-colorable (bipartite) overlap component
-    # (including every diploid split multi-allelic pair), link overlapping
-    # alleles in trans so they form one linked alternative block. Non-bipartite
-    # components (3+ mutually overlapping alleles) remain unlinked and are
-    # filtered for conflict-free cis sets in PhasePartition.hypotheses().
-    visited_conflict = set()
-    for start_idx in range(rest_count):
-        if start_idx in visited_conflict or not rest_adj[start_idx]:
-            continue
-        component = []
-        stack = [start_idx]
-        visited_conflict.add(start_idx)
-        while stack:
-            cur = stack.pop()
-            component.append(cur)
-            for nb in rest_adj[cur]:
-                if nb not in visited_conflict:
-                    visited_conflict.add(nb)
-                    stack.append(nb)
-        if _is_bipartite_component(component, rest_adj):
-            for u in sorted(component):
-                for v in sorted(rest_adj[u]):
-                    if u < v:
-                        (root_u, par_u), (root_v, par_v) = find(u + 1), find(v + 1)
-                        flip = par_u ^ par_v ^ 1
-                        if root_u != root_v and can_merge(root_u, root_v, flip):
-                            parent[root_u] = root_v
-                            parity[root_u] = flip
+    # Link bipartite overlap components (e.g. diploid split multi-allelic pairs)
+    # in trans; non-bipartite components (3+ mutually overlapping alleles) stay
+    # unlinked and are pruned for conflict-free cis sets in hypotheses().
+    for u, v in bipartite_conflict_edges(rest_adj):
+        (root_u, par_u), (root_v, par_v) = find(u + 1), find(v + 1)
+        flip = par_u ^ par_v ^ 1
+        if root_u != root_v and can_merge(root_u, root_v, flip):
+            parent[root_u] = root_v
+            parity[root_u] = flip
 
     for i in range(len(nodes)):
         for j in range(i + 1, len(nodes)):
