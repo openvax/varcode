@@ -1004,3 +1004,268 @@ class TestMultiAllelicOverlappingGermlinePhasing:
             for outcome in candidate.outcomes:
                 cis = {v for v, side in outcome.hypothesis.phase if side == "cis"}
                 assert not (g_del in cis and g_snv in cis)
+
+
+class TestSomaticGermlineCompositionConflict:
+    """Somatic-over-germline site/indel conflicts produce explicit Unresolved outcomes (#830)."""
+
+    @staticmethod
+    def _conflicting_snv_pair():
+        somatic = Variant("7", 117_531_100, "T", "A", genome=ensembl_grch38)
+        germline = Variant("7", 117_531_100, "T", "C", genome=ensembl_grch38)
+        return somatic, germline
+
+    @pytest.mark.parametrize("annotator", [None, "transcript_model"])
+    def test_known_cis_same_site_conflict_returns_unresolved(self, annotator):
+        somatic, germline = self._conflicting_snv_pair()
+        tx = _cftr()
+        result = somatic.effect_on_transcript(
+            tx,
+            annotator=annotator,
+            germline=GermlineContext.from_variants([germline]),
+            phase_resolver=_StubPhaseResolver(in_cis_answer=True),
+        )
+        assert isinstance(result, Unresolved)
+        assert result.mechanism == "germline_composition"
+        assert result.reason
+        assert result.modifies_coding_sequence is None
+        assert result.modifies_protein_sequence is None
+        assert result.mutant_protein_sequence is None
+        assert result.germline_phase_state == "phased"
+        assert result.germline_variants_in_window == (germline,)
+        assert isinstance(result.reference_effect, Substitution)
+        assert result.reference_effect.short_description == "p.L159M"
+        assert effect_priority(result) == effect_priority(result.reference_effect)
+        assert result.short_description == "unresolved-germline-composition"
+        assert "[unresolved]" in result.format_summary()
+
+    @pytest.mark.parametrize("annotator", [None, "transcript_model"])
+    def test_homozygous_germline_same_site_conflict_returns_unresolved(self, annotator, tmp_path):
+        somatic, germline = self._conflicting_snv_pair()
+        tx = _cftr()
+        vcf_path = tmp_path / "hom_conflict.vcf"
+        vcf_path.write_text(
+            "##fileformat=VCFv4.2\n"
+            "##FORMAT=<ID=GT,Number=1,Type=String,Description=\"Genotype\">\n"
+            "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tGERMLINE\n"
+            "7\t117531100\t.\tT\tC\t.\tPASS\t.\tGT\t1/1\n"
+        )
+        ctx = GermlineContext.from_germline_vcf(str(vcf_path), genome=ensembl_grch38)
+        result = somatic.effect_on_transcript(tx, annotator=annotator, germline=ctx)
+        assert isinstance(result, Unresolved)
+        assert result.mechanism == "germline_composition"
+        assert result.modifies_protein_sequence is None
+        assert result.mutant_protein_sequence is None
+        assert result.germline_phase_state == "phased"
+        assert result.germline_variants_in_window == (germline,)
+        assert isinstance(result.reference_effect, Substitution)
+        assert result.reference_effect.short_description == "p.L159M"
+
+    @pytest.mark.parametrize("annotator", [None, "transcript_model"])
+    def test_known_trans_same_site_conflict_returns_resolved_substitution(self, annotator):
+        somatic, germline = self._conflicting_snv_pair()
+        tx = _cftr()
+        result = somatic.effect_on_transcript(
+            tx,
+            annotator=annotator,
+            germline=GermlineContext.from_variants([germline]),
+            phase_resolver=_StubPhaseResolver(in_cis_answer=False),
+        )
+        assert isinstance(result, Substitution)
+        assert not isinstance(result, Unresolved)
+        assert result.short_description == "p.L159M"
+        assert result.germline_phase_state == "phased"
+        assert result.germline_variants_in_window == (germline,)
+
+    @pytest.mark.parametrize("annotator", [None, "transcript_model"])
+    def test_unknown_phase_same_site_conflict_keeps_unresolved_cis_and_resolved_trans(
+        self, annotator
+    ):
+        somatic, germline = self._conflicting_snv_pair()
+        tx = _cftr()
+        effects = somatic.effects(
+            annotator=annotator,
+            germline=GermlineContext.from_variants([germline]),
+            transcript_filter=lambda t: t.id == tx.id,
+            raise_on_error=True,
+        )
+        assert len(effects) == 1
+        result = effects[0]
+        assert result.germline_phase_state == "unknown"
+        assert result.germline_variants_in_window == (germline,)
+        assert len(result.candidates) == 2
+
+        cis = next(
+            c for c in result.candidates
+            if any(side == "cis" for _, side in c.outcomes[0].hypothesis.phase)
+        )
+        trans = next(
+            c for c in result.candidates
+            if all(side == "trans" for _, side in c.outcomes[0].hypothesis.phase)
+        )
+        assert isinstance(cis.effect, Unresolved)
+        assert cis.effect.mechanism == "germline_composition"
+        assert cis.effect.modifies_protein_sequence is None
+        assert cis.effect.mutant_protein_sequence is None
+        assert isinstance(cis.effect.reference_effect, Substitution)
+        assert cis.effect.reference_effect.short_description == "p.L159M"
+        assert isinstance(trans.effect, Substitution)
+        assert trans.effect.short_description == "p.L159M"
+        assert result.format_summary()
+
+        # Verify JSON and pickle round-trips preserve both candidates and phase state.
+        for restored in (
+            EffectCollection.from_json(effects.to_json()),
+            pickle.loads(pickle.dumps(effects)),
+        ):
+            assert len(restored) == 1
+            r = restored[0]
+            assert r.germline_phase_state == "unknown"
+            assert r.germline_variants_in_window == (germline,)
+            assert len(r.candidates) == 2
+            r_cis = next(
+                c for c in r.candidates if isinstance(c.effect, Unresolved)
+            )
+            r_trans = next(
+                c for c in r.candidates if isinstance(c.effect, Substitution)
+            )
+            assert r_cis.effect.mechanism == "germline_composition"
+            assert r_cis.effect.modifies_protein_sequence is None
+            assert r_cis.effect.mutant_protein_sequence is None
+            assert r_cis.effect.reference_effect.short_description == "p.L159M"
+            assert r_trans.effect.short_description == "p.L159M"
+
+    @pytest.mark.parametrize("annotator", [None, "transcript_model"])
+    def test_known_cis_conflict_survives_json_and_pickle_roundtrip(self, annotator):
+        somatic, germline = self._conflicting_snv_pair()
+        tx = _cftr()
+        effects = somatic.effects(
+            annotator=annotator,
+            germline=GermlineContext.from_variants([germline]),
+            phase_resolver=_StubPhaseResolver(in_cis_answer=True),
+            transcript_filter=lambda t: t.id == tx.id,
+            raise_on_error=True,
+        )
+        for restored in (
+            EffectCollection.from_json(effects.to_json()),
+            pickle.loads(pickle.dumps(effects)),
+        ):
+            assert len(restored) == 1
+            r = restored[0]
+            assert isinstance(r, Unresolved)
+            assert r.mechanism == "germline_composition"
+            assert r.germline_phase_state == "phased"
+            assert r.germline_variants_in_window == (germline,)
+            assert r.reference_effect.short_description == "p.L159M"
+            assert r.modifies_protein_sequence is None
+            assert r.mutant_protein_sequence is None
+
+    @pytest.mark.parametrize("annotator", [None, "transcript_model"])
+    @pytest.mark.parametrize(
+        "case,somatic_args,germline_args",
+        [
+            # Somatic SNV landing inside a cis germline deletion (positions 117531099-117531101 = TTT)
+            (
+                "somatic_snv_inside_germline_del",
+                ("7", 117_531_100, "T", "A"),
+                ("7", 117_531_099, "TTT", ""),
+            ),
+            # Somatic deletion overlapping a cis germline SNV
+            (
+                "somatic_del_over_germline_snv",
+                ("7", 117_531_099, "TTT", ""),
+                ("7", 117_531_100, "T", "C"),
+            ),
+            # Somatic deletion strictly spanning a smaller cis germline deletion
+            (
+                "somatic_del_spanning_germline_del",
+                ("7", 117_531_098, "GTTTG", ""),
+                ("7", 117_531_100, "T", ""),
+            ),
+        ],
+    )
+    def test_overlapping_indel_conflicts_return_unresolved_in_cis(
+        self, annotator, case, somatic_args, germline_args
+    ):
+        tx = _cftr()
+        somatic = Variant(*somatic_args, genome=ensembl_grch38)
+        germline = Variant(*germline_args, genome=ensembl_grch38)
+        cis_result = somatic.effect_on_transcript(
+            tx,
+            annotator=annotator,
+            germline=GermlineContext.from_variants([germline]),
+            phase_resolver=_StubPhaseResolver(in_cis_answer=True),
+        )
+        assert isinstance(cis_result, Unresolved), case
+        assert cis_result.mechanism == "germline_composition"
+        assert cis_result.reason
+        assert cis_result.modifies_protein_sequence is None
+        assert cis_result.mutant_protein_sequence is None
+        assert cis_result.germline_phase_state == "phased"
+        assert cis_result.germline_variants_in_window == (germline,)
+        assert cis_result.reference_effect is not None
+
+        trans_result = somatic.effect_on_transcript(
+            tx,
+            annotator=annotator,
+            germline=GermlineContext.from_variants([germline]),
+            phase_resolver=_StubPhaseResolver(in_cis_answer=False),
+        )
+        assert not isinstance(trans_result, Unresolved), case
+
+        unknown_result = somatic.effect_on_transcript(
+            tx,
+            annotator=annotator,
+            germline=GermlineContext.from_variants([germline]),
+        )
+        assert unknown_result.germline_phase_state == "unknown"
+        assert len(unknown_result.candidates) == 2
+        assert any(
+            isinstance(c.effect, Unresolved) and c.effect.mechanism == "germline_composition"
+            for c in unknown_result.candidates
+        )
+        assert any(not isinstance(c.effect, Unresolved) for c in unknown_result.candidates)
+
+    @pytest.mark.parametrize("annotator", [None, "transcript_model"])
+    def test_reverse_strand_same_site_conflict_returns_unresolved(self, annotator):
+        brca1 = ensembl_grch38.transcript_by_id("ENST00000357654")
+        pos = sorted(brca1.start_codon_positions, reverse=True)[0]
+        somatic = Variant("17", pos, "T", "A", genome=ensembl_grch38)
+        germline = Variant("17", pos, "T", "G", genome=ensembl_grch38)
+        result = somatic.effect_on_transcript(
+            brca1,
+            annotator=annotator,
+            germline=GermlineContext.from_variants([germline]),
+            phase_resolver=_StubPhaseResolver(in_cis_answer=True),
+        )
+        assert isinstance(result, Unresolved)
+        assert result.mechanism == "germline_composition"
+        assert result.germline_phase_state == "phased"
+        assert result.germline_variants_in_window == (germline,)
+        assert result.reference_effect is not None
+
+    @pytest.mark.parametrize("annotator", [None, "transcript_model"])
+    def test_genuine_reference_mismatch_still_raises(self, annotator):
+        from varcode import ReferenceMismatchError
+
+        tx = _cftr()
+        # Case 1: untouched reference base mismatch with a non-overlapping cis germline variant
+        bad_somatic = Variant("7", 117_531_100, "G", "A", genome=ensembl_grch38)
+        other_germline = Variant("7", 117_531_101, "T", "C", genome=ensembl_grch38)
+        with pytest.raises(ReferenceMismatchError):
+            bad_somatic.effect_on_transcript(
+                tx,
+                annotator=annotator,
+                germline=GermlineContext.from_variants([other_germline]),
+                phase_resolver=_StubPhaseResolver(in_cis_answer=True),
+            )
+
+        # Case 2: wrong somatic REF even at the exact position of a cis germline variant
+        same_pos_germline = Variant("7", 117_531_100, "T", "C", genome=ensembl_grch38)
+        with pytest.raises(ReferenceMismatchError):
+            bad_somatic.effect_on_transcript(
+                tx,
+                annotator=annotator,
+                germline=GermlineContext.from_variants([same_pos_germline]),
+                phase_resolver=_StubPhaseResolver(in_cis_answer=True),
+            )

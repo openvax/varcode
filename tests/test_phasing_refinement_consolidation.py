@@ -381,3 +381,144 @@ def test_collapse_cis_haplotypes_omits_single_snv_ghosts_and_keeps_singletons(cf
     assert len(joint_with_germline) == 1
     assert joint_with_germline[0].variants == (cross_1, cross_2)
     assert germline_near in joint_with_germline[0].phase_summary.cis_variants
+
+
+# ---------------------------------------------------------------------------
+# 4. Member-aware per-variant lookup after collapse_cis=True (#832)
+# ---------------------------------------------------------------------------
+
+
+def test_member_aware_variant_lookup_after_collapse_cis(cftr):
+    """effects_for_variant, groupby_variant, and top_priority_effect_per_variant index all cis members (#832)."""
+    from collections import OrderedDict
+
+    mnv_1 = Variant("7", 117_530_914, "G", "T", genome=ensembl_grch38)
+    mnv_2 = Variant("7", 117_530_915, "T", "A", genome=ensembl_grch38)
+    cross_1 = _coding_snv_at(cftr, 117_531_060)
+    cross_2 = _coding_snv_at(cftr, 117_531_090)
+    singleton = Variant("7", 117_531_100, "T", "A", genome=ensembl_grch38)
+    intergenic = Variant("7", 1_000, "A", "G", genome=ensembl_grch38)
+    absent = Variant("7", 117_531_105, "C", "T", genome=ensembl_grch38)
+
+    resolver = _MapPhaseResolver(
+        {(mnv_1, mnv_2): True, (cross_1, cross_2): True},
+        phase_source="isovar_rna",
+    )
+    vc = VariantCollection([mnv_1, mnv_2, cross_1, cross_2, singleton, intergenic])
+    collapsed = vc.effects(
+        phase_resolver=resolver,
+        transcript_filter=lambda t: t.id == cftr.id,
+        collapse_cis=True,
+    )
+
+    mnv_joint = next(e for e in collapsed if getattr(e, "variants", ()) == (mnv_1, mnv_2))
+    cross_joint = next(e for e in collapsed if getattr(e, "variants", ()) == (cross_1, cross_2))
+    single_effect = next(e for e in collapsed if e.variant == singleton)
+    intergenic_effect = next(e for e in collapsed if e.variant == intergenic)
+
+    # Default groupby_variant() / top_priority_effect_per_variant() retain back-compat (key only on effect.variant).
+    default_grouped = collapsed.groupby_variant()
+    assert set(default_grouped) == {mnv_1, cross_1, singleton, intergenic}
+    assert mnv_2 not in default_grouped
+    assert cross_2 not in default_grouped
+
+    default_top = collapsed.top_priority_effect_per_variant()
+    assert isinstance(default_top, OrderedDict)
+    assert set(default_top) == {mnv_1, cross_1, singleton, intergenic}
+
+    # Member-aware groupby_variant(include_haplotype_members=True) indexes every cis member.
+    member_grouped = collapsed.groupby_variant(include_haplotype_members=True)
+    assert set(member_grouped) == {mnv_1, mnv_2, cross_1, cross_2, singleton, intergenic}
+    assert list(member_grouped[mnv_1]) == [mnv_joint]
+    assert list(member_grouped[mnv_2]) == [mnv_joint]
+    assert list(member_grouped[cross_1]) == [cross_joint]
+    assert list(member_grouped[cross_2]) == [cross_joint]
+    assert list(member_grouped[singleton]) == [single_effect]
+    assert list(member_grouped[intergenic]) == [intergenic_effect]
+    for bucket in member_grouped.values():
+        assert bucket.annotator == collapsed.annotator
+        assert bucket.annotator_version == collapsed.annotator_version
+        assert bucket.annotated_at == collapsed.annotated_at
+
+    # Member-aware top_priority_effect_per_variant(include_haplotype_members=True)
+    member_top = collapsed.top_priority_effect_per_variant(include_haplotype_members=True)
+    assert isinstance(member_top, OrderedDict)
+    assert set(member_top) == {mnv_1, mnv_2, cross_1, cross_2, singleton, intergenic}
+    assert member_top[mnv_1] is mnv_joint
+    assert member_top[mnv_2] is mnv_joint
+    assert member_top[cross_1] is cross_joint
+    assert member_top[cross_2] is cross_joint
+    assert member_top[singleton] is single_effect
+    assert member_top[intergenic] is intergenic_effect
+
+    # effects_for_variant() defaults to include_haplotype_members=True
+    for_mnv2 = collapsed.effects_for_variant(mnv_2)
+    assert isinstance(for_mnv2, EffectCollection)
+    assert list(for_mnv2) == [mnv_joint]
+    assert for_mnv2.annotator == collapsed.annotator
+    assert for_mnv2.annotator_version == collapsed.annotator_version
+    assert for_mnv2.annotated_at == collapsed.annotated_at
+
+    # Distinct equivalent Variant instance matches via normalized _variant_key
+    mnv_2_copy = Variant("7", 117_530_915, "T", "A", genome=ensembl_grch38)
+    assert mnv_2_copy is not mnv_2
+    assert list(collapsed.effects_for_variant(mnv_2_copy)) == [mnv_joint]
+
+    # include_haplotype_members=False restricts to effect.variant only
+    assert list(collapsed.effects_for_variant(mnv_1, include_haplotype_members=False)) == [mnv_joint]
+    assert list(collapsed.effects_for_variant(mnv_2, include_haplotype_members=False)) == []
+
+    # Absent variant returns empty collection preserving provenance
+    empty_match = collapsed.effects_for_variant(absent)
+    assert len(empty_match) == 0
+    assert empty_match.annotator == collapsed.annotator
+    assert empty_match.annotator_version == collapsed.annotator_version
+
+
+def test_member_aware_lookup_edge_cases_and_subclass_preservation(cftr):
+    """Deduplication, canonical keys, empty collections, and subclass preservation (#832)."""
+    from varcode import StructuralVariant
+
+    class CustomEffectCollection(EffectCollection):
+        pass
+
+    v1 = Variant("7", 117_530_914, "G", "T", genome=ensembl_grch38)
+    v2 = Variant("7", 117_530_915, "T", "A", genome=ensembl_grch38)
+    v2_dup = Variant("7", 117_530_915, "T", "A", genome=ensembl_grch38)
+
+    # Synthetic joint effect with duplicate entries in effect.variants
+    eff_a = Intergenic(v1)
+    eff_a.variants = (v1, v2, v2_dup)
+    # Second effect keyed on distinct equivalent Variant instance v2_dup
+    eff_b = Intergenic(v2_dup)
+    sv = StructuralVariant("7", 117_530_900, "DEL", end=117_530_920, genome=ensembl_grch38)
+    eff_sv = Intergenic(sv)
+
+    coll = CustomEffectCollection(
+        [eff_a, eff_b, eff_sv],
+        annotator="dna",
+        annotator_version="14.5.0",
+    )
+
+    # Deduplicated per effect and canonicalized across equivalent Variant keys
+    grouped = coll.groupby_variant(include_haplotype_members=True)
+    assert len(grouped) == 3
+    assert isinstance(grouped[v1], CustomEffectCollection)
+    assert list(grouped[v1]) == [eff_a]
+    assert list(grouped[v2]) == [eff_a, eff_b]
+    assert list(grouped[sv]) == [eff_sv]
+
+    # effects_for_variant preserves subclass and matches StructuralVariant
+    sub_v2 = coll.effects_for_variant(v2)
+    assert isinstance(sub_v2, CustomEffectCollection)
+    assert list(sub_v2) == [eff_a, eff_b]
+    sub_sv = coll.effects_for_variant(sv)
+    assert isinstance(sub_sv, CustomEffectCollection)
+    assert list(sub_sv) == [eff_sv]
+
+    # Empty collection returns empty dict / empty collection
+    empty = CustomEffectCollection([], annotator="dna")
+    assert empty.groupby_variant(include_haplotype_members=True) == {}
+    assert empty.top_priority_effect_per_variant(include_haplotype_members=True) == {}
+    assert len(empty.effects_for_variant(v1)) == 0
+    assert isinstance(empty.effects_for_variant(v1), CustomEffectCollection)

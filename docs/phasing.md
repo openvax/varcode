@@ -190,7 +190,10 @@ The inputs apply in order:
    haplotype effects (`len(effect.variants) > 1`). Pass `collapse_cis=True` (or
    call `effects.collapse_cis_haplotypes()`) when downstream consumers such as
    vaccine ranking or MS proteome builders want only the phased cis haplotype
-   instead of both the individual unphased calls and the joint call.
+   instead of both the individual unphased calls and the joint call. Use
+   `effects.effects_for_variant(variant)` or pass `include_haplotype_members=True`
+   to `groupby_variant()` / `top_priority_effect_per_variant()` to index every
+   constituent variant in `effect.variants` after collapsing.
 3. RNA evidence refines candidates through the same engine as
    `effect.refine(rna_resolver=...)`, matching full cDNA and observed splice
    junctions while keeping partial or reference-completed models as explicit

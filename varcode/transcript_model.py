@@ -22,6 +22,7 @@ from typing import TYPE_CHECKING, Any, Optional
 from .effect_hypotheses import (
     ClassifiedOutcome,
     EffectHypothesis,
+    RealizedTranscriptProduct,
     merge_classified_outcomes,
     order_realized_candidates,
 )
@@ -37,7 +38,12 @@ from .effects.effect_ordering import classification_priority
 from .errors import HypothesisLimitError, ReferenceMismatchError
 from .genome_sequence import plus_strand_slice, reference_range
 from .circular_origin import TranscriptFrame
-from .genomic_layout import GenomicLayout, NonlocalStructuralEdit
+from .genomic_layout import (
+    GenomicLayout,
+    NonlocalStructuralEdit,
+    SequenceUnavailable,
+    UnsupportedLayoutEdit,
+)
 from .germline import (
     check_max_hypotheses, detect_germline_overlap, partition_germline_by_phase)
 from .effects.hypothesis_limit import unresolved_hypothesis_limit
@@ -265,9 +271,10 @@ def predict_transcript_model_effect(
         primary, germline_variants, phase_resolver,
         homozygous=homozygous_germline, cis_variants=variants)
     try:
+        phase_hypotheses = phase.hypotheses(max_phase_hypotheses)
         outcomes = _realize_outcomes(
             variants, somatic_variants, transcript,
-            phase.hypotheses(max_phase_hypotheses),
+            phase_hypotheses,
             sequence_provider, max_hypotheses,
             phase_source=getattr(phase_resolver, "phase_source", None),
             cryptic_policy=cryptic_policy)
@@ -291,12 +298,21 @@ def predict_transcript_model_effect(
         result = unresolved_hypothesis_limit(
             primary, transcript, error.max_hypotheses, phase,
             _reference_effect(variants, transcript, germline_variants,
-                              sequence_provider, max_hypotheses))
+                              sequence_provider, max_hypotheses,
+                              cryptic_policy=cryptic_policy))
         result.variants = variants
         return result
     candidates = merge_classified_outcomes(outcomes)
     ordered = order_realized_candidates(candidates, classification_priority)
-    return _attach_candidate_set(ordered)
+    result = _attach_candidate_set(ordered)
+    if germline_variants:
+        result.germline_phase_state = (
+            phase_hypotheses[0].phase_state
+            if len(phase_hypotheses) == 1
+            else "unknown"
+        )
+        result.germline_variants_in_window = germline_variants
+    return result
 
 
 def _realize_outcomes(
@@ -311,6 +327,22 @@ def _realize_outcomes(
     primary = somatic_variants[0]
     outcomes = []
     enumeration_index = 0
+    reference_effect_sentinel = object()
+    cached_reference_effect = reference_effect_sentinel
+
+    def get_reference_effect(cis_germline):
+        nonlocal cached_reference_effect
+        if cached_reference_effect is reference_effect_sentinel:
+            cached_reference_effect = _reference_effect(
+                somatic_variants,
+                transcript,
+                germline_variants=cis_germline,
+                sequence_provider=sequence_provider,
+                max_hypotheses=max_hypotheses,
+                cryptic_policy=cryptic_policy,
+            )
+        return cached_reference_effect
+
     # Complete nucleotide alleles may cross a transcript boundary by more
     # than the splice scan flank. Keep their full genomic span before exon
     # projection; extending the layout does not extend the transcript.
@@ -325,7 +357,74 @@ def _realize_outcomes(
         transcript, flank=flank, sequence_provider=sequence_provider)
     for phase_hypothesis in phase_hypotheses:
         baseline_layout = reference.apply_variants(phase_hypothesis.cis)
-        mutant_layout = baseline_layout.apply_variants(somatic_variants)
+        try:
+            mutant_layout = baseline_layout.apply_variants(somatic_variants)
+        except (
+            ReferenceMismatchError,
+            UnsupportedLayoutEdit,
+            SequenceUnavailable,
+            HypothesisLimitError,
+        ):
+            raise
+        except (ValueError, KeyError) as error:
+            if not phase_hypothesis.cis:
+                raise
+            # Verify somatic variants are valid on the untouched reference so
+            # genuine reference mismatches and conflicting somatic edits still raise.
+            reference.apply_variants(somatic_variants)
+            if isinstance(error, KeyError):
+                coord = error.args[0] if error.args else error
+                reason = (
+                    "Somatic variant cannot be applied onto cis germline baseline: "
+                    "reference coordinate %s was removed by cis germline edits"
+                    % (coord,)
+                )
+            else:
+                reason = str(error)
+            unavailable = RealizedTranscriptProduct(
+                transcript,
+                None,
+                None,
+                evidence={
+                    "sequence_status": "unavailable",
+                    "unresolved_mechanisms": ("germline_composition",),
+                    "unresolved_reason": reason,
+                },
+            )
+            hypothesis = EffectHypothesis(
+                phase=_phase_items(phase_hypothesis),
+                splice_plan=None,
+                baseline_splice_plan=None,
+                phase_probability=_phase_probability(
+                    phase_hypotheses, phase_hypothesis),
+                evidence={
+                    "phase_state": phase_hypothesis.phase_state,
+                    "phase_source": phase_source,
+                    "somatic_variants": somatic_variants,
+                    "shared_splice_sites": (),
+                    "germline_composition_conflict": reason,
+                },
+                enumeration_index=enumeration_index)
+            result = Unresolved(
+                primary,
+                transcript,
+                mechanism="germline_composition",
+                reason=reason,
+                reference_effect=get_reference_effect(phase_hypothesis.cis),
+            )
+            result.variants = variants
+            outcome = ClassifiedOutcome(
+                hypothesis=hypothesis,
+                effect=result,
+                baseline=unavailable,
+                mutant=unavailable,
+                change_aa_offset=None,
+                change_cdna_offset=_change_cdna_offset(primary, transcript))
+            outcomes.append(outcome)
+            enumeration_index += 1
+            if len(outcomes) > max_hypotheses:
+                raise HypothesisLimitError(max_hypotheses)
+            continue
         baseline_runs, baseline_statuses = _status_map(
             transcript, baseline_layout)
         mutant_runs, mutant_statuses = _status_map(transcript, mutant_layout)
@@ -389,7 +488,7 @@ def _realize_outcomes(
 
 def _reference_effect(
         variants, transcript, germline_variants, sequence_provider,
-        max_hypotheses):
+        max_hypotheses, cryptic_policy=DEFAULT_CRYPTIC_SPLICE_POLICY):
     """The prediction without germline context, as ``effects()`` returns it,
     or ``None`` when that prediction is itself over the limit."""
     from .splice_outcomes import enumerate_splice_outcomes
@@ -397,7 +496,7 @@ def _reference_effect(
         return None
     reference = predict_transcript_model_effect(
         variants, transcript, sequence_provider=sequence_provider,
-        max_hypotheses=max_hypotheses)
+        max_hypotheses=max_hypotheses, cryptic_policy=cryptic_policy)
     if isinstance(reference, Unresolved) and reference.mechanism == "hypothesis_limit":
         return None
     return enumerate_splice_outcomes(reference)
