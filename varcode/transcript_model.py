@@ -107,7 +107,7 @@ def provider_for_genome(genome, transcript):
 
 
 def _phase_probability(phase_hypotheses, hypothesis):
-    if hypothesis.phase_state == "unknown":
+    if len(phase_hypotheses) > 1:
         return 1.0 / len(phase_hypotheses)
     return 1.0
 
@@ -360,10 +360,9 @@ def predict_transcript_model_effect(
     ordered = order_realized_candidates(candidates, classification_priority)
     result = _attach_candidate_set(ordered)
     if germline_variants:
+        phase_states = {h.phase_state for h in phase_hypotheses}
         result.germline_phase_state = (
-            phase_hypotheses[0].phase_state
-            if len(phase_hypotheses) == 1
-            else "unknown"
+            next(iter(phase_states)) if len(phase_states) == 1 else "unknown"
         )
         result.germline_variants_in_window = germline_variants
     if not getattr(transcript, "is_protein_coding", False):

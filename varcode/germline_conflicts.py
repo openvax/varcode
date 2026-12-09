@@ -253,3 +253,47 @@ def enumerate_valid_cis_sets(
 
     backtrack(len(blocks) - 1)
     return tuple(results)
+
+
+def count_partition_hypotheses(
+    base_copies: Sequence[tuple[Any, ...]],
+    blocks: Sequence[tuple[tuple[Any, ...], tuple[Any, ...]]],
+    germline: Sequence[Any],
+) -> int:
+    """Count physically valid phase hypotheses across ``base_copies`` and ``blocks``."""
+    if not blocks:
+        return len(base_copies)
+    if not has_cis_conflict(germline):
+        return len(base_copies) * (2 ** len(blocks))
+    return sum(count_valid_phase_hypotheses(copy, blocks) for copy in base_copies)
+
+
+def enumerate_partition_cis_sets(
+    base_copies: Sequence[tuple[Any, ...]],
+    blocks: Sequence[tuple[tuple[Any, ...], tuple[Any, ...]]],
+    germline: Sequence[Any],
+    max_hypotheses: int,
+) -> tuple[tuple[Any, ...], ...]:
+    """Enumerate valid cis germline sets across ``base_copies`` × ``blocks``."""
+    if not blocks:
+        if len(base_copies) > max_hypotheses:
+            raise HypothesisLimitError(max_hypotheses)
+        return tuple(tuple(c) for c in base_copies)
+    if not has_cis_conflict(germline):
+        per_copy = 2 ** len(blocks)
+        if len(base_copies) * per_copy > max_hypotheses:
+            raise HypothesisLimitError(max_hypotheses)
+        return tuple(
+            tuple(copy) + tuple(
+                v for i, (one, other) in enumerate(blocks)
+                for v in (one if mask >> i & 1 else other))
+            for copy in base_copies
+            for mask in range(per_copy)
+        )
+    results: list[tuple[Any, ...]] = []
+    for copy in base_copies:
+        remaining = max_hypotheses - len(results)
+        if remaining <= 0:
+            raise HypothesisLimitError(max_hypotheses)
+        results.extend(enumerate_valid_cis_sets(copy, blocks, remaining))
+    return tuple(results)

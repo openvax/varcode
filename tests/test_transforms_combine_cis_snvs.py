@@ -549,3 +549,21 @@ def test_composition_with_left_align_and_pair_breakends_preserves_non_snvs(tmp_p
         out2 = left_align_indels(pair_breakends(combine_cis_snvs(vc, sample="tumor")))
     assert list(out1) == list(out2)
     assert len(out1) == 2
+
+
+def test_triploid_pairwise_cis_triangle_declines_three_base_mnv(tmp_path):
+    """Triploid 1|1|0 + 0|1|1 + 1|0|1 in one codon must not combine into a fake 3-base MNV (#851)."""
+    path = _write_phased_vcf(
+        tmp_path,
+        "triploid_codon.vcf",
+        ["tumor"],
+        [
+            "7\t117559590\ts1\tA\tT\t50\tPASS\t.\tGT:PS\t1|1|0:100",
+            "7\t117559591\ts2\tT\tG\t50\tPASS\t.\tGT:PS\t0|1|1:100",
+            "7\t117559592\ts3\tC\tG\t50\tPASS\t.\tGT:PS\t1|0|1:100",
+        ],
+    )
+    vc = load_vcf(path, genome=ENSEMBL81)
+    with pytest.warns(UserWarning, match="contradictory or non-transitive"):
+        out = combine_cis_snvs(vc, sample="tumor")
+    assert list(out) == list(vc)
