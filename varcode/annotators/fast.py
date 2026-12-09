@@ -83,7 +83,9 @@ class FastEffectAnnotator:
         if mt is None:
             if any(getattr(v, "is_structural", False) for v in variants):
                 return NotImplemented
-            mt = apply_variants_to_transcript(variants, transcript)
+            from ..genomic_layout import reconcile_consistent_substitutions
+            mt = apply_variants_to_transcript(
+                reconcile_consistent_substitutions(variants), transcript)
         if mt is None:
             return NotImplemented
         return HaplotypeEffect(

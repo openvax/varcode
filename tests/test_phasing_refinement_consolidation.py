@@ -33,7 +33,7 @@ from varcode import (
     effect_from_json,
     make_rna_outcome,
 )
-from varcode.effects import Deletion, Intergenic, PrematureStop, Silent, Substitution, Unresolved
+from varcode.effects import Deletion, Failure, Intergenic, PrematureStop, Silent, Substitution, Unresolved
 from varcode.effects.codon_tables import STANDARD
 
 ensembl_grch38 = cached_release(81)
@@ -522,3 +522,148 @@ def test_member_aware_lookup_edge_cases_and_subclass_preservation(cftr):
     assert empty.top_priority_effect_per_variant(include_haplotype_members=True) == {}
     assert len(empty.effects_for_variant(v1)) == 0
     assert isinstance(empty.effects_for_variant(v1), CustomEffectCollection)
+
+
+# ---------------------------------------------------------------------------
+# 5. Redundant MNV + constituent SNVs in cis with collapse_cis=True (#836)
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("annotator", ["transcript_model", "dna", "fast", "protein_diff"])
+def test_redundant_mnv_and_constituent_snvs_collapse_cis_forward_strand(cftr, annotator):
+    """Redundant MNV + constituent SNVs in cis realize the coding effect instead of Failure (#836)."""
+    v1 = Variant("7", 117_530_914, "G", "T", genome=ensembl_grch38)
+    vm = Variant("7", 117_530_914, "GT", "TA", genome=ensembl_grch38)
+    v2 = Variant("7", 117_530_915, "T", "A", genome=ensembl_grch38)
+    resolver = _MapPhaseResolver(
+        {(v1, vm): True, (vm, v2): True, (v1, v2): True},
+        phase_source="isovar_rna",
+    )
+
+    solo_mnv = VariantCollection([vm]).effects(
+        annotator=annotator,
+        transcript_filter=lambda t: t.id == cftr.id,
+        raise_on_error=True,
+    )
+    expected = solo_mnv.top_priority_effect()
+
+    for ordered in ([v1, vm, v2], [vm, v1, v2], [v2, vm, v1]):
+        collapsed = VariantCollection(ordered).effects(
+            annotator=annotator,
+            phase_resolver=resolver,
+            transcript_filter=lambda t: t.id == cftr.id,
+            collapse_cis=True,
+            raise_on_error=False,
+        )
+        assert len(collapsed) == 1
+        joint = collapsed.top_priority_effect()
+        assert not isinstance(joint, (Failure, Unresolved))
+        assert joint.mutant_protein_sequence == expected.mutant_protein_sequence
+        assert len(joint.variants) == 3
+        assert set(joint.variants) == {v1, vm, v2}
+        for member in ordered:
+            assert list(collapsed.effects_for_variant(member)) == [joint]
+        per_var = collapsed.top_priority_effect_per_variant(include_haplotype_members=True)
+        assert set(per_var) == {v1, vm, v2}
+        assert all(eff is joint for eff in per_var.values())
+
+
+@pytest.mark.parametrize("annotator", ["transcript_model", "dna", "fast", "protein_diff"])
+def test_redundant_mnv_and_constituent_snvs_collapse_cis_reverse_strand(annotator):
+    """Reverse-strand redundant MNV + constituent SNVs realize the coding effect (#836)."""
+    brca1 = ensembl_grch38.transcript_by_id("ENST00000357654")
+    assert brca1.on_backward_strand
+    # Pick two consecutive coding bases inside BRCA1 (reverse strand).
+    g_start = 43_082_563
+    offset_hi = brca1.spliced_offset(g_start)
+    offset_lo = brca1.spliced_offset(g_start + 1)
+    assert offset_hi == offset_lo + 1
+    comp = {"A": "T", "T": "A", "C": "G", "G": "C"}
+    ref1 = comp[brca1.sequence[offset_hi]]
+    ref2 = comp[brca1.sequence[offset_lo]]
+    alt1 = "A" if ref1 != "A" else "G"
+    alt2 = "A" if ref2 != "A" else "G"
+
+    v1 = Variant("17", g_start, ref1, alt1, genome=ensembl_grch38)
+    vm = Variant("17", g_start, ref1 + ref2, alt1 + alt2, genome=ensembl_grch38)
+    v2 = Variant("17", g_start + 1, ref2, alt2, genome=ensembl_grch38)
+    resolver = _MapPhaseResolver(
+        {(v1, vm): True, (vm, v2): True, (v1, v2): True},
+        phase_source="isovar_rna",
+    )
+
+    expected = VariantCollection([vm]).effects(
+        annotator=annotator,
+        transcript_filter=lambda t: t.id == brca1.id,
+        raise_on_error=True,
+    ).top_priority_effect()
+
+    collapsed = VariantCollection([v1, vm, v2]).effects(
+        annotator=annotator,
+        phase_resolver=resolver,
+        transcript_filter=lambda t: t.id == brca1.id,
+        collapse_cis=True,
+        raise_on_error=False,
+    )
+    assert len(collapsed) == 1
+    joint = collapsed.top_priority_effect()
+    assert not isinstance(joint, (Failure, Unresolved))
+    assert joint.mutant_protein_sequence == expected.mutant_protein_sequence
+    assert joint.variants == (v1, vm, v2)
+
+
+def test_redundant_mnv_conflicts_still_fail_closed_and_preserve_germline_composition(cftr):
+    """Conflicting overlapping cis edits still fail closed; germline conflicts stay Unresolved (#836, #830)."""
+    v1 = Variant("7", 117_530_914, "G", "T", genome=ensembl_grch38)
+    vm = Variant("7", 117_530_914, "GT", "TA", genome=ensembl_grch38)
+    v2_ok = Variant("7", 117_530_915, "T", "A", genome=ensembl_grch38)
+    v2_conflict = Variant("7", 117_530_915, "T", "C", genome=ensembl_grch38)
+
+    conflict_resolver = _MapPhaseResolver(
+        {(v1, vm): True, (vm, v2_conflict): True, (v1, v2_conflict): True},
+        phase_source="isovar_rna",
+    )
+    with pytest.raises(ValueError, match="does not match realized layout"):
+        VariantCollection([v1, vm, v2_conflict]).effects(
+            annotator="transcript_model",
+            phase_resolver=conflict_resolver,
+            transcript_filter=lambda t: t.id == cftr.id,
+            collapse_cis=True,
+            raise_on_error=True,
+        )
+    failed = VariantCollection([v1, vm, v2_conflict]).effects(
+        annotator="transcript_model",
+        phase_resolver=conflict_resolver,
+        transcript_filter=lambda t: t.id == cftr.id,
+        collapse_cis=True,
+        raise_on_error=False,
+    )
+    assert len(failed) == 1
+    assert isinstance(failed.top_priority_effect(), Failure)
+
+    # Consistent somatic MNV+SNVs colliding with a different cis germline allele -> germline_composition.
+    germline_conflict = Variant("7", 117_530_914, "G", "C", genome=ensembl_grch38)
+    gctx = GermlineContext.from_variants([germline_conflict])
+    ok_resolver = _MapPhaseResolver(
+        {
+            (v1, vm): True,
+            (vm, v2_ok): True,
+            (v1, v2_ok): True,
+            (v1, germline_conflict): True,
+            (vm, germline_conflict): True,
+            (v2_ok, germline_conflict): True,
+        },
+        phase_source="isovar_rna",
+    )
+    g_effects = VariantCollection([v1, vm, v2_ok]).effects(
+        annotator="transcript_model",
+        germline=gctx,
+        phase_resolver=ok_resolver,
+        transcript_filter=lambda t: t.id == cftr.id,
+        collapse_cis=True,
+        raise_on_error=False,
+    )
+    assert len(g_effects) == 1
+    top = g_effects.top_priority_effect()
+    assert isinstance(top, Unresolved)
+    assert top.mechanism == "germline_composition"
