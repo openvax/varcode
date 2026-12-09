@@ -584,3 +584,123 @@ def test_polyploid_per_copy_grouping_handles_subset_copies_uncalled_and_hom(tmp_
         (117530914, 117531100, 117531114),
         (117531100, 117531114),
     ]
+
+
+@pytest.mark.parametrize("annotator", ["dna", "transcript_model"])
+def test_mixed_germline_somatic_triploid_recovers_both_somatic_copies(tmp_path, annotator):
+    """Germline background A (1|1|0) + B (0|1|1) with somatic C (1|0|1) matches independent AC and BC copies (#853)."""
+    from varcode import GermlineContext, VariantCollection
+    from varcode.effects import Substitution
+
+    vc = _load_synthetic_phased_vcf(tmp_path, "mixed_triploid", [
+        "7 117530914 . G T . PASS . GT:PS 1|1|0:100",
+        "7 117530915 . T A . PASS . GT:PS 0|1|1:100",
+        "7 117531100 . T A . PASS . GT:PS 1|0|1:100",
+    ])
+    a, b, c = vc
+    resolver = VCFPhaseResolver(vc, "S")
+
+    def _cftr_effect(germline_members, phase_resolver_obj=resolver):
+        effects = VariantCollection([c]).effects(
+            annotator=annotator,
+            germline=GermlineContext.from_variants(germline_members),
+            phase_resolver=phase_resolver_obj,
+        )
+        return next(e for e in effects if e.transcript_id == "ENST00000003084")
+
+    combined = _cftr_effect([a, b])
+    # Annotating each somatic-bearing chromosome copy independently (Copy 0: A+C, Copy 2: B+C).
+    vc_copy0 = _load_synthetic_phased_vcf(tmp_path, "copy0", [
+        "7 117530914 . G T . PASS . GT:PS 1|0:100",
+        "7 117531100 . T A . PASS . GT:PS 1|0:100",
+    ])
+    vc_copy2 = _load_synthetic_phased_vcf(tmp_path, "copy2", [
+        "7 117530915 . T A . PASS . GT:PS 1|0:100",
+        "7 117531100 . T A . PASS . GT:PS 1|0:100",
+    ])
+    copy_a = _cftr_effect([vc_copy0[0]], VCFPhaseResolver(vc_copy0, "S"))
+    copy_b = _cftr_effect([vc_copy2[0]], VCFPhaseResolver(vc_copy2, "S"))
+
+    assert isinstance(combined, Substitution)
+    assert combined.germline_phase_state == "phased"
+    assert len(combined.candidates) == 2
+
+    def _signature(effect):
+        baseline_seq = (
+            effect.baseline_transcript.mutant_protein_sequence
+            if effect.baseline_transcript is not None
+            else effect.original_protein_sequence
+        )
+        return (type(effect).__name__, baseline_seq, effect.mutant_protein_sequence)
+
+    combined_sigs = {_signature(cand.effect) for cand in combined.candidates}
+    expected_sigs = {_signature(copy_a), _signature(copy_b)}
+    assert combined_sigs == expected_sigs
+    assert all(len(mut) == 1480 and len(base) == 1480 for _, base, mut in combined_sigs)
+
+    # With only [a] supplied alongside the triploid resolver, Copy 0 has A+C and Copy 2 has WT+C.
+    only_a = _cftr_effect([a])
+    wt_copy = _cftr_effect([], None)
+    assert {_signature(cand.effect) for cand in only_a.candidates} == {
+        _signature(copy_a),
+        _signature(wt_copy),
+    }
+
+
+def test_mixed_germline_somatic_copy_phasing_edge_cases(tmp_path):
+    """Diploid hom-somatic + compound-het germline, singleton WT copy, and mixed trans/unphased germline (#853)."""
+    from varcode import GermlineContext, VariantCollection
+    from varcode.effects import Substitution
+    from varcode.germline_phasing import partition_germline_by_phase
+
+    # 1) Diploid homozygous somatic (1|1) + compound-het germline (1|0, 0|1) reproduces AC and BC.
+    vc_dip = _load_synthetic_phased_vcf(tmp_path, "mixed_dip_hom_som", [
+        "7 117530914 . G T . PASS . GT:PS 1|0:100",
+        "7 117530915 . T A . PASS . GT:PS 0|1:100",
+        "7 117531100 . T A . PASS . GT:PS 1|1:100",
+    ])
+    a, b, c = vc_dip
+    r_dip = VCFPhaseResolver(vc_dip, "S")
+    combined = next(
+        e for e in VariantCollection([c]).effects(
+            germline=GermlineContext.from_variants([a, b]), phase_resolver=r_dip)
+        if e.transcript_id == "ENST00000003084"
+    )
+    assert isinstance(combined, Substitution)
+    assert len(combined.candidates) == 2
+    assert all(len(cand.effect.mutant_protein_sequence) == 1480 for cand in combined.candidates)
+
+    # 2) Triploid somatic on 2 copies where Copy 0 carries germline A and Copy 1 is WT at A.
+    vc_wt = _load_synthetic_phased_vcf(tmp_path, "mixed_triploid_wt_copy", [
+        "7 117530914 . G T . PASS . GT:PS 1|0|0:100",
+        "7 117531100 . T A . PASS . GT:PS 1|1|0:100",
+    ])
+    g_a, som_c = vc_wt
+    phase_wt = partition_germline_by_phase(som_c, [g_a], VCFPhaseResolver(vc_wt, "S"))
+    assert set(phase_wt.cis_copies) == {(g_a,), ()}
+    assert {(h.cis, h.phase_state) for h in phase_wt.hypotheses()} == {
+        ((g_a,), "phased"),
+        ((), "phased"),
+    }
+
+    # 3) Triploid somatic + two copy-phased germline + one trans germline + one unphased germline.
+    vc_ext = _load_synthetic_phased_vcf(tmp_path, "mixed_triploid_ext", [
+        "7 117530914 . G T . PASS . GT:PS 1|1|0:100",
+        "7 117530915 . T A . PASS . GT:PS 0|1|1:100",
+        "7 117531100 . T A . PASS . GT:PS 1|0|1:100",
+        "7 117531114 . G T . PASS . GT:PS 0|1|0:100",
+        "7 117531120 . G A . PASS . GT 0/1",
+    ])
+    ga, gb, sc, g_trans, g_unphased = vc_ext
+    phase_ext = partition_germline_by_phase(
+        sc, [ga, gb, g_trans, g_unphased], VCFPhaseResolver(vc_ext, "S"))
+    assert phase_ext.cis_copies == ((ga,), (gb,))
+    assert phase_ext.trans == (g_trans,)
+    assert phase_ext.unphased == (g_unphased,)
+    assert {h.cis for h in phase_ext.hypotheses()} == {
+        (ga,),
+        (ga, g_unphased),
+        (gb,),
+        (gb, g_unphased),
+    }
+    assert all(h.phase_state == "unknown" for h in phase_ext.hypotheses())

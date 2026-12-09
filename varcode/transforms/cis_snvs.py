@@ -19,7 +19,7 @@ import warnings
 
 from ..errors import InvalidContigError, SampleNotFoundError
 from ..genome_sequence import reference_range
-from ..phasing import VCFPhaseResolver, query_in_cis
+from ..phasing import VCFPhaseResolver, query_cis_groups, query_in_cis
 from ..variant import Variant
 from ..variant_collection import VariantCollection
 
@@ -416,9 +416,8 @@ def _find_cis_codon_cliques(
             for a_pos in range(len(comp_indices))
             for b_pos in range(a_pos + 1, len(comp_indices))
         )
-        cis_groups_fn = getattr(resolver, "cis_groups", None)
-        if is_clique and cis_groups_fn is not None:
-            groups = cis_groups_fn(comp_variants, transcript=transcript)
+        if is_clique:
+            groups = query_cis_groups(resolver, comp_variants, transcript=transcript)
             if groups is not None:
                 is_clique = any(frozenset(comp_variants) <= frozenset(g) for g in groups)
         if not is_clique:

@@ -35,11 +35,10 @@ from .germline import (
 from .germline_conflicts import (
     bipartite_conflict_edges,
     conflict_adjacency,
-    count_valid_phase_hypotheses,
-    enumerate_valid_cis_sets,
-    has_cis_conflict,
+    count_partition_hypotheses,
+    enumerate_partition_cis_sets,
 )
-from .phasing import query_in_cis
+from .phasing import query_in_cis, resolve_somatic_germline_copies
 
 logger = logging.getLogger(__name__)
 
@@ -69,8 +68,6 @@ class PhaseHypothesis:
     phase_state: str = "unknown"
 
 
-
-
 @dataclass(frozen=True)
 class PhasePartition(DataclassSerializable):
     """Germline variants near a somatic variant, split by what is known
@@ -90,11 +87,17 @@ class PhasePartition(DataclassSerializable):
     trans: Tuple = ()
     linked: Tuple = ()
     implicit: bool = False
+    cis_copies: Tuple = ()
 
     @property
     def unphased(self) -> Tuple:
+        if not self.cis_copies:
+            return tuple(
+                v for v in self.germline if v not in self.cis and v not in self.trans)
+        copy_phased = tuple(v for copy in self.cis_copies for v in copy)
         return tuple(
-            v for v in self.germline if v not in self.cis and v not in self.trans)
+            v for v in self.germline
+            if v not in self.cis and v not in self.trans and v not in copy_phased)
 
     @property
     def blocks(self) -> Tuple:
@@ -107,23 +110,22 @@ class PhasePartition(DataclassSerializable):
     @property
     def hypothesis_count(self) -> int:
         """Number of physically valid phase hypotheses across :attr:`blocks`."""
-        blocks = self.blocks
-        if not blocks or not has_cis_conflict(self.germline):
-            return 2 ** len(blocks)
-        return count_valid_phase_hypotheses(self.cis, blocks)
+        base_copies = self.cis_copies or (self.cis,)
+        return count_partition_hypotheses(base_copies, self.blocks, self.germline)
 
     def hypotheses(
             self, max_hypotheses: int = DEFAULT_MAX_PHASE_HYPOTHESES,
     ) -> Tuple[PhaseHypothesis, ...]:
         """Enumerate phase hypotheses, keeping known phase fixed in each.
 
-        Known phase gives one hypothesis (``phase_state`` ``"phased"``,
-        or ``"implicit"`` on hemizygous contigs). Otherwise there is one
-        ``"unknown"`` hypothesis per physically valid assignment of
-        :attr:`blocks` (overlapping/multi-allelic germline variants are never
-        placed together in ``cis``). Haplotype labels depend only on the cis
-        set: ``"A"`` when every germline variant is cis, ``"B"`` when none is,
-        otherwise ``"A_mixed_<mask>"`` over :attr:`germline`.
+        Known phase gives one hypothesis per somatic-bearing chromosome copy
+        (``phase_state`` ``"phased"``, or ``"implicit"`` on hemizygous contigs).
+        Otherwise there is one ``"unknown"`` hypothesis per physically valid
+        assignment of :attr:`blocks` (overlapping/multi-allelic germline
+        variants are never placed together in ``cis``). Haplotype labels depend
+        only on the cis set: ``"A"`` when every germline variant is cis,
+        ``"B"`` when none is, otherwise ``"A_mixed_<mask>"`` over
+        :attr:`germline`.
 
         Raises
         ------
@@ -132,20 +134,11 @@ class PhasePartition(DataclassSerializable):
         """
         max_hypotheses = check_max_hypotheses(max_hypotheses)
         blocks = self.blocks
-        if not blocks:
-            return (self._hypothesis(
-                self.cis, "implicit" if self.implicit else "phased"),)
-        if not has_cis_conflict(self.germline):
-            if self.hypothesis_count > max_hypotheses:
-                raise HypothesisLimitError(max_hypotheses)
-            return tuple(
-                self._hypothesis(self.cis + tuple(
-                    v for i, (one, other) in enumerate(blocks)
-                    for v in (one if mask >> i & 1 else other)), "unknown")
-                for mask in range(self.hypothesis_count))
-        return tuple(
-            self._hypothesis(cis, "unknown")
-            for cis in enumerate_valid_cis_sets(self.cis, blocks, max_hypotheses))
+        base_copies = self.cis_copies or (self.cis,)
+        phase_state = ("implicit" if self.implicit else "phased") if not blocks else "unknown"
+        cis_sets = enumerate_partition_cis_sets(
+            base_copies, blocks, self.germline, max_hypotheses)
+        return tuple(self._hypothesis(cis, phase_state) for cis in cis_sets)
 
     def _hypothesis(self, cis, phase_state):
         in_cis = [v in cis for v in self.germline]
@@ -189,32 +182,37 @@ def partition_germline_by_phase(
     if is_hemizygous and not any(germline_adj):
         return PhasePartition(germline=germline, cis=germline, implicit=True)
     if is_hemizygous:
-        fixed_cis = tuple(
-            g for idx, g in enumerate(germline) if not germline_adj[idx]
-        )
+        fixed_cis = tuple(g for idx, g in enumerate(germline) if not germline_adj[idx])
     else:
-        conflicting_hom = [
-            g for idx, g in enumerate(germline)
-            if g in homozygous and germline_adj[idx]
-        ]
+        conflicting_hom = [g for idx, g in enumerate(germline) if g in homozygous and germline_adj[idx]]
         if conflicting_hom:
             logger.warning(
-                "Conflicting overlapping germline variants marked homozygous "
-                "(%s); treating them as mutually exclusive alternatives",
-                conflicting_hom,
-            )
-        fixed_cis = tuple(
-            g for idx, g in enumerate(germline)
-            if g in homozygous and not germline_adj[idx]
-        )
+                "Conflicting overlapping germline variants marked homozygous (%s); "
+                "treating them as mutually exclusive alternatives", conflicting_hom)
+        fixed_cis = tuple(g for idx, g in enumerate(germline) if g in homozygous and not germline_adj[idx])
     rest = [g for g in germline if g not in fixed_cis]
+    cis_variants = tuple(cis_variants)
+    copy_resolved = (
+        resolve_somatic_germline_copies(
+            somatic_variant, germline, rest, fixed_cis, cis_variants, phase_resolver)
+        if phase_resolver is not None and rest else None
+    )
+    if copy_resolved is not None:
+        unique_copies, shared_cis, known_trans, remaining_rest = copy_resolved
+        anchor = type("_Anchor", (), {"contig": somatic_variant.contig})()
+        linked = (
+            partition_germline_by_phase(anchor, remaining_rest, phase_resolver).linked
+            if len(remaining_rest) > 1 else ()
+        )
+        return PhasePartition(
+            germline=germline, cis=shared_cis, trans=known_trans,
+            linked=linked, implicit=False, cis_copies=unique_copies)
     # Union-find over the somatic variant (node 0), ``rest``, and any
     # additional cis-group members. Parity is 0 for the same haplotype
     # as the parent node and 1 for the other one.
     nodes = [somatic_variant] + rest
     rest_count = len(rest)
     rest_adj = conflict_adjacency(rest)
-    cis_variants = tuple(cis_variants)
     for variant in cis_variants:
         if not detect_germline_overlap(variant, nodes + list(fixed_cis)):
             nodes.append(variant)
@@ -514,12 +512,14 @@ def predict_germline_aware_effect(
         ),
         key=lambda pair: -effect_priority(pair[0]),
     )
+    phase_states = {h.phase_state for h in hypotheses}
+    phase_state = next(iter(phase_states)) if len(phase_states) == 1 else "unknown"
     candidates = tuple(
         EffectCandidate(
             effect=candidate_effect,
             source="varcode_germline",
             phase=tuple((v, "cis") for v in h.cis) + tuple((v, "trans") for v in h.trans),
-            uncertainty=("phasing",),
+            uncertainty=() if h.phase_state in ("phased", "implicit") else ("phasing",),
             evidence={
                 "phase_state": h.phase_state,
                 "haplotype": h.haplotype,
@@ -530,7 +530,7 @@ def predict_germline_aware_effect(
     )
     primary = paired[0][0]
     primary.candidates = candidates
-    primary.germline_phase_state = "unknown"
+    primary.germline_phase_state = phase_state
     primary.germline_variants_in_window = tuple(germline_in_window)
     return primary
 

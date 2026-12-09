@@ -55,6 +55,139 @@ def query_in_cis(phase_resolver, v1, v2, transcript=None) -> Optional[bool]:
     return bool(answer) if answer in (True, False) else None
 
 
+def query_cis_groups(
+    phase_resolver,
+    variants: Sequence[Any],
+    transcript: Any = None,
+    *,
+    min_group_size: int = 2,
+) -> Optional[tuple[tuple[Any, ...], ...]]:
+    """Ask ``phase_resolver`` for per-copy cis haplotype groups over ``variants``.
+
+    Returns a tuple of variant tuples (each with length ``>= min_group_size``)
+    when ``phase_resolver`` exposes ``cis_groups(...)``, or ``None`` when the
+    resolver only supports pairwise ``in_cis`` queries or raises an error
+    (logged as a warning).
+    """
+    cis_groups_fn = getattr(phase_resolver, "cis_groups", None)
+    if cis_groups_fn is None:
+        return None
+    try:
+        if min_group_size != 2:
+            try:
+                groups = cis_groups_fn(
+                    variants, transcript=transcript, min_group_size=min_group_size)
+            except TypeError:
+                groups = cis_groups_fn(variants, transcript=transcript)
+        else:
+            groups = cis_groups_fn(variants, transcript=transcript)
+    except Exception as error:
+        logger.warning(
+            "Phase resolver %s cis_groups failed: %s",
+            type(phase_resolver).__name__, error)
+        return None
+    if groups is None:
+        return None
+    return tuple(tuple(g) for g in groups if len(g) >= min_group_size)
+
+
+def resolve_somatic_germline_copies(
+    somatic_variant: Any,
+    germline: Sequence[Any],
+    rest: Sequence[Any],
+    fixed_cis: Sequence[Any],
+    cis_variants: Sequence[Any],
+    phase_resolver: Any,
+) -> Optional[tuple[tuple[tuple[Any, ...], ...], tuple[Any, ...], tuple[Any, ...], list[Any]]]:
+    """Resolve distinct somatic-bearing chromosome copies for germline phasing (#853).
+
+    Returns ``(unique_copies, shared_cis, known_trans, remaining_rest)`` when
+    ``phase_resolver`` exposes ``cis_groups`` and ``somatic_variant`` (plus
+    non-overlapping ``cis_variants``) sit on two or more distinct chromosome
+    copies carrying different germline subsets. Returns ``None`` otherwise so
+    callers use the standard single-copy path.
+    """
+    if getattr(phase_resolver, "cis_groups", None) is None:
+        return None
+    from .germline import detect_germline_overlap
+
+    forced_list = [g for g in rest if detect_germline_overlap(g, cis_variants)]
+    somatic_anchors = [somatic_variant] + [
+        v for v in cis_variants
+        if not detect_germline_overlap(v, [somatic_variant] + list(germline))
+    ]
+    fixed_list = list(fixed_cis)
+    cis_any_copy = [
+        g for g in rest
+        if g not in forced_list
+        and all(query_in_cis(phase_resolver, s, g) is True for s in somatic_anchors)
+    ]
+    if not cis_any_copy:
+        return None
+    # Partition cis_any_copy into mutually phased clusters (pairs whose
+    # relative phase is known, i.e. in_cis is True or False rather than None).
+    # Under a homozygous somatic call, a second phase block (PS=200) or an
+    # unphased 0/1 germline variant has in_cis=None with PS=100 and must stay
+    # in remaining_rest to enumerate across every copy of the primary block.
+    n_cand = len(cis_any_copy)
+    visited = [False] * n_cand
+    clusters: list[list[Any]] = []
+    for start in range(n_cand):
+        if visited[start]:
+            continue
+        stack = [start]
+        cluster: list[int] = []
+        while stack:
+            cur = stack.pop()
+            if visited[cur]:
+                continue
+            visited[cur] = True
+            cluster.append(cur)
+            for nxt in range(n_cand):
+                if not visited[nxt] and query_in_cis(
+                        phase_resolver, cis_any_copy[cur], cis_any_copy[nxt]) is not None:
+                    stack.append(nxt)
+        clusters.append([cis_any_copy[i] for i in sorted(cluster)])
+
+    chosen_cluster: Optional[list[Any]] = None
+    chosen_copies: Optional[list[tuple[Any, ...]]] = None
+    for cluster in clusters:
+        raw_groups = query_cis_groups(
+            phase_resolver, list(somatic_anchors) + cluster, min_group_size=1)
+        if raw_groups is None:
+            continue
+        seen: list[tuple[Any, ...]] = []
+        for group in raw_groups:
+            if not all(s in group for s in somatic_anchors):
+                continue
+            copy_germline = tuple(
+                g for g in germline
+                if g in fixed_list or g in forced_list or g in group
+            )
+            if copy_germline not in seen:
+                seen.append(copy_germline)
+        if len(seen) > 1:
+            chosen_cluster = cluster
+            chosen_copies = seen
+            break
+
+    if chosen_cluster is None or chosen_copies is None:
+        return None
+    known_trans = []
+    remaining_rest = []
+    for g in rest:
+        if g in forced_list or g in chosen_cluster:
+            continue
+        if any(query_in_cis(phase_resolver, s, g) is False for s in somatic_anchors):
+            known_trans.append(g)
+        else:
+            remaining_rest.append(g)
+    shared_cis = tuple(
+        g for g in germline if all(g in copy for copy in chosen_copies)
+    )
+    return tuple(chosen_copies), shared_cis, tuple(known_trans), remaining_rest
+
+
 @runtime_checkable
 class ReadPhasingSource(Protocol):
     """Reports per-variant read-level evidence and co-occurring partners.
@@ -347,7 +480,11 @@ class VCFPhaseResolver:
         return False
 
     def cis_groups(
-        self, variants: Sequence[Any], transcript: Any = None,
+        self,
+        variants: Sequence[Any],
+        transcript: Any = None,
+        *,
+        min_group_size: int = 2,
     ) -> tuple[tuple[Any, ...], ...]:
         """Partition ``variants`` into per-copy cis haplotype groups (#851).
 
@@ -367,14 +504,17 @@ class VCFPhaseResolver:
         transcript : Transcript, optional
             Accepted for interface symmetry with :meth:`in_cis`; DNA phase
             grouping is isoform-agnostic.
+        min_group_size : int, default 2
+            Minimum number of variants required in each returned copy group.
+            Pass ``1`` to retain singleton chromosome copies (used when
+            resolving somatic-bearing copies against germline backgrounds).
 
         Returns
         -------
         tuple[tuple[Variant, ...], ...]
-            Distinct multi-variant cis groups (each of length ``>= 2``) in
+            Distinct cis groups (each of length ``>= min_group_size``) in
             deterministic input-index order. Returns an empty tuple when no
-            two input variants share a phased or homozygous-alt chromosome
-            copy.
+            chromosome copy carries at least ``min_group_size`` input variants.
         """
         by_contig: dict[Any, dict[str, Any]] = {}
         for idx, variant in enumerate(variants):
@@ -412,11 +552,11 @@ class VCFPhaseResolver:
                     copy_phased = [idx for idx, _, slots in entries if copy_idx in slots]
                     if copy_phased:
                         members = frozenset(copy_phased + hom)
-                        if len(members) >= 2:
+                        if len(members) >= min_group_size:
                             block_copies.append((copy_idx, members))
                     elif (
                         single_complete_block
-                        and len(hom) >= 2
+                        and len(hom) >= min_group_size
                         and all(gt.alleles[copy_idx] is not None for _, gt, _ in entries)
                     ):
                         block_copies.append((copy_idx, frozenset(hom)))
@@ -439,10 +579,11 @@ class VCFPhaseResolver:
                         groups.add(members)
 
             for u in unphased:
-                if hom:
-                    groups.add(frozenset([u] + hom))
+                members = frozenset([u] + hom)
+                if len(members) >= min_group_size:
+                    groups.add(members)
 
-            if not blocks and not unphased and len(hom) >= 2:
+            if not blocks and not unphased and len(hom) >= min_group_size:
                 groups.add(frozenset(hom))
 
         ordered = sorted(groups, key=lambda s: tuple(sorted(s)))
@@ -579,11 +720,9 @@ def _partition_cis_groups(unique, phase_resolver, transcript):
     (#841), and preserves read-phasing transitivity across connected cis
     components when no trans edges are present.
     """
-    cis_groups_fn = getattr(phase_resolver, "cis_groups", None)
-    if cis_groups_fn is not None:
-        groups = cis_groups_fn(unique, transcript=transcript)
-        if groups is not None:
-            return [tuple(g) for g in groups if len(g) >= 2]
+    groups = query_cis_groups(phase_resolver, unique, transcript=transcript)
+    if groups is not None:
+        return list(groups)
 
     n = len(unique)
     cis_adj: list[set[int]] = [set() for _ in range(n)]

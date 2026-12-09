@@ -2,8 +2,10 @@
 
 ## v14.7.1
 
-- Fix polyploid VCF haplotype grouping emitting a joint protein effect absent from every chromosome copy (#851):
-  - Add `VCFPhaseResolver.cis_groups(variants, transcript=None)` (duck-typed by haplotype grouping, `ORFPhaseResolver`, and `combine_cis_snvs`) to partition phased variants directly by chromosome copy slot within each `(contig, phase_set, ploidy)` block, so polyploid pairwise-cis triangles such as triploid `1|1|0`, `0|1|1`, and `1|0|1` emit the three actual per-copy haplotypes (`AB`, `AC`, `BC`) instead of an absent three-variant chimera (`ABC`), while preserving real distinct subset copies (e.g. `1|1|0` + `1|1|0` + `0|1|0` emitting both `AB` and `ABC`) and suppressing copies only distinguished by uncalled `.` alleles.
+- Fix polyploid VCF per-copy haplotype grouping across both collection phasing and mixed germline-somatic annotation (#851, #853):
+  - Add `VCFPhaseResolver.cis_groups(variants, transcript=None, *, min_group_size=2)` and `query_cis_groups(...)` (duck-typed by haplotype grouping, germline phase partitioning, `ORFPhaseResolver`, and `combine_cis_snvs`) to partition phased variants directly by chromosome copy slot within each `(contig, phase_set, ploidy)` block.
+  - Triploid pairwise-cis triangles such as `1|1|0`, `0|1|1`, and `1|0|1` now emit the three actual per-copy haplotypes (`AB`, `AC`, `BC`) instead of an absent three-variant chimera (`ABC`) (#851), while preserving real distinct subset copies (e.g. `1|1|0` + `1|1|0` + `0|1|0` emitting both `AB` and `ABC`) and suppressing copies only distinguished by uncalled `.` alleles.
+  - Extend `PhasePartition` (`cis_copies`) and `partition_germline_by_phase` to resolve distinct somatic-bearing chromosome copies from `cis_groups(..., min_group_size=1)`, so mixed germline-somatic annotation (e.g. germline `1|1|0` + `0|1|1` with somatic `1|0|1`, or diploid compound-het germline with homozygous somatic `1|1`) reproduces the exact patient baseline and mutant proteins of each somatic-bearing copy independently instead of merging germline alleles from different copies (#853).
   - Require matching ploidies in `VCFPhaseResolver.in_cis` before comparing slot indices across phased records in the same phase set, and require single-copy support in `combine_cis_snvs` before proposing a multi-SNV codon clique.
 
 ## v14.7.0

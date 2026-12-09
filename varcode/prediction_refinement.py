@@ -658,15 +658,36 @@ def partition_local_phase_blocks(
         else:
             open_blocks.append((tuple(one), tuple(other)))
 
-    interacting_cis = tuple(v for v in phase.cis if _is_local(v))
+    interacting_copies: tuple[tuple[Any, ...], ...] = ()
+    if phase.cis_copies:
+        seen_copies: list[tuple[Any, ...]] = []
+        for copy in phase.cis_copies:
+            local_copy = tuple(v for v in copy if _is_local(v))
+            if local_copy not in seen_copies:
+                seen_copies.append(local_copy)
+        if len(seen_copies) > 1:
+            interacting_copies = tuple(seen_copies)
+            interacting_cis = tuple(
+                v for v in phase.germline if all(v in c for c in interacting_copies)
+            )
+        elif len(seen_copies) == 1:
+            interacting_cis = seen_copies[0]
+        else:
+            interacting_cis = ()
+    else:
+        interacting_cis = tuple(v for v in phase.cis if _is_local(v))
     interacting_trans = tuple(v for v in phase.trans if _is_local(v))
     interacting_unphased = tuple(
         v for block in interacting_blocks for side in block for v in side
     )
+    copy_members = tuple(v for c in interacting_copies for v in c)
     interacting_germline = tuple(
         v
         for v in phase.germline
-        if v in interacting_cis or v in interacting_trans or v in interacting_unphased
+        if v in interacting_cis
+        or v in interacting_trans
+        or v in interacting_unphased
+        or v in copy_members
     )
     linked_set = set(phase.linked)
     interacting_linked = tuple(b for b in interacting_blocks if b in linked_set)
@@ -677,6 +698,7 @@ def partition_local_phase_blocks(
         trans=interacting_trans,
         linked=interacting_linked,
         implicit=phase.implicit,
+        cis_copies=interacting_copies,
     )
     return interacting_phase, tuple(open_blocks)
 

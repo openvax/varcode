@@ -318,7 +318,7 @@ def build_phased_fusion_effect(
                     evidence=ev,
                     mechanisms=("fusion",),
                     phase=phase_items,
-                    uncertainty=("phasing",) if len(phase_hypotheses) > 1 else (),
+                    uncertainty=() if hyp.phase_state in ("phased", "implicit") else ("phasing",),
                 )
             )
     if not fusion_effects:
@@ -327,12 +327,11 @@ def build_phased_fusion_effect(
     primary.variants = tuple(variants)
     primary.candidates = tuple(candidates)
     if germline_variants:
+        phase_states = {h.phase_state for h in phase_hypotheses}
         setattr(
             primary,
             "germline_phase_state",
-            phase_hypotheses[0].phase_state
-            if len(phase_hypotheses) == 1
-            else "unknown",
+            next(iter(phase_states)) if len(phase_states) == 1 else "unknown",
         )
         setattr(primary, "germline_variants_in_window", tuple(germline_variants))
     return primary
