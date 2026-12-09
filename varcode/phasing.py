@@ -253,78 +253,90 @@ class VCFPhaseResolver:
         except Exception:
             return None
 
-    def _haplotype_slot(self, genotype, variant) -> Optional[int]:
-        """Index into ``genotype.alleles`` where this variant's alt
-        allele sits, or ``None`` when the sample doesn't carry the
-        alt on any called haplotype.
+    def _haplotype_slots(self, genotype, variant) -> tuple[int, ...]:
+        """All indices into ``genotype.alleles`` carrying this variant's alt (#844).
 
         For a multi-allelic VCF row split into multiple Variants,
         each Variant has its own ``alt_allele_index``; this function
-        honors that so ``GT=1|2`` correctly reports the first alt
-        on slot 0 and the second alt on slot 1.
+        honors that so ``GT=1|2`` maps alt 1 to ``(0,)`` and alt 2 to
+        ``(1,)``, and triploid ``GT=1|1|0`` maps alt 1 to ``(0, 1)``.
         """
         if genotype is None:
-            return None
-        alt_idx = self._collection._alt_index_for(variant)
-        for i, allele in enumerate(genotype.alleles):
-            if allele == alt_idx:
-                return i
-        return None
+            return ()
+        alt_idx = self._collection._alt_index_for(variant, sample=self._sample)
+        return tuple(
+            i for i, allele in enumerate(genotype.alleles)
+            if allele == alt_idx
+        )
+
+    def _haplotype_slot(self, genotype, variant) -> Optional[int]:
+        """First index into ``genotype.alleles`` carrying this variant's alt, or ``None``."""
+        slots = self._haplotype_slots(genotype, variant)
+        return slots[0] if slots else None
 
     @staticmethod
     def _is_homozygous_alt(genotype, alt_idx: int) -> bool:
-        """True when every called haplotype carries ``alt_idx``. In
-        that case phase is deterministic regardless of the ``|``/``/``
-        delimiter — both copies carry the alt, so co-occurring
-        homozygous-alt variants are trivially cis on both haplotypes.
+        """True when every copy in ``genotype.alleles`` is called and equals ``alt_idx``.
+
+        Partially called genotypes such as ``./1`` return ``False`` because the
+        uncalled copy could be reference (#843).
         """
-        if genotype is None:
+        if genotype is None or not genotype.alleles:
             return False
-        called = [a for a in genotype.alleles if a is not None]
-        if not called:
-            return False
-        return all(a == alt_idx for a in called)
+        return all(a == alt_idx for a in genotype.alleles)
 
     def in_cis(self, v1, v2, transcript=None) -> Optional[bool]:
-        """Return ``True`` if ``v1`` and ``v2`` are on the same
-        haplotype in the same phase set, ``False`` if they're on
-        different haplotypes in the same phase set, ``None`` when
-        the phase relationship can't be determined (unphased GT,
-        different phase sets, uncalled alleles).
+        """Return ``True`` if ``v1`` and ``v2`` share a haplotype copy on the same
+        chromosome, ``False`` if they are on disjoint phased haplotype slots in
+        the same phase set, or ``None`` when the phase relationship cannot be
+        determined (different chromosomes, unphased GT, different phase sets,
+        or missing/uncalled alleles).
 
-        ``transcript`` is accepted for interface symmetry with
-        :class:`MolecularPhaseResolver.in_cis` but isn't consulted —
-        DNA-level phase is isoform-agnostic.
+        Per VCF 4.3 §1.6.2, phased genotypes on the same chromosome that omit
+        ``PS`` share an implicit chromosome-wide phase set (#845).
         """
+        # Phase sets and homozygous shortcuts never span different chromosomes (#842).
+        if v1.contig != v2.contig:
+            return None
         g1 = self._genotype(v1)
         g2 = self._genotype(v2)
         if g1 is None or g2 is None:
             return None
-        alt1 = self._collection._alt_index_for(v1)
-        alt2 = self._collection._alt_index_for(v2)
-        # Homozygous-alt on either side makes phase deterministic:
-        # every haplotype carries this alt, so it's cis with anything
-        # the OTHER variant sits on. Shortcut before requiring
-        # phased=True.
+        alt1 = self._collection._alt_index_for(v1, sample=self._sample)
+        alt2 = self._collection._alt_index_for(v2, sample=self._sample)
+        # Fully called homozygous-alt on either side guarantees cis with any
+        # called ALT carrier on the same chromosome; never converts missing or
+        # uncalled partner genotypes into definitive trans (#843, #848).
         hom1 = self._is_homozygous_alt(g1, alt1)
         hom2 = self._is_homozygous_alt(g2, alt2)
         if hom1 and hom2:
             return True
         if hom1:
-            # v1 is on every haplotype → cis with v2 iff v2 is called.
-            return self._haplotype_slot(g2, v2) is not None
+            return True if g2.carries_alt(alt2) else None
         if hom2:
-            return self._haplotype_slot(g1, v1) is not None
-        # Otherwise both must be phased and in the same phase set.
+            return True if g1.carries_alt(alt1) else None
+        # Otherwise both must be phased and share a phase set (explicit PS or
+        # the implicit chromosome-wide phase set when both omit PS, #845).
         if not g1.phased or not g2.phased:
             return None
-        if g1.phase_set != g2.phase_set or g1.phase_set is None:
+        if g1.phase_set != g2.phase_set:
             return None
-        s1 = self._haplotype_slot(g1, v1)
-        s2 = self._haplotype_slot(g2, v2)
-        if s1 is None or s2 is None:
+        slots1 = self._haplotype_slots(g1, v1)
+        slots2 = self._haplotype_slots(g2, v2)
+        if not slots1 or not slots2:
             return None
-        return s1 == s2
+        # Polyploid-aware: cis if any haplotype slot carries both alts (#844).
+        if set(slots1) & set(slots2):
+            return True
+        # Disjoint called ALT slots prove trans only when neither partner has
+        # an uncalled allele at the other's ALT slots (and ploidies match).
+        if len(g1.alleles) != len(g2.alleles):
+            return None
+        if any(g2.alleles[i] is None for i in slots1):
+            return None
+        if any(g1.alleles[i] is None for i in slots2):
+            return None
+        return False
 
     def phased_partners(self, variant, transcript=None):
         """Variants in the collection that are cis with ``variant``
@@ -395,6 +407,170 @@ def apply_phase_resolver_to_effects(effects, phase_resolver):
     return effects
 
 
+def _is_homozygous_in_resolver(phase_resolver, variant) -> bool:
+    """Return True when ``phase_resolver`` explicitly knows ``variant`` is homozygous alt."""
+    get_gt = getattr(phase_resolver, "_genotype", None)
+    is_hom = getattr(phase_resolver, "_is_homozygous_alt", None)
+    collection = getattr(phase_resolver, "_collection", None)
+    alt_idx_fn = getattr(collection, "_alt_index_for", None)
+    sample = getattr(phase_resolver, "_sample", None)
+    if get_gt is None or is_hom is None or alt_idx_fn is None:
+        return False
+    try:
+        gt = get_gt(variant)
+        if gt is None:
+            return False
+        return bool(is_hom(gt, alt_idx_fn(variant, sample=sample)))
+    except Exception:
+        return False
+
+
+def _cis_connected_components(nodes, cis_adj):
+    """Return sorted connected components of ``nodes`` under ``cis_adj``."""
+    node_set = set(nodes)
+    visited = set()
+    components = []
+    for start in sorted(node_set):
+        if start in visited:
+            continue
+        stack = [start]
+        comp = []
+        while stack:
+            cur = stack.pop()
+            if cur in visited:
+                continue
+            visited.add(cur)
+            comp.append(cur)
+            for nxt in cis_adj[cur]:
+                if nxt in node_set and nxt not in visited:
+                    stack.append(nxt)
+        components.append(tuple(sorted(comp)))
+    return components
+
+
+def _maximal_trans_free_sets(nodes, trans_adj, max_sets=64):
+    """Enumerate maximal subsets of ``nodes`` containing no explicit trans edge."""
+    node_set = set(nodes)
+    compat = {
+        u: (node_set - trans_adj[u] - {u})
+        for u in node_set
+    }
+    cliques: list[frozenset[int]] = []
+
+    def _bron_kerbosch(r: frozenset[int], p: set[int], x: set[int]) -> None:
+        if len(cliques) >= max_sets:
+            return
+        if not p and not x:
+            cliques.append(r)
+            return
+        pivot = max(p | x, key=lambda u: len(p & compat[u]))
+        for v in list(p - compat[pivot]):
+            _bron_kerbosch(r | {v}, p & compat[v], x & compat[v])
+            p.remove(v)
+            x.add(v)
+            if len(cliques) >= max_sets:
+                return
+
+    _bron_kerbosch(frozenset(), set(node_set), set())
+    return cliques
+
+
+def _partition_cis_groups(unique, phase_resolver, transcript):
+    """Partition ``unique`` variants into physically valid cis haplotype groups.
+
+    Never merges two variants with an explicit ``in_cis(...) is False`` (trans)
+    relationship, and never uses a homozygous-alt site as a transitive bridge
+    between separate heterozygous haplotypes (#841). Preserves read-phasing
+    transitivity across connected cis components when no trans edges or
+    homozygous bridges are present.
+    """
+    n = len(unique)
+    pair_rel: dict[tuple[int, int], Optional[bool]] = {}
+    cis_adj: list[set[int]] = [set() for _ in range(n)]
+    trans_adj: list[set[int]] = [set() for _ in range(n)]
+    for i in range(n):
+        for j in range(i + 1, n):
+            ans = query_in_cis(phase_resolver, unique[i], unique[j], transcript)
+            pair_rel[(i, j)] = ans
+            pair_rel[(j, i)] = ans
+            if ans is True:
+                cis_adj[i].add(j)
+                cis_adj[j].add(i)
+            elif ans is False:
+                trans_adj[i].add(j)
+                trans_adj[j].add(i)
+
+    hom_indices = {
+        i for i in range(n) if _is_homozygous_in_resolver(phase_resolver, unique[i])
+    }
+
+    raw_groups: list[tuple[int, ...]] = []
+    for comp in _cis_connected_components(range(n), cis_adj):
+        if len(comp) < 2:
+            continue
+        comp_set = set(comp)
+        has_trans = any(
+            (trans_adj[u] & comp_set) for u in comp
+        )
+        comp_hom = [u for u in comp if u in hom_indices]
+        comp_non_hom = [u for u in comp if u not in hom_indices]
+        non_hom_comps = _cis_connected_components(comp_non_hom, cis_adj)
+
+        # Fast path: no explicit trans edges and homozygous variants do not
+        # bridge separate heterozygous sub-haplotypes.
+        if not has_trans and len(non_hom_comps) <= 1:
+            raw_groups.append(comp)
+            continue
+
+        # Build trans-free sub-haplotypes on non-homozygous variants first so a
+        # homozygous site (present on every chromosome copy) never bridges two
+        # opposite-slot or unphased heterozygous variants.
+        sub_haplotypes: list[tuple[int, ...]] = []
+        for sub in non_hom_comps:
+            sub_set = set(sub)
+            if not any(trans_adj[u] & sub_set for u in sub):
+                sub_haplotypes.append(sub)
+            else:
+                for clique in _maximal_trans_free_sets(sub, trans_adj):
+                    for cis_sub in _cis_connected_components(clique, cis_adj):
+                        sub_haplotypes.append(cis_sub)
+
+        if not sub_haplotypes:
+            # Component consists exclusively of homozygous sites.
+            if not has_trans:
+                raw_groups.append(comp)
+            else:
+                for clique in _maximal_trans_free_sets(comp, trans_adj):
+                    for cis_sub in _cis_connected_components(clique, cis_adj):
+                        if len(cis_sub) >= 2:
+                            raw_groups.append(cis_sub)
+            continue
+
+        for sub in sub_haplotypes:
+            group = list(sub)
+            for h in comp_hom:
+                if (
+                    all(pair_rel.get((h, u)) is not False for u in group)
+                    and any(pair_rel.get((h, u)) is True for u in group)
+                ):
+                    group.append(h)
+            if len(group) >= 2:
+                raw_groups.append(tuple(sorted(group)))
+
+    # Deduplicate and drop any candidate strictly contained in a larger valid group.
+    unique_sets = sorted(
+        {frozenset(g) for g in raw_groups if len(g) >= 2},
+        key=lambda s: (-len(s), sorted(s)),
+    )
+    maximal: list[frozenset[int]] = []
+    for candidate in unique_sets:
+        if any(candidate < existing for existing in maximal):
+            continue
+        maximal.append(candidate)
+    maximal.sort(key=lambda s: tuple(sorted(s)))
+    return [tuple(unique[i] for i in sorted(s)) for s in maximal]
+
+
 def build_haplotype_effects(
         variant_collection, effects, phase_resolver, annotator=None,
         germline=None, raise_on_error=True):
@@ -418,12 +594,49 @@ def build_haplotype_effects(
     # each effect already knows its transcript, which avoids
     # re-running variant.transcripts for every variant.
     by_transcript: dict[Any, tuple[Any, list[Any]]] = {}
+    fusions_by_five_prime: dict[Any, list[Any]] = {}
     for e in effects:
         t = getattr(e, "transcript", None)
         v = getattr(e, "variant", None)
         if t is None or v is None:
             continue
         by_transcript.setdefault(t.id, (t, []))[1].append(v)
+        five_t = getattr(e, "five_prime_transcript", None)
+        three_t = getattr(e, "three_prime_transcript", None)
+        if (
+            five_t is not None
+            and three_t is not None
+            and five_t.id == t.id
+            and three_t.id != t.id
+        ):
+            fusions_by_five_prime.setdefault(t.id, []).append((e, three_t))
+
+    # Propagate cis-linked partner variants (both cis point variants on a 3'
+    # fusion partner and chained cis breakends leaving that partner) onto the
+    # 5' anchor transcript so multi-gene and phased fusions realize jointly.
+    for anchor_tid, fusion_entries in fusions_by_five_prime.items():
+        anchor_tx, anchor_variants = by_transcript[anchor_tid]
+        visited_tids = {anchor_tid}
+        queue = list(fusion_entries)
+        while queue:
+            fusion_eff, partner_tx = queue.pop(0)
+            if partner_tx.id in visited_tids:
+                continue
+            visited_tids.add(partner_tx.id)
+            partner_entry = by_transcript.get(partner_tx.id)
+            if partner_entry is None:
+                continue
+            _, partner_variants = partner_entry
+            for pv in partner_variants:
+                if pv == fusion_eff.variant:
+                    continue
+                if query_in_cis(phase_resolver, fusion_eff.variant, pv, None):
+                    anchor_variants.append(pv)
+            for next_fusion, next_partner in fusions_by_five_prime.get(partner_tx.id, ()):
+                if query_in_cis(
+                    phase_resolver, fusion_eff.variant, next_fusion.variant, None
+                ):
+                    queue.append((next_fusion, next_partner))
     # Dedup per transcript (a variant can appear in multiple effect
     # rows if it has multiple outcomes, e.g. SpliceOutcomeSet).
     haplotype_effects = []
@@ -437,34 +650,7 @@ def build_haplotype_effects(
                 unique.append(v)
         if len(unique) < 2:
             continue
-        # Partition variants into cis groups using the resolver.
-        # Greedy union-find: for each pair (i, j), if in_cis, merge
-        # their components.
-        parent = list(range(len(unique)))
-
-        def find(i):
-            while parent[i] != i:
-                parent[i] = parent[parent[i]]
-                i = parent[i]
-            return i
-
-        def union(i, j):
-            ri, rj = find(i), find(j)
-            if ri != rj:
-                parent[ri] = rj
-
-        for i in range(len(unique)):
-            for j in range(i + 1, len(unique)):
-                if query_in_cis(
-                        phase_resolver, unique[i], unique[j], transcript):
-                    union(i, j)
-        groups: dict[int, list[Any]] = {}
-        for i in range(len(unique)):
-            groups.setdefault(find(i), []).append(unique[i])
-        for group_members in groups.values():
-            if len(group_members) < 2:
-                continue
-            members = tuple(group_members)
+        for members in _partition_cis_groups(unique, phase_resolver, transcript):
             try:
                 result = NotImplemented if annotate is None else annotate(
                     members, transcript, germline_ctx=germline,

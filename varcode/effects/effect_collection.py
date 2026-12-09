@@ -26,11 +26,11 @@ from ..collection import Collection
 from ..csv_helpers import (
     CONTIG_COLUMN_ALIASES,
     STRUCTURAL_VARIANT_COLUMNS,
-    read_metadata_header,
+    read_csv_with_metadata,
     reject_structural_csv,
     resolve_contig_column,
     warn_on_version_drift,
-    write_metadata_header,
+    write_csv_with_metadata,
 )
 from ..reference_metadata import (
     REFERENCE_COLUMNS, reference_metadata, common_reference_metadata, csv_genomes,
@@ -748,7 +748,7 @@ class EffectCollection(Collection["MutationEffect"]):
         """
         df = self.to_dataframe(include_archive=True, deletion_notation=deletion_notation)
         if not include_header:
-            df.to_csv(path, index=False)
+            write_csv_with_metadata(path, df, include_header=False)
             return
 
         metadata = OrderedDict()
@@ -759,9 +759,7 @@ class EffectCollection(Collection["MutationEffect"]):
         metadata["annotator"] = self.annotator
         metadata["annotator_version"] = self.annotator_version
         metadata["annotated_at"] = self.annotated_at
-        with open(path, "w") as f:
-            write_metadata_header(f, metadata)
-            df.to_csv(f, index=False)
+        write_csv_with_metadata(path, df, metadata=metadata, include_header=True)
 
     def _serialized_reference_name(self):
         """Pick a reference-name string to record in the CSV header.
@@ -825,9 +823,10 @@ class EffectCollection(Collection["MutationEffect"]):
         import warnings
         from ..variant import Variant
 
-        header = read_metadata_header(path)
-        df = pd.read_csv(
-            path, comment="#", dtype={"chr": str, "contig": str, **dict.fromkeys(REFERENCE_COLUMNS, str)})
+        header, df = read_csv_with_metadata(
+            path,
+            dtype={"chr": str, "contig": str, **dict.fromkeys(REFERENCE_COLUMNS, str)},
+        )
         if "effect_json" in df:
             from .structural_serialization import effect_from_json
             if df["effect_json"].isna().any():

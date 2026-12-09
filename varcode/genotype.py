@@ -175,16 +175,27 @@ class Genotype(DataclassSerializable):
         Multi-allelic aware: ``GT=1/2`` queried for alt ``1`` returns
         ``HETEROZYGOUS`` (one copy of this alt, one of a different
         alt); queried for alt ``3`` it returns ``ABSENT``.
+
+        Partially called genotypes (such as ``./1``) leave zygosity
+        undetermined (``MISSING``) when the missing allele could change
+        whether the sample is homozygous or heterozygous, while
+        :meth:`carries_alt` still reports ``True`` (#843).
         """
         called = [a for a in self.alleles if a is not None]
         if len(called) == 0:
             return Zygosity.MISSING
+        has_missing = len(called) < len(self.alleles)
         n_copies = sum(1 for a in called if a == alt_index)
         if n_copies == 0:
-            return Zygosity.ABSENT
-        if n_copies == len(called):
+            return Zygosity.MISSING if has_missing else Zygosity.ABSENT
+        if n_copies == len(self.alleles):
             return Zygosity.HOMOZYGOUS
-        return Zygosity.HETEROZYGOUS
+        if n_copies < len(called):
+            # At least one copy is this alt and at least one called copy is not.
+            return Zygosity.HETEROZYGOUS
+        # All called copies are this alt, but at least one copy is uncalled (e.g. ./1):
+        # carrier status is known (carries_alt=True), but zygosity is undetermined.
+        return Zygosity.MISSING
 
     # ---- depth helpers ----------------------------------------------
 

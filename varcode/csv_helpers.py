@@ -29,9 +29,24 @@ don't fit that shape are ignored (but still skipped on read via
 """
 
 from collections import OrderedDict
+from contextlib import contextmanager
+import csv
+import gzip
+import os
+
+import pandas as pd
 
 
 HEADER_PREFIX = "#"
+_GZIP_MAGIC = b"\x1f\x8b"
+_DEFAULT_LITERAL_CSV_COLUMNS = frozenset(("chr", "contig", "ref", "alt"))
+# Matches pandas default NA strings for non-literal columns while preserving
+# literal contig names ("NA", "NULL", "None", "N/A", ...) and empty indel alleles.
+_PANDAS_DEFAULT_NA_VALUES = (
+    "", "#N/A", "#N/A N/A", "#NA", "-1.#IND", "-1.#QNAN", "-NaN", "-nan",
+    "1.#IND", "1.#QNAN", "<NA>", "N/A", "NA", "NULL", "NaN", "None", "n/a",
+    "nan", "null",
+)
 
 # VariantCollection historically emits a "chr" column and
 # EffectCollection emits "contig" — the reader should accept either so
@@ -152,6 +167,40 @@ def warn_on_version_drift(header_metadata, current_version, source_path):
                         current_annotator_version))
 
 
+def _is_gzip_path(path) -> bool:
+    return os.fspath(path).lower().endswith(".gz")
+
+
+def _is_gzip_file(path) -> bool:
+    with open(path, "rb") as raw:
+        return raw.read(2) == _GZIP_MAGIC
+
+
+@contextmanager
+def open_csv_text(path, mode: str = "r"):
+    """Open a plain or gzip-compressed CSV file in UTF-8 text mode.
+
+    Writing infers gzip compression from a ``.gz`` suffix consistently for both
+    ``include_header=True`` and ``include_header=False`` (#838). Reading detects
+    gzip compression from the file's magic bytes so gzipped and plain-text
+    streams are always decoded accurately.
+    """
+    if "w" in mode:
+        if _is_gzip_path(path):
+            with gzip.open(path, "wt", encoding="utf-8", newline="") as f:
+                yield f
+        else:
+            with open(path, "w", encoding="utf-8", newline="") as f:
+                yield f
+    else:
+        if _is_gzip_file(path):
+            with gzip.open(path, "rt", encoding="utf-8") as f:
+                yield f
+        else:
+            with open(path, "r", encoding="utf-8") as f:
+                yield f
+
+
 def write_metadata_header(file_obj, metadata):
     """Write ``# key=value`` lines for each item in ``metadata``.
 
@@ -164,8 +213,38 @@ def write_metadata_header(file_obj, metadata):
         file_obj.write("%s %s=%s\n" % (HEADER_PREFIX, key, value))
 
 
+def write_csv_with_metadata(path, df, metadata=None, include_header: bool = True):
+    """Write a DataFrame to plain or ``.gz`` CSV with optional ``# key=value`` header."""
+    with open_csv_text(path, "w") as f:
+        if include_header and metadata:
+            write_metadata_header(f, metadata)
+        df.to_csv(f, index=False)
+
+
+def _scan_leading_header(file_obj):
+    """Scan leading ``#`` metadata lines and return ``(metadata, skip_lines, header_line)``."""
+    metadata = OrderedDict()
+    leading_lines = 0
+    header_line = ""
+    for line in file_obj:
+        stripped = line.strip()
+        if not stripped:
+            # Tolerate blank lines between comment block and body.
+            leading_lines += 1
+            continue
+        if not stripped.startswith(HEADER_PREFIX):
+            header_line = line
+            break
+        leading_lines += 1
+        content = stripped[len(HEADER_PREFIX):].strip()
+        if "=" in content:
+            key, _, value = content.partition("=")
+            metadata[key.strip()] = value.strip()
+    return metadata, leading_lines, header_line
+
+
 def read_metadata_header(path):
-    """Parse leading ``#`` lines of a CSV into a dict.
+    """Parse leading ``#`` lines of a plain or gzip-compressed CSV into a dict.
 
     Blank / whitespace-only lines at the top are tolerated and skipped;
     parsing only terminates when a non-blank line that doesn't start
@@ -177,17 +256,51 @@ def read_metadata_header(path):
         ``key -> value`` pairs in the order they appeared. Values are
         always strings; callers are responsible for coercion.
     """
-    metadata = OrderedDict()
-    with open(path, "r") as f:
-        for line in f:
-            stripped = line.strip()
-            if not stripped:
-                # Tolerate blank lines between comment block and body.
-                continue
-            if not stripped.startswith(HEADER_PREFIX):
-                break
-            content = stripped[len(HEADER_PREFIX):].strip()
-            if "=" in content:
-                key, _, value = content.partition("=")
-                metadata[key.strip()] = value.strip()
+    with open_csv_text(path, "r") as f:
+        metadata, _, _ = _scan_leading_header(f)
     return metadata
+
+
+def read_csv_with_metadata(
+        path,
+        *,
+        dtype=None,
+        literal_columns=_DEFAULT_LITERAL_CSV_COLUMNS):
+    """Read a plain or gzip-compressed CSV and its leading ``# key=value`` header.
+
+    Leading ``#`` lines are parsed as metadata and skipped before handing the
+    body to :func:`pandas.read_csv` *without* ``comment="#"``, so embedded
+    ``#`` characters inside contig names (e.g. ``chr1#alt``, #840) never
+    truncate data rows. Columns listed in ``literal_columns`` (by default
+    ``chr``, ``contig``, ``ref``, ``alt``) disable pandas NA substitution so
+    literal contig names like ``NA`` and ``NULL`` (#839) and empty indel
+    alleles are preserved verbatim.
+    """
+    with open_csv_text(path, "r") as f:
+        metadata, leading_lines, header_line = _scan_leading_header(f)
+
+    literal_set = set(literal_columns)
+    na_values = {}
+    if header_line:
+        try:
+            columns = next(csv.reader([header_line]))
+        except StopIteration:
+            columns = []
+        for col in columns:
+            if col not in literal_set:
+                na_values[col] = _PANDAS_DEFAULT_NA_VALUES
+
+    effective_dtype = dict(dtype or {})
+    for col in literal_set:
+        effective_dtype.setdefault(col, str)
+
+    with open_csv_text(path, "r") as f:
+        for _ in range(leading_lines):
+            next(f, None)
+        df = pd.read_csv(
+            f,
+            dtype=effective_dtype,
+            keep_default_na=False,
+            na_values=na_values,
+        )
+    return metadata, df

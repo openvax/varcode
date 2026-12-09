@@ -31,7 +31,6 @@ if _TYPE_CHECKING:
     from .annotators import (
         EffectAnnotator as EffectAnnotator,
         FastEffectAnnotator as FastEffectAnnotator,
-        ProteinDiffEffectAnnotator as ProteinDiffEffectAnnotator,
         TranscriptModelEffectAnnotator as TranscriptModelEffectAnnotator,
         get_annotator as get_annotator,
         get_default_annotator as get_default_annotator,
@@ -47,15 +46,8 @@ if _TYPE_CHECKING:
         normalize_contig_name as normalize_contig_name,
         resolve_contig_name as resolve_contig_name,
     )
-    from .cryptic_exons import (
-        enumerate_candidates as enumerate_cryptic_exon_candidates,
-        enumerate_from_structural_variant as enumerate_from_structural_variant,
-        score_acceptor as score_acceptor,
-        score_donor as score_donor,
-    )
     from .effect_candidates import (
         EffectCandidate as EffectCandidate,
-        candidates_from_effects as candidates_from_effects,
     )
     from .effect_summary import (
         EffectSummary as EffectSummary,
@@ -65,7 +57,6 @@ if _TYPE_CHECKING:
         OutcomeSummary as OutcomeSummary,
         ProteinPreview as ProteinPreview,
         ReferenceAnchor as ReferenceAnchor,
-        summarize_effect as summarize_effect,
     )
     from .splice_events import (
         AffectedSpliceSite as AffectedSpliceSite,
@@ -73,15 +64,10 @@ if _TYPE_CHECKING:
         SpliceEvent as SpliceEvent,
         SpliceEventCollection as SpliceEventCollection,
         SpliceJunctionRef as SpliceJunctionRef,
-        discover_splice_events as discover_splice_events,
     )
     from .prediction_refinement import (
         OutcomeQueryResult as OutcomeQueryResult,
         PhaseSummary as PhaseSummary,
-        partition_local_phase_blocks as partition_local_phase_blocks,
-        query_effect_outcomes as query_effect_outcomes,
-        refine_effect as refine_effect,
-        summarize_phase as summarize_phase,
     )
     from .effect_traversal import (
         Candidate as Candidate,
@@ -100,14 +86,10 @@ if _TYPE_CHECKING:
         Unresolved as Unresolved,
         classification_priority as classification_priority,
         effect_collection_from_json as effect_collection_from_json,
-        effect_collection_from_serializable_repr as effect_collection_from_serializable_repr,
         effect_collection_to_json as effect_collection_to_json,
         effect_from_json as effect_from_json,
-        effect_from_serializable_repr as effect_from_serializable_repr,
-        effect_priority as effect_priority,
         effect_serialization_classes as effect_serialization_classes,
         effect_to_json as effect_to_json,
-        top_priority_effect as top_priority_effect,
     )
     from .effects.effect_classes import (
         CrypticAcceptor as CrypticAcceptor,
@@ -129,10 +111,6 @@ if _TYPE_CHECKING:
         SampleNotFoundError as SampleNotFoundError,
     )
     from .genome import Genome as Genome
-    from .genome_sequence import (
-        reference_base as reference_base,
-        reference_range as reference_range,
-    )
     from .genotype import (
         Genotype as Genotype,
         Zygosity as Zygosity,
@@ -141,12 +119,6 @@ if _TYPE_CHECKING:
         Completeness as Completeness,
         GenomeBuildMismatchError as GenomeBuildMismatchError,
         GermlineContext as GermlineContext,
-        apply_germline_to_transcript as apply_germline_to_transcript,
-        default_germline_window as default_germline_window,
-        detect_germline_overlap as detect_germline_overlap,
-        enumerate_phase_hypotheses as enumerate_phase_hypotheses,
-        partition_germline_by_phase as partition_germline_by_phase,
-        predict_germline_aware_effect as predict_germline_aware_effect,
     )
     from .maf import (
         load_maf as load_maf,
@@ -157,8 +129,6 @@ if _TYPE_CHECKING:
         MutantTranscript as MutantTranscript,
         ReferenceSegment as ReferenceSegment,
         TranscriptEdit as TranscriptEdit,
-        apply_variant_to_transcript as apply_variant_to_transcript,
-        apply_variants_to_transcript as apply_variants_to_transcript,
     )
     from .orf import (
         ORFAnnotation as ORFAnnotation,
@@ -187,7 +157,6 @@ if _TYPE_CHECKING:
         ReadPhasingSource as ReadPhasingSource,
         VCFPhaseResolver as VCFPhaseResolver,
         apply_phase_resolver_to_effects as apply_phase_resolver_to_effects,
-        query_in_cis as query_in_cis,
     )
     from .proteome import to_proteome as to_proteome
     from .protocols import (
@@ -206,12 +175,7 @@ if _TYPE_CHECKING:
         SV_TYPES as SV_TYPES,
         StructuralVariant as StructuralVariant,
     )
-    from .sv_allele_parser import parse_symbolic_alt as parse_symbolic_alt
     from .transcript_layout import CrypticSplicePolicy as CrypticSplicePolicy
-    from .transcript_model import (
-        annotate_transcript_with_context as annotate_transcript_with_context,
-        predict_transcript_model_effect as predict_transcript_model_effect,
-    )
     from .transforms import (
         combine_cis_snvs as combine_cis_snvs,
     )
@@ -469,26 +433,14 @@ __all__ = [
     "MutantTranscript", "ProteinCompleteness", "candidate_provenance",
     "ReferenceSegment",
     "TranscriptEdit",
-    "apply_variant_to_transcript",
-    "apply_variants_to_transcript",
 
     # Unified multi-outcome type (openvax/varcode#299)
     "EffectCandidate",
-    "candidates_from_effects",
     "CrypticSplicePolicy",
-    "annotate_transcript_with_context",
-    "predict_transcript_model_effect",
 
     # Structural variants (openvax/varcode#252 / #264)
     "StructuralVariant",
     "SV_TYPES",
-    "parse_symbolic_alt",
-
-    # Cryptic-exon candidate enumerator (pluggable scorer hook)
-    "enumerate_cryptic_exon_candidates",
-    "enumerate_from_structural_variant",
-    "score_donor",
-    "score_acceptor",
 
     # Phase resolvers (openvax/varcode#269)
     "MolecularPhaseResolver",
@@ -497,7 +449,6 @@ __all__ = [
     "ReadPhasingSource",
     "VCFPhaseResolver",
     "apply_phase_resolver_to_effects",
-    "query_in_cis",
 
     # RNA-evidence resolver (openvax/varcode#259)
     "RNAEvidenceResolver",
@@ -509,7 +460,6 @@ __all__ = [
 
     "EffectAnnotator",
     "FastEffectAnnotator",
-    "ProteinDiffEffectAnnotator",
     "TranscriptModelEffectAnnotator",
     "get_annotator",
     "get_default_annotator",
@@ -522,15 +472,11 @@ __all__ = [
     # effects
     "EffectReference",
     "effect_collection_from_json",
-    "effect_collection_from_serializable_repr",
     "effect_collection_to_json",
     "effect_from_json",
-    "effect_from_serializable_repr",
     "effect_serialization_classes",
     "effect_to_json",
-    "effect_priority",
     "classification_priority",
-    "top_priority_effect",
     "MultiOutcomeEffect",
     "MutationEffect",
     "Unresolved",
@@ -546,20 +492,10 @@ __all__ = [
     # Germline-aware annotation (openvax/varcode#268)
     "GermlineContext",
     "Completeness",
-    "apply_germline_to_transcript",
-    "default_germline_window",
-    "detect_germline_overlap",
     "GermlineAlleleOverlap",
-    "enumerate_phase_hypotheses",
-    "partition_germline_by_phase",
-    "predict_germline_aware_effect",
 
-    # Genome wrapper + tiered reference lookup (openvax/varcode#372)
+    # Genome wrapper + reference-vocabulary name resolution
     "Genome",
-    "reference_base",
-    "reference_range",
-
-    # Reference-vocabulary name resolution (no coordinate conversion)
     "ContigResolution",
     "ContigResolver",
     "normalize_contig_name",
@@ -589,7 +525,6 @@ __all__ = [
     "OutcomeSummary",
     "ProteinPreview",
     "ReferenceAnchor",
-    "summarize_effect",
 
     # discoverable splice events
     "AffectedSpliceSite",
@@ -597,16 +532,14 @@ __all__ = [
     "SpliceEvent",
     "SpliceEventCollection",
     "SpliceJunctionRef",
-    "discover_splice_events",
 
     # bounded local queries & iterative refinement
     "OutcomeQueryResult",
     "PhaseSummary",
-    "partition_local_phase_blocks",
-    "query_effect_outcomes",
-    "refine_effect",
-    "summarize_phase",
 ]
+
+
+_ALL_SET: frozenset[str] = frozenset(__all__)
 
 
 def __getattr__(name: str) -> _Any:
@@ -615,7 +548,8 @@ def __getattr__(name: str) -> _Any:
         module_name, attr_name = target
         module = _importlib.import_module(module_name, __name__)
         value = getattr(module, attr_name)
-        globals()[name] = value
+        if name in _ALL_SET:
+            globals()[name] = value
         return value
     if name in _LAZY_SUBMODULES:
         module = _importlib.import_module(f".{name}", __name__)
@@ -625,4 +559,4 @@ def __getattr__(name: str) -> _Any:
 
 
 def __dir__() -> list[str]:
-    return sorted(set(globals()) | set(__all__))
+    return sorted(__all__)

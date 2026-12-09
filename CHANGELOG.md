@@ -1,5 +1,32 @@
 # Change Log
 
+## v14.7.0
+
+- Unify long-range haplotype and isoform realization on the shared coordinate-aware `GenomicLayout` engine while strictly simplifying and shrinking the public root API surface (`varcode.__all__` reduced from 147 to 117 exports with zero new root exports; runtime lazy compatibility retained during 14.x):
+  - **Disjoint altered protein intervals**: add `MutationEffect.altered_protein_intervals -> tuple[tuple[int, int], ...]` using codon-level genomic-origin mapping and fusion partner baselines so distant cis mutations (e.g. two missenses, missense + downstream frameshift/indel/nonsense, or a fusion with a cis partner mutation) omit unchanged interior wild-type spans while keeping `altered_protein_interval` backwards-compatible.
+  - **Pluggable ML splice evidence composed with cis phasing (#297)**: extend `CrypticSplicePolicy` with `min_splice_delta` and optional `splice_scorer`, add built-in Illumina VCF `INFO/SpliceAI` parsing (verified forward-genomic `POS + DP` coordinates on both strands, auto-wired in `VariantCollection.effects()`), and inject ML donor/acceptor loss and cryptic donor/acceptor gain choices directly onto phased `GenomicLayout`s so ML splicing composes automatically with cis germline and somatic edits.
+  - **Complete-CDS coding consequences for selected noncanonical biotypes (#195)**: add opt-in `annotate_noncanonical_coding: bool = False` on `DNAEffectAnnotator`, `TranscriptModelEffectAnnotator`, `predict_transcript_model_effect`, and `annotate_transcript_with_context` so transcripts with complete annotated CDS (such as Ensembl `nonsense_mediated_decay`, `IG_*_gene`, `TR_*_gene`, and `polymorphic_pseudogene`) receive full coding consequences with `transcript_biotype` provenance while preserving default unfiltered behavior and keeping incomplete noncoding transcripts as `NoncodingTranscript`.
+  - **Phased cis fusions and ordered multi-gene (>2 partner) SV paths (#252)**: realize 2-partner and ordered multi-segment fusion chains composed with cis/unphased germline and somatic point variants across partner transcripts via `GenomicLayout` and `MutantTranscript.reference_segments`, propagate cross-partner cis variants in `build_haplotype_effects`, and accept optional `reference_segments` in `make_fusion_outcome` with full JSON serialization round-trips.
+  - **API surface simplification**: move 30 deprecated, low-level, and method-duplicated helpers (`ProteinDiffEffectAnnotator`, cryptic-exon motif helpers, standalone wrappers duplicated by `MutationEffect`/`Genome` methods, and low-level germline/serialization plumbing) out of `varcode.__all__` into their canonical submodules while keeping runtime compatibility imports during `14.x`.
+- Fix CSV round-trip and parsing regressions in `VariantCollection` and `EffectCollection` (#838, #839, #840):
+  - Write and read `.csv.gz` files consistently with gzip compression for both `include_header=True` and `include_header=False` (#838).
+  - Preserve literal contig names such as `NA` and `NULL` without pandas NA substitution while keeping empty indel allele handling intact (#839).
+  - Skip only leading `#` metadata header lines instead of passing `comment="#"` to pandas so embedded `#` characters in contig names (e.g. `chr1#alt`) never truncate data rows (#840).
+- Fix `build_haplotype_effects` joining known-trans (or unphased) variants into a chimeric haplotype through a shared homozygous-alt site (#841):
+  - Partition cis components respecting explicit `in_cis(...) is False` trans edges (via maximal trans-free cis-connected sub-haplotypes) and preventing homozygous-alt variants from bridging separate heterozygous haplotypes, so diploid `1|0` + `0|1` + `1|1` emits the two real haplotypes instead of a spurious three-variant chimera.
+- Fix VCF phasing and genotype provenance bugs (#842, #843, #844, #845, #846, #847, #848):
+  - Scope `VCFPhaseResolver.in_cis` and `phased_partners` to the same chromosome before phase-set and homozygous shortcuts (#842).
+  - Treat partially called genotypes such as `./1` as known carriers (`carries_alt=True`, retained by `for_sample`) with undetermined zygosity (`Zygosity.MISSING`) rather than `HOMOZYGOUS`, preventing unsupported cis calls (#843).
+  - Compare all ALT haplotype slots in `VCFPhaseResolver` so polyploid genotypes sharing a non-first copy (e.g. `1|1|0` and `0|1|0`) resolve as cis (#844).
+  - Honor VCF 4.3 §1.6.2 implicit chromosome-wide phase sets for phased GT-only records omitting `PS` (#845).
+  - Return `None` (undetermined) instead of `False` (trans) when a homozygous-alt call is paired with a missing `./.` or uncalled genotype (#848).
+  - Resolve `(variant, sample)` metadata and `alt_allele_index` across all sources in `VariantCollection` so unions of single-sample VCFs preserve every sample's genotype independent of operand order (#846).
+  - Preserve per-record metadata and genotypes for retained duplicate rows loaded with `load_vcf(..., distinct=False)` via identity-aware lookup, surfacing an explicit `ValueError` on ambiguous value-only lookup (#847).
+
+## v14.6.2
+
+- Reconcile allele-consistent overlapping cis substitutions (e.g. composite MNV + constituent SNVs) on `GenomicLayout` and `FastEffectAnnotator` instead of failing with `Failure` (#836).
+
 ## v14.6.1
 
 - Harden `test.sh` against local OOM and pytest-xdist respawn storms (#834):

@@ -78,6 +78,7 @@ from .structural_models import (
 )
 from .transcript_helpers import (
     has_complete_coding_sequence,
+    is_coding_eligible,
     poly_a_completion,
     three_prime_utr_offset,
 )
@@ -324,7 +325,8 @@ SPAN_EFFECT_BUILDERS = {
 }
 
 
-def predict_structural_variant_effect(variant, transcript):
+def predict_structural_variant_effect(
+        variant, transcript, *, annotate_noncanonical_coding=False):
     """Classify structural ``variant`` on ``transcript``."""
     from pyensembl import Transcript
     from ..orf import ORFTranscriptView
@@ -338,7 +340,7 @@ def predict_structural_variant_effect(variant, transcript):
             or (sv_type != "BND" and sv_type not in SPAN_EFFECT_BUILDERS)):
         return NotImplemented
 
-    if not transcript.is_protein_coding:
+    if not is_coding_eligible(transcript, annotate_noncanonical_coding):
         return NoncodingTranscript(variant, transcript)
 
     assembly = build_alt_assembly_mutant_transcript(variant, transcript)

@@ -227,9 +227,9 @@ These helpers use one-based inclusive genomic coordinates and return
 forward-strand sequence. An empty string means sequence is unavailable;
 it does not establish that the queried region is absent.
 
-::: varcode.reference_base
+::: varcode.genome_sequence.reference_base
 
-::: varcode.reference_range
+::: varcode.genome_sequence.reference_range
 
 ## Variants
 
@@ -241,7 +241,7 @@ it does not establish that the queried region is absent.
 
 ::: varcode.StructuralVariant
 
-::: varcode.parse_symbolic_alt
+::: varcode.sv_allele_parser.parse_symbolic_alt
 
 SV parsing raises `ValueError` for malformed consumed INFO fields, including
 Boolean string fields, noninteger END values and incomplete or reversed

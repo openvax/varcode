@@ -18,12 +18,14 @@ import warnings
 from ..circular_origin import transcript_exons, transcripts_at_locus
 from .effect_classes import GeneFusion
 from .effect_helpers import exon_length
+from .structural_fusion_models import build_multi_segment_fusion_model
 from .structural_models import (
     build_fusion_mutant_transcript,
     cached_variant_lookup,
     feature_contains_breakend,
     retains_five_prime_end,
 )
+from .transcript_helpers import is_coding_eligible
 
 # How far past a junction end a sense-oriented coding transcript may start and
 # still be a 3' fusion partner: LINX's limit for fusions other than known pairs
@@ -64,23 +66,40 @@ def unannotated_partner_contig(variant, transcript):
     return None
 
 
-def coding_transcripts_at(variant, contig, position):
-    """Return protein-coding transcripts overlapping ``contig:position`` (cached per variant)."""
+def coding_transcripts_at(
+        variant, contig, position, *, annotate_noncanonical_coding=False):
+    """Return coding-eligible transcripts overlapping ``contig:position`` (cached per variant)."""
     def lookup():
         try:
             transcripts = transcripts_at_locus(
                 variant.genome, str(contig), int(position), int(position))
         except ValueError:
             return []
-        return [t for t in transcripts if t.is_protein_coding]
+        return [
+            t for t in transcripts
+            if is_coding_eligible(t, annotate_noncanonical_coding)
+        ]
 
     return cached_variant_lookup(
-        variant, ("coding_transcripts", str(contig), int(position)), lookup)
+        variant,
+        ("coding_transcripts", str(contig), int(position), bool(annotate_noncanonical_coding)),
+        lookup,
+    )
 
 
-def fusion_partners(variant, transcript, near, far, transcript_is_five_prime):
-    """Yield compatible sense-to-sense protein-coding fusion partners at ``far``."""
-    for candidate in coding_transcripts_at(variant, far.contig, far.position):
+def fusion_partners(
+        variant, transcript, near, far, transcript_is_five_prime,
+        *, annotate_noncanonical_coding=False):
+    """Yield compatible sense-to-sense coding fusion partners at ``far``."""
+    candidates = (
+        coding_transcripts_at(
+            variant, far.contig, far.position,
+            annotate_noncanonical_coding=True,
+        )
+        if annotate_noncanonical_coding
+        else coding_transcripts_at(variant, far.contig, far.position)
+    )
+    for candidate in candidates:
         if candidate.gene_id == transcript.gene_id:
             continue
         if feature_contains_breakend(candidate.gene, near):
@@ -88,6 +107,235 @@ def fusion_partners(variant, transcript, near, far, transcript_is_five_prime):
         if far.keeps is None or (
                 retains_five_prime_end(candidate, far.keeps) != transcript_is_five_prime):
             yield candidate
+
+
+def _downstream_in_transcript(transcript, earlier_pos, later_pos):
+    """Return True when ``later_pos`` lies strictly 3' of ``earlier_pos`` on ``transcript``."""
+    if transcript.on_backward_strand:
+        return int(later_pos) < int(earlier_pos)
+    return int(later_pos) > int(earlier_pos)
+
+
+def trace_fusion_chains(
+        structural_variants,
+        transcript,
+        *,
+        annotate_noncanonical_coding=False):
+    """Trace ordered 2- or multi-gene fusion chains consuming all ``structural_variants``.
+
+    Returns tuples of ``(segment_specs, junctions_metadata)`` where
+    ``segment_specs`` is ``((tx, start_pos, end_pos, label, inserted_after), ...)``.
+    For a single SV, this matches :func:`fusion_across_junction` (both 5' and 3'
+    roles of ``transcript``). For multiple cis SVs (e.g. ``A -> B`` and
+    ``B -> C``), traces every sense-oriented path starting at ``transcript`` as
+    the 5' anchor through all supplied SVs without revisiting a gene.
+    """
+    svs = tuple(structural_variants)
+    if not svs:
+        return ()
+
+    if len(svs) == 1:
+        sv = svs[0]
+
+        def keeps_five_prime(breakend):
+            return breakend.keeps is None or retains_five_prime_end(transcript, breakend.keeps)
+
+        chains = []
+        seen = set()
+        for near, far in sorted(
+            junction_ends(sv, transcript),
+            key=lambda pair: not keeps_five_prime(pair[0]),
+        ):
+            five_prime = keeps_five_prime(near)
+            for partner in fusion_partners(
+                sv, transcript, near, far, five_prime,
+                annotate_noncanonical_coding=annotate_noncanonical_coding,
+            ):
+                key = (near, far, partner.id)
+                if key in seen:
+                    continue
+                seen.add(key)
+                if five_prime:
+                    five, five_pos = transcript, near.position
+                    three, three_pos = partner, far.position
+                    ordered_j = (near, far)
+                else:
+                    five, five_pos = partner, far.position
+                    three, three_pos = transcript, near.position
+                    ordered_j = (far, near)
+                inserted = (
+                    sv.junction_inserted_sequence(ordered_j)
+                    if hasattr(sv, "junction_inserted_sequence")
+                    else ""
+                )
+                specs = (
+                    (five, None, five_pos, "5p_partner", inserted),
+                    (three, three_pos, None, "3p_partner", ""),
+                )
+                jmeta = ((
+                    str(ordered_j[0].contig), int(ordered_j[0].position), ordered_j[0].keeps,
+                    str(ordered_j[1].contig), int(ordered_j[1].position), ordered_j[1].keeps,
+                ),)
+                chains.append((specs, jmeta))
+        return tuple(chains)
+
+    # Multi-SV ordered chain: transcript is the 5' anchor; consume every SV once.
+    results = []
+    seen_chains = set()
+
+    def _dfs(current_tx, entry_pos, remaining_indices, acc_specs, acc_jmeta, visited_genes):
+        for sv_idx in remaining_indices:
+            sv = svs[sv_idx]
+            rest = tuple(i for i in remaining_indices if i != sv_idx)
+            for near, far in junction_ends(sv, current_tx):
+                if near.keeps is not None and not retains_five_prime_end(current_tx, near.keeps):
+                    continue
+                if entry_pos is not None and not _downstream_in_transcript(
+                    current_tx, entry_pos, near.position
+                ):
+                    continue
+                inserted = (
+                    sv.junction_inserted_sequence((near, far))
+                    if hasattr(sv, "junction_inserted_sequence")
+                    else ""
+                )
+                j_entry = (
+                    str(near.contig), int(near.position), near.keeps,
+                    str(far.contig), int(far.position), far.keeps,
+                )
+                seg_label = "5p_partner" if not acc_specs else "internal_partner"
+                next_specs = acc_specs + (
+                    (current_tx, entry_pos, near.position, seg_label, inserted),
+                )
+                next_jmeta = acc_jmeta + (j_entry,)
+                for partner in fusion_partners(
+                    sv, current_tx, near, far, True,
+                    annotate_noncanonical_coding=annotate_noncanonical_coding,
+                ):
+                    if partner.gene_id in visited_genes:
+                        continue
+                    if not rest:
+                        final_specs = next_specs + (
+                            (partner, far.position, None, "3p_partner", ""),
+                        )
+                        sig = (
+                            tuple((s[0].id, s[1], s[2]) for s in final_specs),
+                            next_jmeta,
+                        )
+                        if sig not in seen_chains:
+                            seen_chains.add(sig)
+                            results.append((final_specs, next_jmeta))
+                    else:
+                        _dfs(
+                            partner,
+                            far.position,
+                            rest,
+                            next_specs,
+                            next_jmeta,
+                            visited_genes | {partner.gene_id},
+                        )
+
+    _dfs(transcript, None, tuple(range(len(svs))), (), (), {transcript.gene_id})
+    return tuple(results)
+
+
+def build_phased_fusion_effect(
+        variants,
+        structural_somatic,
+        point_somatic,
+        transcript,
+        germline_variants=(),
+        phase_resolver=None,
+        homozygous_germline=(),
+        max_phase_hypotheses=64,
+        sequence_provider=None,
+        annotate_noncanonical_coding=False):
+    """Realize a 2- or multi-gene fusion haplotype with cis/unphased point variants."""
+    from ..effect_candidates import EffectCandidate
+    from ..germline import partition_germline_by_phase
+
+    chains = trace_fusion_chains(
+        structural_somatic,
+        transcript,
+        annotate_noncanonical_coding=annotate_noncanonical_coding,
+    )
+    if not chains:
+        return None
+
+    primary_sv = structural_somatic[0]
+    phase = partition_germline_by_phase(
+        primary_sv,
+        germline_variants,
+        phase_resolver,
+        homozygous=homozygous_germline,
+        cis_variants=variants,
+    )
+    phase_hypotheses = phase.hypotheses(max_phase_hypotheses)
+    phase_source = getattr(phase_resolver, "phase_source", None)
+
+    fusion_effects = []
+    candidates = []
+    for specs, jmeta in chains:
+        five_tx = specs[0][0]
+        three_tx = specs[-1][0]
+        partner_tx = three_tx if transcript.id == five_tx.id else five_tx
+        for hyp in phase_hypotheses:
+            baseline_points = tuple(hyp.cis)
+            mutant_points = (*baseline_points, *point_somatic)
+            model = build_multi_segment_fusion_model(
+                transcript,
+                specs,
+                point_variants=mutant_points,
+                baseline_point_variants=baseline_points,
+                junctions_metadata=jmeta,
+                sequence_provider=sequence_provider,
+            )
+            if model is None:
+                continue
+            fusion = GeneFusion(
+                variant=primary_sv,
+                transcript=transcript,
+                partner_transcript=partner_tx,
+                five_prime_transcript=five_tx,
+                three_prime_transcript=three_tx,
+                mutant_transcript=model,
+            )
+            fusion.variants = tuple(variants)
+            fusion_effects.append(fusion)
+            phase_items = tuple(
+                [(v, "cis") for v in hyp.cis] + [(v, "trans") for v in hyp.trans]
+            )
+            ev = {
+                "sv_type": primary_sv.sv_type,
+                "phase_state": hyp.phase_state,
+                "phase_source": phase_source,
+                "fusion_path_transcript_ids": tuple(s[0].id for s in specs),
+            }
+            candidates.append(
+                EffectCandidate(
+                    effect=fusion,
+                    source="varcode",
+                    evidence=ev,
+                    mechanisms=("fusion",),
+                    phase=phase_items,
+                    uncertainty=("phasing",) if len(phase_hypotheses) > 1 else (),
+                )
+            )
+    if not fusion_effects:
+        return None
+    primary = fusion_effects[0]
+    primary.variants = tuple(variants)
+    primary.candidates = tuple(candidates)
+    if germline_variants:
+        setattr(
+            primary,
+            "germline_phase_state",
+            phase_hypotheses[0].phase_state
+            if len(phase_hypotheses) == 1
+            else "unknown",
+        )
+        setattr(primary, "germline_variants_in_window", tuple(germline_variants))
+    return primary
 
 
 def fusion_across_junction(variant, transcript, assembly):

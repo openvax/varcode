@@ -30,11 +30,11 @@ from .effects import EffectCollection, Failure
 from .csv_helpers import (
     CONTIG_COLUMN_ALIASES,
     STRUCTURAL_VARIANT_COLUMNS,
-    read_metadata_header,
+    read_csv_with_metadata,
     reject_structural_csv,
     resolve_contig_column,
     warn_on_version_drift,
-    write_metadata_header,
+    write_csv_with_metadata,
 )
 from .errors import InvalidContigError, SampleNotFoundError
 from .reference_metadata import (
@@ -162,6 +162,58 @@ def _combine_spanning_deletion_records(
             if not any(rec in other for other in others)
         )
     return collections[0].spanning_deletion_records
+
+
+class RecordMetadataDict(dict):
+    """Per-source variant metadata dict preserving distinct duplicate VCF records (#847).
+
+    When ``distinct=False`` retains repeated alleles from a VCF, each retained
+    :class:`Variant` instance keeps its own record metadata via object identity
+    lookup (``id(variant)``). Value-based lookup with a freshly constructed
+    ``Variant`` succeeds when unambiguous and raises ``ValueError`` when
+    multiple distinct records share that normalized allele with conflicting
+    metadata instead of silently returning another record's genotype.
+    """
+
+    def __init__(self, records: Sequence[tuple[Any, dict[str, Any]]] = ()):
+        super().__init__()
+        self._by_id: dict[int, tuple[Any, dict[str, Any]]] = {}
+        self._by_value: dict[Any, list[dict[str, Any]]] = {}
+        for variant, meta in records:
+            self.add_record(variant, meta)
+
+    def add_record(self, variant: Any, meta: dict[str, Any]) -> None:
+        self._by_id[id(variant)] = (variant, meta)
+        self._by_value.setdefault(variant, []).append(meta)
+        super().__setitem__(variant, meta)
+
+    def __getitem__(self, key: Any) -> dict[str, Any]:
+        by_id = self._by_id.get(id(key))
+        if by_id is not None and by_id[0] is key:
+            return by_id[1]
+        entries = self._by_value.get(key)
+        if entries is not None:
+            if len(entries) == 1 or all(e == entries[0] for e in entries[1:]):
+                return entries[0]
+            raise ValueError(
+                "Ambiguous metadata lookup for repeated variant %s (%d distinct "
+                "records); look up using the specific Variant instance retained "
+                "in the collection." % (key, len(entries))
+            )
+        return super().__getitem__(key)
+
+    def get(self, key: Any, default: Any = None) -> Any:
+        if key in self:
+            return self[key]
+        return default
+
+    def all_metadata(self) -> list[dict[str, Any]]:
+        return [meta for _, meta in self._by_id.values()]
+
+    def __eq__(self, other: object) -> bool:
+        if isinstance(other, RecordMetadataDict):
+            return self._by_value == other._by_value
+        return super().__eq__(other)
 
 
 class VariantCollection(Collection[Variant]):
@@ -367,6 +419,7 @@ class VariantCollection(Collection[Variant]):
         from .phasing import (
             build_haplotype_effects,
         )
+        from .splice_graph import variant_info_scope
 
         validate_transcript_filter(transcript_filter)
 
@@ -385,37 +438,53 @@ class VariantCollection(Collection[Variant]):
         annotator_instance = resolve_annotator(annotator)
         missing = self._missing_contigs(raise_on_error)
         strict = raise_on_error is not False
+
+        ml_info_map: dict[Any, Any] | None = None
+        if self.source_to_metadata_dict:
+            for variant_map in self.source_to_metadata_dict.values():
+                for v_key, meta in variant_map.items():
+                    if not meta:
+                        continue
+                    info = meta.get("info")
+                    if isinstance(info, Mapping) and (
+                        "SpliceAI" in info or "SPLICEAI" in info
+                    ):
+                        if ml_info_map is None:
+                            ml_info_map = {}
+                        ml_info_map.setdefault(v_key, meta)
+
         per_variant = []
-        for variant in self:
-            if variant in missing:
-                per_variant.append(Failure(variant, error=missing[variant]))
-            else:
-                per_variant.extend(variant.effects(
-                    raise_on_error=strict, annotator=annotator_instance,
-                    germline=germline, phase_resolver=phase_resolver,
-                    transcript_filter=transcript_filter))
-        if phase_resolver is not None:
-            # Joint cis-variant effects sit alongside the per-variant
-            # ones (#269). Consumers pick whichever granularity they
-            # need; top-priority sort still reflects the highest
-            # individual effect severity.
-            per_variant.extend(build_haplotype_effects(
-                self, per_variant, phase_resolver, annotator=annotator_instance,
-                germline=germline, raise_on_error=strict))
-        if rna_resolver is not None:
-            from .rna_evidence import apply_rna_evidence_to_effects
-            apply_rna_evidence_to_effects(per_variant, rna_resolver)
-        if prepared is not None:
-            additional = [effect for variant in self if variant not in missing for effect in prepared.effects(
-                variant, raise_on_error=strict, germline=germline,
-                phase_resolver=phase_resolver, rna_resolver=rna_resolver,
-                transcript_filter=transcript_filter)]
+        with variant_info_scope(ml_info_map):
+            for variant in self:
+                if variant in missing:
+                    per_variant.append(Failure(variant, error=missing[variant]))
+                else:
+                    per_variant.extend(variant.effects(
+                        raise_on_error=strict, annotator=annotator_instance,
+                        germline=germline, phase_resolver=phase_resolver,
+                        transcript_filter=transcript_filter))
             if phase_resolver is not None:
-                additional.extend(build_haplotype_effects(
-                    self, additional, ORFPhaseResolver(phase_resolver),
-                    annotator=ORFHaplotypeAnnotator(), germline=germline,
-                    raise_on_error=strict))
-            per_variant.extend(additional)
+                # Joint cis-variant effects sit alongside the per-variant
+                # ones (#269). Consumers pick whichever granularity they
+                # need; top-priority sort still reflects the highest
+                # individual effect severity.
+                per_variant.extend(build_haplotype_effects(
+                    self, per_variant, phase_resolver, annotator=annotator_instance,
+                    germline=germline, raise_on_error=strict))
+            if rna_resolver is not None:
+                from .rna_evidence import apply_rna_evidence_to_effects
+                apply_rna_evidence_to_effects(per_variant, rna_resolver)
+            if prepared is not None:
+                additional = [effect for variant in self if variant not in missing for effect in prepared.effects(
+                    variant, raise_on_error=strict, germline=germline,
+                    phase_resolver=phase_resolver, rna_resolver=rna_resolver,
+                    transcript_filter=transcript_filter)]
+                if phase_resolver is not None:
+                    additional.extend(build_haplotype_effects(
+                        self, additional, ORFPhaseResolver(phase_resolver),
+                        annotator=ORFHaplotypeAnnotator(), germline=germline,
+                        raise_on_error=strict))
+                per_variant.extend(additional)
         collection = EffectCollection(
             per_variant,
             annotator=getattr(annotator_instance, "name", None),
@@ -612,11 +681,29 @@ class VariantCollection(Collection[Variant]):
         combined_dictionary: dict[str, dict[Variant, dict[str, Any]]] = {}
         for source_to_metadata_dict in dictionaries:
             for source_name, variant_to_metadata_dict in source_to_metadata_dict.items():
+                if isinstance(variant_to_metadata_dict, RecordMetadataDict):
+                    existing = combined_dictionary.get(source_name)
+                    if isinstance(existing, RecordMetadataDict):
+                        for variant, meta in variant_to_metadata_dict._by_id.values():
+                            existing.add_record(variant, dict(meta))
+                    else:
+                        records = [
+                            (variant, dict(meta))
+                            for variant, meta in variant_to_metadata_dict._by_id.values()
+                        ]
+                        if existing:
+                            for variant, meta in existing.items():
+                                records.insert(0, (variant, dict(meta)))
+                        combined_dictionary[source_name] = RecordMetadataDict(records)
+                    continue
                 combined_dictionary.setdefault(source_name, {})
                 combined_source_dict = combined_dictionary[source_name]
                 for variant, metadata_dict in variant_to_metadata_dict.items():
-                    combined_source_dict.setdefault(variant, {})
-                    combined_source_dict[variant].update(metadata_dict)
+                    if isinstance(combined_source_dict, RecordMetadataDict):
+                        combined_source_dict.add_record(variant, dict(metadata_dict))
+                    else:
+                        combined_source_dict.setdefault(variant, {})
+                        combined_source_dict[variant].update(metadata_dict)
         return combined_dictionary
 
     @classmethod
@@ -782,7 +869,7 @@ class VariantCollection(Collection[Variant]):
         """
         df = self.to_dataframe()
         if not include_header:
-            df.to_csv(path, index=False)
+            write_csv_with_metadata(path, df, include_header=False)
             return
 
         metadata = OrderedDict()
@@ -790,9 +877,7 @@ class VariantCollection(Collection[Variant]):
         metadata.update(common_reference_metadata(v.genome for v in self))
         if self.spanning_deletion_records:
             metadata["spanning_deletion_records"] = str(len(self.spanning_deletion_records))
-        with open(path, "w") as f:
-            write_metadata_header(f, metadata)
-            df.to_csv(f, index=False)
+        write_csv_with_metadata(path, df, metadata=metadata, include_header=True)
 
     _SPANNING_DELETION_COLUMNS = (
         "contig",
@@ -886,14 +971,15 @@ class VariantCollection(Collection[Variant]):
         -------
         VariantCollection
         """
-        header = read_metadata_header(path)
+        header, df = read_csv_with_metadata(
+            path,
+            dtype={"chr": str, "contig": str, **dict.fromkeys(REFERENCE_COLUMNS, str)},
+        )
         warn_on_version_drift(header, _varcode_version, path)
         # Accept either "chr" or "contig" as the contig column so
         # CSVs are interchangeable between VariantCollection and
         # EffectCollection (openvax/varcode#274). Declaring both in
         # dtype is a no-op for whichever column is absent.
-        df = pd.read_csv(
-            path, comment="#", dtype={"chr": str, "contig": str, **dict.fromkeys(REFERENCE_COLUMNS, str)})
         reject_structural_csv(df)
         contig_col = resolve_contig_column(df.columns)
         if contig_col is None:
@@ -954,6 +1040,50 @@ class VariantCollection(Collection[Variant]):
                 return variant_map[variant]
         return None
 
+    def _metadata_for_sample(self, variant, sample: str):
+        """Find the source metadata dict for ``(variant, sample)`` across all sources (#846).
+
+        Returns ``None`` if ``variant`` has no ``sample_info`` in any source,
+        or raises :class:`SampleNotFoundError` if ``variant`` has sample data
+        but none of its sources contain ``sample``.
+        """
+        matching = []
+        available_samples: set[str] = set()
+        saw_sample_info = False
+        for variant_map in self.source_to_metadata_dict.values():
+            if variant not in variant_map:
+                continue
+            meta = variant_map[variant]
+            if not meta:
+                continue
+            sample_info = meta.get("sample_info")
+            if sample_info is None:
+                continue
+            saw_sample_info = True
+            available_samples.update(sample_info.keys())
+            if sample in sample_info:
+                matching.append(meta)
+        if not saw_sample_info:
+            return None
+        if not matching:
+            raise SampleNotFoundError(
+                "Sample %r not found in %s. Available samples: %s" % (
+                    sample, variant, sorted(available_samples)))
+        if len(matching) > 1:
+            first_key = (
+                matching[0]["sample_info"][sample],
+                matching[0].get("alt_allele_index"),
+            )
+            if any(
+                (m["sample_info"][sample], m.get("alt_allele_index")) != first_key
+                for m in matching[1:]
+            ):
+                raise ValueError(
+                    "Conflicting genotypes for sample %r at %s across multiple sources"
+                    % (sample, variant)
+                )
+        return matching[0]
+
     @property
     def samples(self) -> list[str]:
         """Sorted list of sample names present in the collection's
@@ -961,7 +1091,12 @@ class VariantCollection(Collection[Variant]):
         were loaded)."""
         sample_set = set()
         for variant_map in self.source_to_metadata_dict.values():
-            for meta in variant_map.values():
+            metas = (
+                variant_map.all_metadata()
+                if isinstance(variant_map, RecordMetadataDict)
+                else variant_map.values()
+            )
+            for meta in metas:
                 sample_info = meta.get("sample_info") if meta else None
                 if sample_info:
                     sample_set.update(sample_info.keys())
@@ -992,26 +1127,24 @@ class VariantCollection(Collection[Variant]):
             If the variant's metadata exists but doesn't include the
             requested sample. Subclass of ``KeyError``.
         """
-        meta = self._metadata_for(variant)
+        meta = self._metadata_for_sample(variant, sample)
         if meta is None:
             return None
-        sample_info = meta.get("sample_info")
-        if sample_info is None:
-            return None
-        if sample not in sample_info:
-            raise SampleNotFoundError(
-                "Sample %r not found in %s. Available samples: %s" % (
-                    sample, variant, sorted(sample_info.keys())))
-        return Genotype.from_sample_info(sample_info[sample])
+        return Genotype.from_sample_info(meta["sample_info"][sample])
 
-    def _alt_index_for(self, variant):
+    def _alt_index_for(self, variant, sample: str | None = None) -> int:
         """VCF GT-encoded index (1-based) of the variant's alt on the
-        original VCF row, or ``None`` if unknown.
+        original VCF row, or ``1`` if unknown.
 
-        Single-alt rows and variants not loaded from VCF effectively
-        have alt_allele_index == 0, which encodes to GT index 1.
+        When ``sample`` is provided, reads ``alt_allele_index`` from the exact
+        source record carrying ``sample`` so multi-VCF unions interpret the
+        sample's GT against its own VCF row (#846).
         """
-        meta = self._metadata_for(variant)
+        meta = (
+            self._metadata_for_sample(variant, sample)
+            if sample is not None
+            else self._metadata_for(variant)
+        )
         if meta is None:
             return 1
         idx = meta.get("alt_allele_index")
@@ -1025,21 +1158,35 @@ class VariantCollection(Collection[Variant]):
         Multi-allelic aware: at a site split into multiple Variants,
         each asks "does this sample carry *this* alt?".
         """
-        gt = self.genotype(variant, sample)
-        if gt is None:
+        meta = self._metadata_for_sample(variant, sample)
+        if meta is None:
             return Zygosity.MISSING
-        return gt.zygosity_for_alt(self._alt_index_for(variant))
+        gt = Genotype.from_sample_info(meta["sample_info"][sample])
+        idx = meta.get("alt_allele_index")
+        alt_index = 1 if idx is None else idx + 1
+        return gt.zygosity_for_alt(alt_index)
 
     def for_sample(self, sample: str) -> Self:
         """Return a VariantCollection restricted to variants where
-        ``sample`` carries the alt (heterozygous or homozygous). Useful
-        for multi-sample VCFs where not every row is called in every
-        sample.
+        ``sample`` carries the alt (heterozygous, homozygous, or partially
+        called carrier such as ``./1``). Useful for multi-sample VCFs where
+        not every row is called in every sample.
         """
-        return self._filter_by_zygosity(
-            sample,
-            keep=lambda z: z in (Zygosity.HETEROZYGOUS, Zygosity.HOMOZYGOUS),
-        )
+        if self.has_sample_data() and sample not in self.samples:
+            raise SampleNotFoundError(
+                "Sample %r not found. Available samples: %s" % (
+                    sample, self.samples))
+
+        def _carries(variant: Variant) -> bool:
+            meta = self._metadata_for_sample(variant, sample)
+            if meta is None:
+                return False
+            gt = Genotype.from_sample_info(meta["sample_info"][sample])
+            idx = meta.get("alt_allele_index")
+            alt_index = 1 if idx is None else idx + 1
+            return gt.carries_alt(alt_index)
+
+        return self.filter(_carries)
 
     def heterozygous_in(self, sample: str) -> Self:
         """Variants where ``sample`` is heterozygous for this variant's alt."""

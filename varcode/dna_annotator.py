@@ -46,12 +46,17 @@ from .effects.effect_classes import (
 )
 from .effects.fast_path import try_fast_path_snv
 from .effects.selenocysteine import reference_selenocysteine
-from .effects.transcript_helpers import has_complete_coding_sequence
+from .effects.transcript_helpers import (
+    has_complete_coding_sequence,
+    is_coding_eligible,
+)
 from .errors import ReferenceMismatchError
 from .mutant_transcript import MutantTranscript
 from .nucleotides import reverse_complement
+from .splice_graph import variant_has_ml_splice_info
 from .structural_variant import affected_span
 from .sv_allele_parser import breakend_sides
+from .transcript_layout import CrypticSplicePolicy
 from .transcript_model import TranscriptModelEffectAnnotator
 from .version import __version__ as _varcode_version
 
@@ -663,10 +668,12 @@ def _transcript_fast_path_info(
         cds_start = min(transcript.start_codon_spliced_offsets)
         seq = str(transcript.sequence)
         if seq[cds_start : cds_start + 3].upper() == "ATG":
-            ref_protein = str(transcript.protein_sequence)
-            if "X" not in ref_protein:
-                exon_bounds = tuple((int(ex.start), int(ex.end)) for ex in exons)
-                result = (strand, exon_bounds, cds_start, seq, ref_protein)
+            raw_protein = transcript.protein_sequence
+            if raw_protein is not None:
+                ref_protein = str(raw_protein)
+                if "X" not in ref_protein:
+                    exon_bounds = tuple((int(ex.start), int(ex.end)) for ex in exons)
+                    result = (strand, exon_bounds, cds_start, seq, ref_protein)
 
     try:
         _TRANSCRIPT_FAST_PATH_CACHE[transcript] = result
@@ -704,14 +711,26 @@ def _translate_standard_until_stop(dna: str) -> Optional[Tuple[str, bool]]:
     return "".join(aas), False
 
 
-def _try_dna_fast_path(variant: Any, transcript: Any) -> Any:
+def _try_dna_fast_path(
+    variant: Any,
+    transcript: Any,
+    *,
+    cryptic_policy: Optional[CrypticSplicePolicy] = None,
+    annotate_noncanonical_coding: bool = False,
+) -> Any:
     """Safe fast-path for noncoding, incomplete, and interior coding small variants."""
     if getattr(variant, "is_structural", False) or getattr(variant, "alt_assembly", None):
         return None
-    if not getattr(transcript, "is_protein_coding", False):
+    if cryptic_policy is not None and cryptic_policy.splice_scorer is not None:
+        return None
+    if variant_has_ml_splice_info(variant):
+        return None
+    if not is_coding_eligible(transcript, annotate_noncanonical_coding):
         return _wrap_simple_dna_effect(NoncodingTranscript(variant, transcript), variant)
     if not has_complete_coding_sequence(transcript):
         return _wrap_simple_dna_effect(IncompleteTranscript(variant, transcript), variant)
+    if not getattr(transcript, "is_protein_coding", False):
+        return None
 
     ref = getattr(variant, "trimmed_ref", "")
     alt = getattr(variant, "trimmed_alt", "")
@@ -898,11 +917,26 @@ class DNAEffectAnnotator:
     name = "dna"
     version = _varcode_version
 
-    def __init__(self) -> None:
-        self._full = TranscriptModelEffectAnnotator()
+    def __init__(
+        self,
+        *,
+        cryptic_policy: Optional[CrypticSplicePolicy] = None,
+        annotate_noncanonical_coding: bool = False,
+    ) -> None:
+        self.cryptic_policy = cryptic_policy
+        self.annotate_noncanonical_coding = bool(annotate_noncanonical_coding)
+        self._full = TranscriptModelEffectAnnotator(
+            cryptic_policy=cryptic_policy,
+            annotate_noncanonical_coding=self.annotate_noncanonical_coding,
+        )
 
     def annotate_on_transcript(self, variant: Any, transcript: Any) -> Any:
-        fast_result = _try_dna_fast_path(variant, transcript)
+        fast_result = _try_dna_fast_path(
+            variant,
+            transcript,
+            cryptic_policy=self.cryptic_policy,
+            annotate_noncanonical_coding=self.annotate_noncanonical_coding,
+        )
         if fast_result is not None:
             return fast_result
         result = self._full.annotate_on_transcript(variant, transcript)

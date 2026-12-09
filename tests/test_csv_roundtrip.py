@@ -751,3 +751,78 @@ def test_effect_collection_from_csv_warns_when_fallback_cant_match():
     assert len(matching) >= 1, \
         "Expected a warning when fallback could not match the effect_type"
     assert "DefinitelyNotARealEffectClass" in str(matching[0].message)
+
+
+# -----------------------------------------------------------------------
+# Regressions for #838 (.csv.gz), #839 (NA/NULL contigs), #840 (embedded #)
+# -----------------------------------------------------------------------
+
+
+def test_csv_gz_roundtrip_both_header_settings(tmp_path):
+    """VariantCollection and EffectCollection round-trip .csv.gz with either header setting (#838)."""
+    v = Variant("7", 117531114, "G", "T", "GRCh38")
+    for include_header in (True, False):
+        # Empty VariantCollection (exact repro from #838)
+        empty_path = tmp_path / f"empty-{include_header}.csv.gz"
+        VariantCollection([]).to_csv(empty_path, include_header=include_header)
+        assert empty_path.read_bytes()[:2] == b"\x1f\x8b"
+        reloaded_empty = VariantCollection.from_csv(empty_path, genome="GRCh38")
+        assert len(reloaded_empty) == 0
+
+        # Non-empty VariantCollection
+        vc_path = tmp_path / f"variants-{include_header}.csv.gz"
+        VariantCollection([v]).to_csv(vc_path, include_header=include_header)
+        assert vc_path.read_bytes()[:2] == b"\x1f\x8b"
+        reloaded_vc = VariantCollection.from_csv(
+            vc_path, genome=None if include_header else "GRCh38"
+        )
+        assert list(reloaded_vc) == [v]
+
+        # EffectCollection
+        effects = v.effects()
+        ec_path = tmp_path / f"effects-{include_header}.csv.gz"
+        effects.to_csv(ec_path, include_header=include_header)
+        assert ec_path.read_bytes()[:2] == b"\x1f\x8b"
+        reloaded_ec = EffectCollection.from_csv(
+            ec_path, genome=None if include_header else "GRCh38"
+        )
+        assert len(reloaded_ec) == len(effects)
+
+
+def test_csv_preserves_literal_na_and_null_contig_names_and_indels(tmp_path):
+    """Literal contig names 'NA' and 'NULL' are not coerced to NaN while empty indels survive (#839)."""
+    for name in ("NA", "NULL"):
+        path = tmp_path / f"variants-{name}.csv"
+        path.write_text(f"chr,start,ref,alt\n{name},10,A,C\n{name},20,G,\n{name},30,,TT\n")
+        assert Variant(name, 10, "A", "C", genome="GRCh38").original_contig == name
+        loaded = VariantCollection.from_csv(path, genome="GRCh38")
+        assert len(loaded) == 3
+        assert [v.original_contig for v in loaded] == [name, name, name]
+        assert [(v.start, v.ref, v.alt) for v in loaded] == [
+            (10, "A", "C"),
+            (20, "G", ""),
+            (30, "", "TT"),
+        ]
+        # Round-trip through to_csv -> from_csv as well
+        rt_path = tmp_path / f"rt-{name}.csv"
+        loaded.to_csv(rt_path)
+        reloaded = VariantCollection.from_csv(rt_path)
+        assert [v.original_contig for v in reloaded] == [name, name, name]
+
+
+def test_csv_preserves_embedded_hash_in_contig_name_with_leading_metadata(tmp_path):
+    """Leading # metadata comments work without truncating rows with # inside contig names (#840)."""
+    name = "chr1#alt"
+    path = tmp_path / "hash-contig.csv"
+    path.write_text("# example=metadata\nchr,start,ref,alt\nchr1#alt,10,A,C\n")
+    expected = Variant(name, 10, "A", "C", genome="GRCh38")
+    observed, = VariantCollection.from_csv(path, genome="GRCh38")
+    assert observed == expected
+    assert observed.original_contig == name
+
+    # Also verify .csv.gz round-trip with embedded # and metadata header
+    gz_path = tmp_path / "hash-contig.csv.gz"
+    VariantCollection([expected]).to_csv(gz_path, include_header=True)
+    reloaded, = VariantCollection.from_csv(gz_path)
+    assert reloaded == expected
+    assert reloaded.contig == expected.contig

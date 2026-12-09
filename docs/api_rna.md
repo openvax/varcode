@@ -19,9 +19,9 @@ model without a recognized declaration returns `UNKNOWN`. The separate
 
 ::: varcode.TranscriptEdit
 
-::: varcode.apply_variant_to_transcript
+::: varcode.mutant_transcript.apply_variant_to_transcript
 
-::: varcode.apply_variants_to_transcript
+::: varcode.mutant_transcript.apply_variants_to_transcript
 
 ## RNA evidence
 

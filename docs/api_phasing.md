@@ -18,7 +18,7 @@ for input requirements and examples.
 
 ::: varcode.apply_phase_resolver_to_effects
 
-::: varcode.query_in_cis
+::: varcode.phasing.query_in_cis
 
 ## Germline-aware annotation
 
@@ -26,19 +26,19 @@ for input requirements and examples.
 
 ::: varcode.Completeness
 
-::: varcode.predict_germline_aware_effect
+::: varcode.germline.predict_germline_aware_effect
 
-::: varcode.apply_germline_to_transcript
+::: varcode.germline.apply_germline_to_transcript
 
-::: varcode.partition_germline_by_phase
+::: varcode.germline.partition_germline_by_phase
 
-::: varcode.enumerate_phase_hypotheses
+::: varcode.germline.enumerate_phase_hypotheses
 
-::: varcode.detect_germline_overlap
+::: varcode.germline.detect_germline_overlap
 
 ::: varcode.GermlineAlleleOverlap
 
-::: varcode.default_germline_window
+::: varcode.germline.default_germline_window
 
 ## Bounded local queries and iterative refinement
 
@@ -46,10 +46,10 @@ for input requirements and examples.
 
 ::: varcode.OutcomeQueryResult
 
-::: varcode.partition_local_phase_blocks
+::: varcode.prediction_refinement.partition_local_phase_blocks
 
-::: varcode.summarize_phase
+::: varcode.prediction_refinement.summarize_phase
 
-::: varcode.query_effect_outcomes
+::: varcode.prediction_refinement.query_effect_outcomes
 
-::: varcode.refine_effect
+::: varcode.prediction_refinement.refine_effect

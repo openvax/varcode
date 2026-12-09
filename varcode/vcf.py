@@ -31,7 +31,11 @@ from .pinned_references import (
     pinned_contig_name)
 from .reference import split_release, assembly_in_file_name, infer_genome
 from .variant import Variant, variant_ascending_position_sort_key
-from .variant_collection import SpanningDeletionRecord, VariantCollection
+from .variant_collection import (
+    RecordMetadataDict,
+    SpanningDeletionRecord,
+    VariantCollection,
+)
 from .vcf_parsing import VCFHeader, split_struct_fields
 
 
@@ -646,6 +650,7 @@ class _VCFVariantCollector:
         "parse_structural_variants",
         "variants",
         "metadata",
+        "record_metadata",
         "pending_spanning_deletions",
         "n_filtered_records",
         "n_skipped_no_change",
@@ -676,6 +681,7 @@ class _VCFVariantCollector:
         self.parse_structural_variants = parse_structural_variants
         self.variants: list[Variant] = []
         self.metadata: dict[Variant, dict] = {}
+        self.record_metadata: list[tuple[Variant, dict]] = []
         self.pending_spanning_deletions: list[dict] = []
         # Split skip counters so warnings name actionable causes (#264).
         self.n_filtered_records = 0
@@ -778,7 +784,7 @@ class _VCFVariantCollector:
                     continue
 
             self.variants.append(variant)
-            self.metadata[variant] = {
+            record_meta = {
                 'id': id_,
                 'qual': qual_val,
                 'filter': flter,
@@ -787,6 +793,8 @@ class _VCFVariantCollector:
                 'alt_allele_index': alt_num,
                 'vcf_alt_alleles': alt_alleles,
             }
+            self.metadata[variant] = record_meta
+            self.record_metadata.append((variant, record_meta))
             if self.max_variants is not None and len(self.variants) >= self.max_variants:
                 return True
         return False
@@ -898,13 +906,19 @@ def dataframes_to_variant_collection(
         if limit_reached:
             break
 
+    distinct = variant_collection_kwargs.get("distinct", True)
+    metadata = (
+        RecordMetadataDict(collector.record_metadata)
+        if not distinct and len(collector.record_metadata) > len(collector.metadata)
+        else collector.metadata
+    )
     spanning_deletion_records = _resolve_spanning_deletion_records(
-        collector.pending_spanning_deletions, collector.variants, collector.metadata)
+        collector.pending_spanning_deletions, collector.variants, metadata)
     collector.emit_warnings(warn_on_filtered=warn_on_filtered)
 
     return VariantCollection(
         variants=collector.variants,
-        source_to_metadata_dict={source_path: collector.metadata},
+        source_to_metadata_dict={source_path: metadata},
         spanning_deletion_records=spanning_deletion_records,
         **variant_collection_kwargs)
 
