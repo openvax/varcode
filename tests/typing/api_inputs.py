@@ -16,24 +16,38 @@ from varcode import (
     ContigResolution, ContigResolver, CrypticSplicePolicy,
     DNAEffectAnnotator, EffectAnnotator, EffectCandidate, EffectCollection, EffectReference,
     EffectSummary, EvidenceSummary, FeatureContext, InvariantSummary, OutcomeSummary,
-    ProteinCompleteness, candidate_provenance, ProteinPreview, ReferenceAnchor, summarize_effect,
+    ProteinCompleteness, candidate_provenance, ProteinPreview, ReferenceAnchor,
     AffectedSpliceSite, ExonRef, SpliceEvent, SpliceEventCollection,
-    SpliceJunctionRef, discover_splice_events,
+    SpliceJunctionRef,
     OutcomeQueryResult, PhaseSummary,
-    partition_local_phase_blocks, query_effect_outcomes, refine_effect, summarize_phase,
     GeneLike, Genotype, GermlineContext, InvalidContigError, MutationEffect, MutantTranscript,
-    ORFAnnotation, SpanningDeletionRecord, TranscriptLike,
+    ORFAnnotation, ReferenceSegment, SpanningDeletionRecord, StructuralVariant,
+    TranscriptLike, TranscriptModelEffectAnnotator,
     Unresolved, Variant, VariantCollection, Zygosity,
-    annotate_transcript_with_context, bind_orf_reference, combine_cis_snvs,
-    effect_collection_from_json, effect_collection_from_serializable_repr,
-    effect_collection_to_json, effect_from_json, effect_from_serializable_repr,
+    bind_orf_reference, combine_cis_snvs,
+    effect_collection_from_json,
+    effect_collection_to_json, effect_from_json,
     effect_serialization_classes, effect_to_json,
     get_annotator, get_default_annotator, register_annotator, registered_annotators,
     resolve_annotator, set_default_annotator, use_annotator,
-    load_maf, load_maf_dataframe, load_vcf, normalize_contig_name, resolve_contig_name,
+    load_maf, load_maf_dataframe, load_vcf, make_fusion_outcome,
+    normalize_contig_name, resolve_contig_name,
 )
 from varcode.effect_hypotheses import ClassifiedOutcome
+from varcode.effect_summary import summarize_effect
+from varcode.effects import (
+    effect_collection_from_serializable_repr,
+    effect_from_serializable_repr,
+)
 from varcode.nucleotides import normalize_nucleotide_string
+from varcode.prediction_refinement import (
+    partition_local_phase_blocks,
+    query_effect_outcomes,
+    refine_effect,
+    summarize_phase,
+)
+from varcode.splice_events import discover_splice_events
+from varcode.transcript_model import annotate_transcript_with_context
 from varcode.vcf import read_vcf_into_dataframe
 
 
@@ -42,6 +56,7 @@ def check_candidate_traversal(effect: MutationEffect) -> None:
     assert_type(effect.uncertainty_axes, tuple[str, ...])
     assert_type(effect.local_modifies_protein_sequence, bool | None)
     assert_type(effect.altered_protein_interval, tuple[int, int] | None)
+    assert_type(effect.altered_protein_intervals, tuple[tuple[int, int], ...])
     if effect.mutant_transcript is not None:
         assert_type(effect.mutant_transcript.protein_completeness, ProteinCompleteness)
     for candidate in get_effect_candidates(effect):
@@ -218,8 +233,26 @@ def check_annotation_workflow(
     assert_type(effect_collection_from_json("{}"), EffectCollection)
     assert_type(effect_collection_from_serializable_repr({}), EffectCollection)
     assert_type(CrypticSplicePolicy(scan_flank=100, max_sites_per_junction=4), CrypticSplicePolicy)
-    dna_ann = DNAEffectAnnotator()
+    ml_policy = CrypticSplicePolicy(min_splice_delta=0.3, splice_scorer=lambda v, t, l: ())
+    assert_type(ml_policy, CrypticSplicePolicy)
+    dna_ann = DNAEffectAnnotator(cryptic_policy=ml_policy, annotate_noncanonical_coding=True)
+    tm_ann = TranscriptModelEffectAnnotator(
+        cryptic_policy=ml_policy, annotate_noncanonical_coding=True
+    )
     assert_type(register_annotator(dna_ann), DNAEffectAnnotator)
+    assert_type(register_annotator(tm_ann), TranscriptModelEffectAnnotator)
+    sv = StructuralVariant("1", 100, "BND", alt="N[2:200[")
+    seg = ReferenceSegment(source=transcript, start=0, end=10)
+    assert_type(
+        make_fusion_outcome(
+            sv,
+            transcript,
+            sequence="ATGAAACCC",
+            transcript_model_id="m1",
+            reference_segments=(seg,),
+        ),
+        EffectCandidate,
+    )
     cand = EffectCandidate(
         effect=effect,
         source="varcode.dna",
@@ -245,11 +278,13 @@ def check_annotation_workflow(
     )
     assert_type(
         annotate_transcript_with_context(
-            (variant,), transcript, gctx, local_aa_flank=None, max_phase_hypotheses=8
+            (variant,), transcript, gctx, local_aa_flank=None, max_phase_hypotheses=8,
+            annotate_noncanonical_coding=True,
         ),
         MutationEffect | NotImplementedType,
     )
     annotate_transcript_with_context(variant, transcript, gctx, local_aa_flank="50")  # ty: ignore[invalid-argument-type]
+    DNAEffectAnnotator(cryptic_policy="bad")  # ty: ignore[invalid-argument-type]
 
     variant.effects(raise_on_error="no")  # ty: ignore[invalid-argument-type]
     variants.effects(validate_reference="no")  # ty: ignore[invalid-argument-type]

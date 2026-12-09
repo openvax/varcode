@@ -70,6 +70,25 @@ def has_complete_coding_sequence(transcript):
         or getattr(transcript, "stop_codon_completed_by_polyadenylation", False))
 
 
+def is_coding_eligible(transcript, annotate_noncanonical_coding: bool = False) -> bool:
+    """Return whether ``transcript`` should enter coding consequence classification.
+
+    By default, only transcripts with ``transcript.is_protein_coding`` are
+    eligible (preserving historical default behavior). When
+    ``annotate_noncanonical_coding=True``, any non-``protein_coding``
+    transcript that carries a complete annotated start-to-stop CDS (for
+    example, Ensembl ``nonsense_mediated_decay``, ``IG_*_gene``,
+    ``TR_*_gene``, or ``polymorphic_pseudogene`` transcripts) is also
+    eligible, while transcripts lacking a complete CDS remain
+    :class:`~varcode.effects.NoncodingTranscript`.
+    """
+    if getattr(transcript, "is_protein_coding", False):
+        return True
+    if annotate_noncanonical_coding and has_complete_coding_sequence(transcript):
+        return True
+    return False
+
+
 def polyadenylation_completes_stop(transcript):
     """Is the transcript's stop codon completed by the poly(A) tail?"""
     return bool(getattr(transcript, "stop_codon_completed_by_polyadenylation", False))

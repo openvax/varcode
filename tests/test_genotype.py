@@ -215,11 +215,18 @@ def test_zygosity_haploid_single_alt():
 
 
 def test_zygosity_partial_call():
-    # GT = ./1: one allele missing, the other is alt #1.
-    # Out of the called alleles (just one), all are alt #1 → HOMOZYGOUS.
-    # This is the defensible read: we count called alleles only.
+    # GT = ./1: one allele missing, the other is alt #1 (#843).
+    # Sample is a known carrier (carries_alt=True), but zygosity is undetermined
+    # (MISSING, not HOMOZYGOUS) because the missing copy could be reference.
     gt = Genotype.from_sample_info({"GT": "./1"})
-    assert gt.zygosity_for_alt(1) is Zygosity.HOMOZYGOUS
+    assert gt.carries_alt(1) is True
+    assert gt.copies_of_alt(1) == 1
+    assert gt.zygosity_for_alt(1) is Zygosity.MISSING
+    assert gt.zygosity_for_alt(2) is Zygosity.MISSING
+
+    # Partial triploid call with both ref and alt already establishes HETEROZYGOUS.
+    gt_tri = Genotype.from_sample_info({"GT": "./0/1"})
+    assert gt_tri.zygosity_for_alt(1) is Zygosity.HETEROZYGOUS
 
 
 # ------------------------------------------------------------------

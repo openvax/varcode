@@ -10,7 +10,7 @@ See [annotation choices](experimental_annotators.md) for alternatives and
 
 ::: varcode.FastEffectAnnotator
 
-::: varcode.ProteinDiffEffectAnnotator
+::: varcode.annotators.ProteinDiffEffectAnnotator
 
 ## Registry
 
@@ -38,9 +38,9 @@ See [supported inputs and results](experimental_annotators.md) before using it.
 
 ::: varcode.TranscriptModelEffectAnnotator
 
-::: varcode.annotate_transcript_with_context
+::: varcode.transcript_model.annotate_transcript_with_context
 
-::: varcode.predict_transcript_model_effect
+::: varcode.transcript_model.predict_transcript_model_effect
 
 ## Default DNA annotator
 

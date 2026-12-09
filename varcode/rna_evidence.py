@@ -144,7 +144,7 @@ class RNAEvidence:
 def make_fusion_outcome(
         variant, transcript, *, sequence, transcript_model_id,
         partner_transcript=None, cds_start=None, source="rna", read_count=None,
-        extra_evidence=None):
+        extra_evidence=None, reference_segments=None) -> EffectCandidate:
     """Import one RNA junction/model using existing structural effect classes.
 
     ``sequence`` is the observed 5'-to-3' sequence, never genomic-forward
@@ -153,6 +153,10 @@ def make_fusion_outcome(
     otherwise leave it None and retain the locus/orientation in evidence.
     An absent partner gives TranslocationToIntergenic, not a coding GeneFusion.
 
+    Optionally pass ``reference_segments`` (an ordered sequence of
+    :class:`~varcode.ReferenceSegment` objects) to record multi-partner (>2)
+    ordered fusion paths with exact transcript provenance.
+
     No reference exons are appended and no ORF is guessed. An explicit
     zero-based ``cds_start`` requests translation of a complete start-to-stop
     ORF in the supplied sequence; invalid or incomplete ORFs raise ValueError.
@@ -160,7 +164,7 @@ def make_fusion_outcome(
     """
     from .effects.effect_classes import GeneFusion, TranslocationToIntergenic
     from .effects.codon_tables import codon_table_for_transcript, translate_sequence
-    from .mutant_transcript import MutantTranscript
+    from .mutant_transcript import MutantTranscript, ReferenceSegment
 
     if not getattr(variant, "is_structural", False):
         raise ValueError("RNA fusion import requires a StructuralVariant")
@@ -171,6 +175,15 @@ def make_fusion_outcome(
     if read_count is not None and (isinstance(read_count, bool)
                                    or not isinstance(read_count, int) or read_count < 0):
         raise ValueError("read_count must be a non-negative integer or None")
+    segments_tuple = None
+    if reference_segments is not None:
+        segments_tuple = tuple(reference_segments)
+        if not segments_tuple or not all(
+            isinstance(seg, ReferenceSegment) for seg in segments_tuple
+        ):
+            raise TypeError(
+                "reference_segments must be a non-empty sequence of ReferenceSegment"
+            )
     sequence = sequence.upper()
     protein = None
     evidence = dict(extra_evidence or {})
@@ -194,9 +207,24 @@ def make_fusion_outcome(
     evidence.update(transcript_model_id=str(transcript_model_id))
     if read_count is not None:
         evidence["read_count"] = read_count
-    model = MutantTranscript.from_sequence(
-        sequence, reference_transcript=transcript,
-        mutant_protein_sequence=protein, annotator_name=source, evidence=evidence)
+    if segments_tuple is not None:
+        tx_ids = tuple(
+            seg.source.id for seg in segments_tuple if hasattr(seg.source, "id")
+        )
+        if tx_ids:
+            evidence.setdefault("fusion_path_transcript_ids", tx_ids)
+        model = MutantTranscript(
+            reference_transcript=transcript,
+            reference_segments=segments_tuple,
+            cdna_sequence=sequence,
+            mutant_protein_sequence=protein,
+            annotator_name=source,
+            evidence=evidence,
+        )
+    else:
+        model = MutantTranscript.from_sequence(
+            sequence, reference_transcript=transcript,
+            mutant_protein_sequence=protein, annotator_name=source, evidence=evidence)
     effect: Any
     if partner_transcript is None:
         effect = TranslocationToIntergenic(variant, transcript, mutant_transcript=model)

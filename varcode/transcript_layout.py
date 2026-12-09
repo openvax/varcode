@@ -12,7 +12,8 @@
 
 """Projection and translation of coordinate-aware genomic layouts."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from typing import Any, Callable, Optional
 
 from serializable import DataclassSerializable
 
@@ -271,7 +272,7 @@ def realize_exon_path(transcript, layout, kept_run_keys=None):
 
 @dataclass(frozen=True)
 class CrypticSplicePolicy(DataclassSerializable):
-    """Bounded search policy for heuristic DNA cryptic splice-boundary candidates.
+    """Bounded search policy for DNA motif and ML-predicted splice candidates.
 
     Parameters
     ----------
@@ -285,18 +286,37 @@ class CrypticSplicePolicy(DataclassSerializable):
     min_score : float, default 0.0
         Strict lower bound on the donor/acceptor motif score. Candidate sites
         must have ``score > min_score`` to be included.
+    min_splice_delta : float, default 0.2
+        Minimum delta score in ``(0.0, 1.0]`` for ML splice predictions (from
+        VCF ``INFO/SpliceAI`` metadata or ``splice_scorer``) to trigger
+        non-canonical donor/acceptor loss or cryptic donor/acceptor gain
+        hypotheses on the phased genomic layout.
+    splice_scorer : callable, optional
+        Optional pluggable ML splice scorer called as
+        ``splice_scorer(variant, transcript, layout)`` returning an iterable of
+        mappings with keys ``side`` (``"donor"`` or ``"acceptor"``), ``kind``
+        (``"loss"`` or ``"gain"``), ``genomic_position`` (1-based genomic
+        coordinate of the last exonic donor base or first exonic acceptor
+        base), ``delta_score`` (float in ``[0.0, 1.0]``), and optional
+        ``source`` (str).
 
     Notes
     -----
-    Sites enumerated under this policy are heuristic DNA sequence motifs, never
-    experimentally observed splicing products. Increasing
-    ``max_sites_per_junction`` expands the splice-plan search space subject to
-    ``max_hypotheses``.
+    Heuristic DNA motif sites are never experimentally observed splicing
+    products; ML-predicted splice sites carry
+    ``discovery_status="ml_splice_prediction"`` and their ``splice_source`` /
+    ``splice_delta_score`` in candidate evidence. Increasing
+    ``max_sites_per_junction`` or supplying external splice predictions expands
+    the splice-plan search space subject to ``max_hypotheses``.
     """
 
     scan_flank: int = 50
     max_sites_per_junction: int = 1
     min_score: float = 0.0
+    min_splice_delta: float = 0.2
+    splice_scorer: Optional[Callable[..., Any]] = field(
+        default=None, compare=False, repr=False
+    )
 
     def __post_init__(self):
         if isinstance(self.scan_flank, bool) or not isinstance(self.scan_flank, int) or self.scan_flank < 1:
@@ -318,14 +338,39 @@ class CrypticSplicePolicy(DataclassSerializable):
             raise ValueError(
                 "min_score must be in [0.0, 1.0), got %r" % (self.min_score,)
             )
+        if isinstance(self.min_splice_delta, bool) or not isinstance(self.min_splice_delta, (int, float)):
+            raise ValueError(
+                "min_splice_delta must be a number in (0.0, 1.0], got %r"
+                % (self.min_splice_delta,)
+            )
+        if not 0.0 < float(self.min_splice_delta) <= 1.0:
+            raise ValueError(
+                "min_splice_delta must be in (0.0, 1.0], got %r"
+                % (self.min_splice_delta,)
+            )
+        if self.splice_scorer is not None and not callable(self.splice_scorer):
+            raise TypeError(
+                "splice_scorer must be callable or None, got %s"
+                % type(self.splice_scorer).__name__
+            )
 
-    def as_evidence(self):
-        """Return plain JSON-compatible policy metadata for candidate evidence."""
-        return {
+    def to_dict(self):
+        """Return JSON-serializable policy fields (omitting non-serializable callables)."""
+        data = {
             "scan_flank": self.scan_flank,
             "max_sites_per_junction": self.max_sites_per_junction,
             "min_score": float(self.min_score),
         }
+        if float(self.min_splice_delta) != 0.2:
+            data["min_splice_delta"] = float(self.min_splice_delta)
+        return data
+
+    def as_evidence(self):
+        """Return plain JSON-compatible policy metadata for candidate evidence."""
+        data = self.to_dict()
+        if self.splice_scorer is not None:
+            data["has_splice_scorer"] = True
+        return data
 
 
 DEFAULT_CRYPTIC_SPLICE_POLICY = CrypticSplicePolicy()
@@ -521,7 +566,27 @@ def realize_splice_plan(
     if has_cryptic_choice:
         evidence["cryptic_search_policy"] = policy.as_evidence()
         if resolved_choices:
-            evidence["discovery_status"] = "heuristic_dna_motif"
+            ml_choices = [
+                opt for _, opt in plan.choices
+                if opt.mechanism == "cryptic"
+                and opt.evidence.get("discovery_status") == "ml_splice_prediction"
+            ]
+            if ml_choices:
+                evidence["discovery_status"] = "ml_splice_prediction"
+                sources = tuple(dict.fromkeys(
+                    opt.evidence.get("splice_source", "splice_scorer")
+                    for opt in ml_choices
+                ))
+                evidence["splice_source"] = sources[0] if len(sources) == 1 else sources
+                deltas = [
+                    float(opt.evidence["splice_delta_score"])
+                    for opt in ml_choices
+                    if isinstance(opt.evidence.get("splice_delta_score"), (int, float))
+                ]
+                if deltas:
+                    evidence["splice_delta_score"] = max(deltas)
+            else:
+                evidence["discovery_status"] = "heuristic_dna_motif"
 
     def unavailable(mechanisms):
         mechanisms = tuple(mechanisms)

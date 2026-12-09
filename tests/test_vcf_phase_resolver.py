@@ -230,3 +230,249 @@ def test_vcf_and_read_phase_resolvers_agree_on_cis_trans_and_partners(phased_vcf
         assert resolver.in_cis(v1, v_unphased) is None
         assert set(resolver.phased_partners(v1)) == {v2, v_hom}
         assert isinstance(resolver.phase_source, str) and resolver.phase_source
+
+
+def _load_synthetic_phased_vcf(tmp_path, name, records, sample="S"):
+    path = tmp_path / f"{name}.vcf"
+    header = [
+        "##fileformat=VCFv4.3",
+        '##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">',
+        '##FORMAT=<ID=PS,Number=1,Type=Integer,Description="Phase set">',
+        "\t".join(["#CHROM", "POS", "ID", "REF", "ALT", "QUAL", "FILTER", "INFO", "FORMAT", sample]),
+    ]
+    path.write_text("\n".join(header + ["\t".join(r.split()) for r in records]) + "\n")
+    return load_vcf(path, genome=81)
+
+
+@pytest.mark.parametrize("annotator", ["dna", "transcript_model"])
+def test_trans_variants_not_joined_through_homozygous_site(tmp_path, annotator):
+    """Two known-trans het variants sharing a 1|1 site emit two real haplotypes, never a 3-variant chimera (#841)."""
+    from varcode.effects import ComplexSubstitution, PrematureStop
+
+    vc = _load_synthetic_phased_vcf(tmp_path, "bridge", [
+        "7 117530914 . G T . PASS . GT:PS 1|0:100",
+        "7 117530915 . T A . PASS . GT:PS 0|1:100",
+        "7 117531100 . T A . PASS . GT:PS 1|1:100",
+    ])
+    a, b, shared = vc
+    resolver = VCFPhaseResolver(vc, "S")
+    assert [resolver.in_cis(x, y) for x, y in [(a, b), (a, shared), (b, shared)]] == [
+        False, True, True
+    ]
+
+    effects = vc.effects(annotator=annotator, phase_resolver=resolver)
+    cftr_joint = [
+        e for e in effects
+        if e.transcript_id == "ENST00000003084" and len(getattr(e, "variants", ())) > 1
+    ]
+    # Must emit the two real diploid haplotypes (a, shared) and (b, shared),
+    # and NEVER the chimeric 3-variant PrematureStop (a, b, shared).
+    assert len(cftr_joint) == 2
+    assert {tuple(v.start for v in e.variants) for e in cftr_joint} == {
+        (117530914, 117531100),
+        (117530915, 117531100),
+    }
+    assert all(isinstance(e, ComplexSubstitution) for e in cftr_joint)
+    assert not any(isinstance(e, PrematureStop) for e in cftr_joint)
+
+    # Verify each emitted joint effect matches annotating each real haplotype separately.
+    for pair in ([a, shared], [b, shared]):
+        subset = vc.filter(lambda v, p=pair: v in p)
+        pair_joint = [
+            e for e in subset.effects(annotator=annotator, phase_resolver=resolver)
+            if e.transcript_id == "ENST00000003084" and len(getattr(e, "variants", ())) > 1
+        ]
+        assert len(pair_joint) == 1
+        matching = next(
+            e for e in cftr_joint if tuple(e.variants) == tuple(pair_joint[0].variants)
+        )
+        assert matching.mutant_protein_sequence == pair_joint[0].mutant_protein_sequence
+
+    # collapse_cis=True retains both real haplotypes and member-aware lookup finds them accurately.
+    collapsed = vc.effects(annotator=annotator, phase_resolver=resolver, collapse_cis=True)
+    cftr_collapsed = [e for e in collapsed if e.transcript_id == "ENST00000003084"]
+    assert len(cftr_collapsed) == 2
+    assert len([e for e in collapsed.effects_for_variant(a) if e.transcript_id == "ENST00000003084"]) == 1
+    assert len([e for e in collapsed.effects_for_variant(b) if e.transcript_id == "ENST00000003084"]) == 1
+    assert len([e for e in collapsed.effects_for_variant(shared) if e.transcript_id == "ENST00000003084"]) == 2
+
+
+def test_trans_bridge_prevented_for_generic_non_vcf_phase_resolver(tmp_path):
+    """Any phase resolver reporting explicit False trans prevents chimeric merging (#841)."""
+    from types import SimpleNamespace
+
+    vc = _load_synthetic_phased_vcf(tmp_path, "generic_bridge", [
+        "7 117530914 . G T . PASS . GT:PS 1|0:100",
+        "7 117530915 . T A . PASS . GT:PS 0|1:100",
+        "7 117531100 . T A . PASS . GT:PS 1|1:100",
+    ])
+    a, b, shared = vc
+
+    def in_cis(x, y, transcript=None):
+        pair = {x, y}
+        if pair == {a, b}:
+            return False
+        if pair in ({a, shared}, {b, shared}):
+            return True
+        return None
+
+    resolver = SimpleNamespace(in_cis=in_cis, phase_source="custom")
+    effects = vc.effects(phase_resolver=resolver)
+    cftr_joint = [
+        e for e in effects
+        if e.transcript_id == "ENST00000003084" and len(getattr(e, "variants", ())) > 1
+    ]
+    assert {tuple(v.start for v in e.variants) for e in cftr_joint} == {
+        (117530914, 117531100),
+        (117530915, 117531100),
+    }
+
+
+def test_unphased_hets_not_bridged_by_homozygous_site(tmp_path):
+    """Unphased 0/1 variants sharing a 1/1 site must not be bridged into a 3-variant haplotype (#841)."""
+    vc = _load_synthetic_phased_vcf(tmp_path, "unphased_bridge", [
+        "7 117530914 . G T . PASS . GT:PS 0/1:.",
+        "7 117530915 . T A . PASS . GT:PS 0/1:.",
+        "7 117531100 . T A . PASS . GT:PS 1/1:.",
+    ])
+    a, b, shared = vc
+    resolver = VCFPhaseResolver(vc, "S")
+    assert [resolver.in_cis(x, y) for x, y in [(a, b), (a, shared), (b, shared)]] == [
+        None, True, True
+    ]
+    effects = vc.effects(phase_resolver=resolver)
+    cftr_joint = [
+        e for e in effects
+        if e.transcript_id == "ENST00000003084" and len(getattr(e, "variants", ())) > 1
+    ]
+    assert {tuple(v.start for v in e.variants) for e in cftr_joint} == {
+        (117530914, 117531100),
+        (117530915, 117531100),
+    }
+
+
+def test_vcf_phase_resolver_does_not_link_across_chromosomes(tmp_path):
+    """Matching numeric PS values (or homozygous calls) on different chromosomes never imply cis (#842)."""
+    vc = _load_synthetic_phased_vcf(tmp_path, "contigs", [
+        "1 100 . A C . PASS . GT:PS 0|1:100",
+        "1 110 . A C . PASS . GT:PS 0|1:100",
+        "2 100 . A C . PASS . GT:PS 0|1:100",
+        "2 110 . A C . PASS . GT:PS 1/1:100",
+    ])
+    a, same_chrom, other_chrom, other_chrom_hom = vc
+    r = VCFPhaseResolver(vc, "S")
+    assert r.in_cis(a, same_chrom) is True
+    assert r.in_cis(a, other_chrom) is None
+    assert r.in_cis(a, other_chrom_hom) is None
+    assert r.in_cis(other_chrom_hom, a) is None
+    assert [(v.contig, v.start) for v in r.phased_partners(a)] == [("1", 110)]
+
+
+def test_partial_call_not_homozygous_and_does_not_force_cis(tmp_path):
+    """Partially called ./1 is a carrier (for_sample) but not homozygous or deterministically cis (#843)."""
+    vc = _load_synthetic_phased_vcf(tmp_path, "partial", [
+        "1 100 . A C . PASS . GT ./1",
+        "1 101 . A C . PASS . GT 1|0",
+        "1 102 . A C . PASS . GT 1/1",
+    ])
+    partial, het, hom = vc
+    r = VCFPhaseResolver(vc, "S")
+    assert [v.start for v in vc.homozygous_alt_in("S")] == [102]
+    assert [v.start for v in vc.for_sample("S")] == [100, 101, 102]
+    assert r.in_cis(partial, het) is None
+    assert r.in_cis(het, partial) is None
+    assert r.in_cis(hom, het) is True
+    assert r.in_cis(hom, partial) is True
+
+
+def test_triploid_shared_alt_slot_is_cis(tmp_path):
+    """Polyploid phased calls compare all ALT slots rather than only the first slot (#844)."""
+    vc = _load_synthetic_phased_vcf(tmp_path, "triploid", [
+        "1 100 . A C . PASS . GT:PS 1|1|0:100",
+        "1 101 . A C . PASS . GT:PS 0|1|0:100",
+        "1 102 . A C . PASS . GT:PS 0|0|1:100",
+    ])
+    a, b, c = vc
+    r = VCFPhaseResolver(vc, "S")
+    assert r.in_cis(a, b) is True
+    assert [v.start for v in r.phased_partners(a)] == [101]
+    assert r.in_cis(a, c) is False
+    assert r.in_cis(b, c) is False
+
+
+def test_gt_only_phased_records_share_implicit_chromosome_phase_set(tmp_path):
+    """Phased GT-only records without PS share an implicit chromosome-wide phase set (#845)."""
+    for explicit in (False, True):
+        fmt = "GT:PS" if explicit else "GT"
+        suffix = ":100" if explicit else ""
+        vc = _load_synthetic_phased_vcf(tmp_path, f"implicit_{explicit}", [
+            f"1 100 . A C . PASS . {fmt} 0|1{suffix}",
+            f"1 101 . A C . PASS . {fmt} 0|1{suffix}",
+            f"1 102 . A C . PASS . {fmt} 1|0{suffix}",
+            "1 103 . A C . PASS . GT 0/1",
+            "2 100 . A C . PASS . GT 0|1",
+        ])
+        a, b, c, unphased, other_chr = vc
+        r = VCFPhaseResolver(vc, "S")
+        assert r.in_cis(a, b) is True
+        assert r.in_cis(a, c) is False
+        assert r.in_cis(a, unphased) is None
+        assert r.in_cis(a, other_chr) is None
+
+
+def test_homozygous_paired_with_no_call_returns_none_not_false(tmp_path):
+    """A complete no-call ./. paired with 1/1 is undetermined (None), never trans (False) (#848)."""
+    vc = _load_synthetic_phased_vcf(tmp_path, "nocall", [
+        "1 100 . A C . PASS . GT 1/1",
+        "1 101 . A C . PASS . GT ./.",
+        "1 102 . A C . PASS . GT 0/1",
+    ])
+    hom, missing, het = vc
+    r = VCFPhaseResolver(vc, "S")
+    assert r.in_cis(hom, missing) is None
+    assert r.in_cis(missing, hom) is None
+    assert r.in_cis(het, missing) is None
+    assert r.in_cis(hom, het) is True
+
+
+def test_union_of_single_sample_vcfs_preserves_both_samples_order_independently(tmp_path):
+    """Unioning two single-sample VCFs preserves both samples' genotypes and ALT indices (#846)."""
+    a = _load_synthetic_phased_vcf(tmp_path, "a", [
+        "1 100 . A C . PASS . GT 0/0",
+    ], sample="A")
+    # Put A>C as the 2nd ALT in sample B's VCF to verify alt_allele_index also comes from B's source!
+    b = _load_synthetic_phased_vcf(tmp_path, "b", [
+        "1 100 . A G,C . PASS . GT 0/2",
+    ], sample="B")
+    v_ac = a[0]
+    for union in (a.union(b), b.union(a)):
+        assert union.samples == ["A", "B"]
+        assert union.genotype(v_ac, "A").raw_gt == "0/0"
+        assert union.genotype(v_ac, "B").raw_gt == "0/2"
+        from varcode import Zygosity
+        assert union.zygosity(v_ac, "A") is Zygosity.ABSENT
+        assert union.zygosity(v_ac, "B") is Zygosity.HETEROZYGOUS
+
+
+def test_duplicate_vcf_records_with_distinct_false_preserve_per_row_metadata(tmp_path):
+    """Loading repeated alleles with distinct=False preserves each row's ID and genotype (#847)."""
+    path = tmp_path / "repeat.vcf"
+    path.write_text(
+        "##fileformat=VCFv4.3\n"
+        '##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">\n'
+        "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\n"
+        "1\t100\tfirst\tA\tC\t.\tPASS\t.\tGT\t0/1\n"
+        "1\t100\tsecond\tA\tC\t.\tPASS\t.\tGT\t1/1\n"
+    )
+    vc = load_vcf(path, genome=81, distinct=False)
+    assert len(vc) == 2
+    assert [(vc.metadata[v]["id"], vc.genotype(v, "S").raw_gt) for v in vc] == [
+        ("first", "0/1"),
+        ("second", "1/1"),
+    ]
+    # Fresh value-equal Variant cannot distinguish the two conflicting rows -> raises explicitly.
+    fresh = Variant("1", 100, "A", "C", genome=81)
+    with pytest.raises(ValueError, match="Ambiguous metadata lookup"):
+        _ = vc.metadata[fresh]
+    with pytest.raises(ValueError, match="Ambiguous metadata lookup"):
+        vc.genotype(fresh, "S")

@@ -40,11 +40,27 @@ class EffectInspectionMixin:
 
         An empty span locates a deletion, truncation, or fusion junction. Return
         None for unchanged, unresolved, or unmappable products. The span can
-        enclose unchanged residues between multiple differences.
+        enclose unchanged residues between multiple differences; use
+        :attr:`altered_protein_intervals` to obtain disjoint mutated spans.
         """
         from .protein_interval import altered_protein_interval
 
         return altered_protein_interval(self)
+
+    @property
+    def altered_protein_intervals(self) -> tuple[tuple[int, int], ...]:
+        """Ordered disjoint zero-based half-open altered spans in the mutant protein.
+
+        Excludes unchanged wild-type residues between distant cis mutations
+        (for example, two phased missenses, an upstream missense plus a
+        downstream frameshift/indel/splice change, or a fusion with a cis
+        partner edit). Empty spans locate pure deletions, truncations, or
+        fusion junctions. Returns an empty tuple for unchanged, unresolved,
+        or unmappable products.
+        """
+        from .protein_interval import altered_protein_intervals
+
+        return altered_protein_intervals(self)
 
     @property
     def uncertainty_axes(self) -> tuple[str, ...]:

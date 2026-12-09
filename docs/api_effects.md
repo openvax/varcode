@@ -27,7 +27,7 @@ See [effect annotation](effect_annotation.md) for result access and the
 
 ::: varcode.EffectCandidate
 
-::: varcode.candidates_from_effects
+::: varcode.effect_candidates.candidates_from_effects
 
 ## Multi-resolution summaries
 
@@ -49,7 +49,7 @@ reference anchors, and evidence provenance visible.
 
 ::: varcode.InvariantSummary
 
-::: varcode.summarize_effect
+::: varcode.effect_summary.summarize_effect
 
 ## Candidate traversal
 
@@ -65,7 +65,9 @@ when evidence is insufficient. Structural effects also retain the aggregate
 `candidate.effect.altered_protein_interval` uses zero-based, half-open
 coordinates on the mutant protein. A mapped in-frame fusion can have an
 empty interval at the junction when both partners contribute intact residues.
-An unresolved interval is `None`.
+An unresolved interval is `None`. Use `candidate.effect.altered_protein_intervals`
+for exact ordered disjoint altered spans that omit unchanged wild-type residues
+between distant cis mutations.
 
 `candidate_provenance(candidate)["outcomes"]` contains one record per
 comparison, each with a baseline, mutant, and hypothesis. A candidate without
@@ -103,7 +105,7 @@ a candidate is expressed.
 
 ::: varcode.AffectedSpliceSite
 
-::: varcode.discover_splice_events
+::: varcode.splice_events.discover_splice_events
 
 ::: varcode.SpliceSite
     options:
@@ -151,13 +153,13 @@ a candidate is expressed.
 
 ::: varcode.CrypticSplicePolicy
 
-::: varcode.enumerate_cryptic_exon_candidates
+::: varcode.cryptic_exons.enumerate_candidates
 
-::: varcode.enumerate_from_structural_variant
+::: varcode.cryptic_exons.enumerate_from_structural_variant
 
-::: varcode.score_donor
+::: varcode.cryptic_exons.score_donor
 
-::: varcode.score_acceptor
+::: varcode.cryptic_exons.score_acceptor
 
 ## Protein collections
 
@@ -166,11 +168,12 @@ offline provenance, alternatives and reference composition.
 
 ## Priority ordering
 
-::: varcode.effect_priority
+<a id="varcode.effect_priority"></a>
+::: varcode.effects.effect_priority
 
 ::: varcode.classification_priority
 
-::: varcode.top_priority_effect
+::: varcode.effects.top_priority_effect
 
 ## Effect graph serialization
 
@@ -188,10 +191,10 @@ graphs) without importing arbitrary classes or functions from input files.
 
 ::: varcode.effect_from_json
 
-::: varcode.effect_from_serializable_repr
+::: varcode.effects.effect_from_serializable_repr
 
 ::: varcode.effect_collection_to_json
 
 ::: varcode.effect_collection_from_json
 
-::: varcode.effect_collection_from_serializable_repr
+::: varcode.effects.effect_collection_from_serializable_repr

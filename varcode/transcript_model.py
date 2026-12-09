@@ -33,7 +33,7 @@ from .effects.effect_classes import (
     NoncodingTranscript,
     Unresolved,
 )
-from .effects.transcript_helpers import has_complete_coding_sequence
+from .effects.transcript_helpers import has_complete_coding_sequence, is_coding_eligible
 from .effects.effect_ordering import classification_priority
 from .errors import HypothesisLimitError, ReferenceMismatchError
 from .genome_sequence import plus_strand_slice, reference_range
@@ -48,7 +48,11 @@ from .germline import (
     check_max_hypotheses, detect_germline_overlap, partition_germline_by_phase)
 from .effects.hypothesis_limit import unresolved_hypothesis_limit
 from .nucleotides import reverse_complement
-from .splice_graph import disrupted_splice_sites, enumerate_paired_splice_plans
+from .splice_graph import (
+    disrupted_splice_sites,
+    enumerate_paired_splice_plans,
+    variant_has_ml_splice_info,
+)
 from .transcript_layout import (
     DEFAULT_CRYPTIC_SPLICE_POLICY,
     CrypticSplicePolicy,
@@ -115,9 +119,12 @@ def _phase_items(hypothesis):
     return tuple(result)
 
 
-def _status_map(transcript, layout):
+def _status_map(transcript, layout, variants=(), cryptic_policy=None):
     runs = build_exon_runs(transcript, layout)
-    statuses = disrupted_splice_sites(transcript, layout, runs)
+    statuses = disrupted_splice_sites(
+        transcript, layout, runs,
+        variants=variants, cryptic_policy=cryptic_policy,
+    )
     return runs, {status.key: status for status in statuses}
 
 
@@ -195,7 +202,8 @@ def refine_transcript_model_effect(effect, observed):
 def predict_transcript_model_effect(
         variants, transcript, germline_variants=(), phase_resolver=None,
         sequence_provider=None, max_hypotheses=64, max_phase_hypotheses=None,
-        homozygous_germline=(), cryptic_policy=None):
+        homozygous_germline=(), cryptic_policy=None,
+        annotate_noncanonical_coding=False):
     """Predict one ordinary top effect with alternatives in ``.candidates``.
 
     Canonical and exon-skip paths resolve from transcript annotation alone.
@@ -243,24 +251,69 @@ def predict_transcript_model_effect(
         result.variants = variants
         return result
     primary = somatic_variants[0]
-    sv_type = getattr(primary, "sv_type", None)
-    assembled = sv_type in ("DEL", "DUP", "INV") and primary.alt_assembly
-    nonlocal_span = sv_type in ("DEL", "DUP", "INV") and not TranscriptFrame(
-        transcript).contains(primary.affected_start, primary.affected_end)
-    junction_record = sv_type is not None and any(
-        bracket in getattr(primary, "symbolic_alt", "") for bracket in "[]")
-    if sv_type in ("BND", "CNV", "INV") or assembled or nonlocal_span or junction_record:
-        if len(variants) != 1 or germline_variants:
-            return Unresolved(
-                primary, transcript, mechanism="structural_haplotype",
-                reason=("Composition across a supplied assembly or nonlocal junction "
-                        "requires mapped patient-baseline coordinates"))
-        # One established builder owns fusion partners, junction inserts and
-        # supplied transcript assemblies. A finite single-transcript layout
-        # must not replace those products with a clipped local span.
-        from .effects.structural import predict_structural_variant_effect
-        return predict_structural_variant_effect(primary, transcript)
-    if not transcript.is_protein_coding:
+
+    def _is_nonlocal_or_junction_sv(v):
+        v_sv_type = getattr(v, "sv_type", None)
+        if v_sv_type is None:
+            return False
+        v_assembled = v_sv_type in ("DEL", "DUP", "INV") and v.alt_assembly
+        v_nonlocal = v_sv_type in ("DEL", "DUP", "INV") and not TranscriptFrame(
+            transcript).contains(v.affected_start, v.affected_end)
+        v_junction = any(bracket in getattr(v, "symbolic_alt", "") for bracket in "[]")
+        return v_sv_type in ("BND", "CNV", "INV") or v_assembled or v_nonlocal or v_junction
+
+    structural_somatic = tuple(
+        v for v in somatic_variants if getattr(v, "is_structural", False))
+    point_somatic = tuple(
+        v for v in somatic_variants if not getattr(v, "is_structural", False))
+    if any(_is_nonlocal_or_junction_sv(v) for v in structural_somatic):
+        if len(variants) == 1 and not germline_variants:
+            # One established builder owns fusion partners, junction inserts and
+            # supplied transcript assemblies. A finite single-transcript layout
+            # must not replace those products with a clipped local span.
+            from .effects.structural import predict_structural_variant_effect
+            return predict_structural_variant_effect(
+                primary, transcript,
+                annotate_noncanonical_coding=annotate_noncanonical_coding)
+        # Try realizing phased 2-partner or ordered multi-segment fusion paths
+        # with cis/unphased germline and somatic point variants via GenomicLayout.
+        can_fuse = (
+            is_coding_eligible(transcript, annotate_noncanonical_coding)
+            and structural_somatic
+            and all(
+                getattr(v, "sv_type", None) != "CNV"
+                and not getattr(v, "alt_assembly", None)
+                and bool(getattr(v, "junctions", ()))
+                for v in structural_somatic
+            )
+        )
+        if can_fuse:
+            from .effects.structural_fusions import build_phased_fusion_effect
+            try:
+                fusion_result = build_phased_fusion_effect(
+                    variants,
+                    structural_somatic,
+                    point_somatic,
+                    transcript,
+                    germline_variants=germline_variants,
+                    phase_resolver=phase_resolver,
+                    homozygous_germline=homozygous_germline,
+                    max_phase_hypotheses=max_phase_hypotheses,
+                    sequence_provider=sequence_provider,
+                    annotate_noncanonical_coding=annotate_noncanonical_coding,
+                )
+            except HypothesisLimitError:
+                return Unresolved(
+                    primary, transcript, mechanism="hypothesis_limit",
+                    reason="Phased fusion exceeds max_phase_hypotheses=%d"
+                    % max_phase_hypotheses)
+            if fusion_result is not None:
+                return fusion_result
+        return Unresolved(
+            primary, transcript, mechanism="structural_haplotype",
+            reason=("Composition across a supplied assembly or nonlocal junction "
+                    "requires mapped patient-baseline coordinates"))
+    if not is_coding_eligible(transcript, annotate_noncanonical_coding):
         return NoncodingTranscript(primary, transcript)
     if not has_complete_coding_sequence(transcript):
         return IncompleteTranscript(primary, transcript)
@@ -299,7 +352,8 @@ def predict_transcript_model_effect(
             primary, transcript, error.max_hypotheses, phase,
             _reference_effect(variants, transcript, germline_variants,
                               sequence_provider, max_hypotheses,
-                              cryptic_policy=cryptic_policy))
+                              cryptic_policy=cryptic_policy,
+                              annotate_noncanonical_coding=annotate_noncanonical_coding))
         result.variants = variants
         return result
     candidates = merge_classified_outcomes(outcomes)
@@ -312,6 +366,10 @@ def predict_transcript_model_effect(
             else "unknown"
         )
         result.germline_variants_in_window = germline_variants
+    if not getattr(transcript, "is_protein_coding", False):
+        biotype = getattr(transcript, "biotype", None)
+        if biotype:
+            _attach_noncanonical_biotype_provenance(result, biotype)
     return result
 
 
@@ -426,8 +484,12 @@ def _realize_outcomes(
                 raise HypothesisLimitError(max_hypotheses)
             continue
         baseline_runs, baseline_statuses = _status_map(
-            transcript, baseline_layout)
-        mutant_runs, mutant_statuses = _status_map(transcript, mutant_layout)
+            transcript, baseline_layout,
+            variants=phase_hypothesis.cis, cryptic_policy=cryptic_policy)
+        mutant_runs, mutant_statuses = _status_map(
+            transcript, mutant_layout,
+            variants=(*phase_hypothesis.cis, *somatic_variants),
+            cryptic_policy=cryptic_policy)
         shared_keys = frozenset(
             key for key in baseline_statuses.keys() & mutant_statuses.keys()
             if baseline_statuses[key] == mutant_statuses[key])
@@ -486,9 +548,28 @@ def _realize_outcomes(
     return outcomes
 
 
+def _attach_noncanonical_biotype_provenance(effect, biotype):
+    """Record noncanonical transcript biotype onto realized MutantTranscript evidence."""
+    from dataclasses import replace as _replace
+
+    seen = set()
+    targets = [effect]
+    for cand in getattr(effect, "realized_candidates", ()) or ():
+        targets.append(cand.effect)
+    for eff in targets:
+        if id(eff) in seen:
+            continue
+        seen.add(id(eff))
+        mt = getattr(eff, "mutant_transcript", None)
+        if mt is not None:
+            ev = {**dict(mt.evidence or {}), "transcript_biotype": biotype}
+            eff.mutant_transcript = _replace(mt, evidence=ev)
+
+
 def _reference_effect(
         variants, transcript, germline_variants, sequence_provider,
-        max_hypotheses, cryptic_policy=DEFAULT_CRYPTIC_SPLICE_POLICY):
+        max_hypotheses, cryptic_policy=DEFAULT_CRYPTIC_SPLICE_POLICY,
+        annotate_noncanonical_coding=False):
     """The prediction without germline context, as ``effects()`` returns it,
     or ``None`` when that prediction is itself over the limit."""
     from .splice_outcomes import enumerate_splice_outcomes
@@ -496,7 +577,8 @@ def _reference_effect(
         return None
     reference = predict_transcript_model_effect(
         variants, transcript, sequence_provider=sequence_provider,
-        max_hypotheses=max_hypotheses, cryptic_policy=cryptic_policy)
+        max_hypotheses=max_hypotheses, cryptic_policy=cryptic_policy,
+        annotate_noncanonical_coding=annotate_noncanonical_coding)
     if isinstance(reference, Unresolved) and reference.mechanism == "hypothesis_limit":
         return None
     return enumerate_splice_outcomes(reference)
@@ -823,7 +905,7 @@ def _is_synonymous_coding_snv(transcript, variant, g_offset, cds_start, cdna_seq
 def _select_context_germline(
         variants, transcript, germline_ctx, phase_resolver,
         max_phase_hypotheses, cryptic_policy, local_aa_flank,
-        sequence_provider=None):
+        sequence_provider=None, annotate_noncanonical_coding=False):
     """Select germline variants relevant to ``variants`` on ``transcript``.
 
     Returns ``(selected_germline, homozygous_germline, open_distant_blocks)``:
@@ -873,9 +955,14 @@ def _select_context_germline(
         for im_s, im_e in frame.images(s_start, s_end):
             _query_frame_interval(germline_ctx, frame, im_s, im_e, seen, collected)
 
-    # Expand into an intron only when touched by a somatic variant or a
+    # Expand into an intron only when touched by a somatic variant, a
     # canonical essential germline splice loss (donor +1/+2, acceptor -2/-1,
-    # or boundary deletion) — never for distant weak germline flank SNPs.
+    # or boundary deletion), or an ML splice prediction/scorer — never for
+    # distant weak germline flank SNPs.
+    has_ml_splice = (
+        getattr(cryptic_policy, "splice_scorer", None) is not None
+        or any(variant_has_ml_splice_info(sv) for sv in variants)
+    )
     somatic_disrupted_introns: dict[int, tuple] = {}
     expanded_introns: dict[int, tuple] = {}
     stage1_germline = tuple(collected)
@@ -885,6 +972,12 @@ def _select_context_germline(
             _variant_touches_interval(frame, sv, *donor_win)
             or _variant_touches_interval(frame, sv, *acceptor_win)
             for sv in variants)
+        if not somatic_hit and has_ml_splice:
+            somatic_hit = any(
+                _variant_touches_interval(frame, sv, *intron_span)
+                or _variant_touches_interval(frame, sv, *frame.exon_intervals[entry[8]])
+                or _variant_touches_interval(frame, sv, *frame.exon_intervals[entry[9]])
+                for sv in variants)
         germline_canon_hit = any(
             _variant_touches_canonical_splice(frame, g, entry)
             for g in stage1_germline)
@@ -902,7 +995,7 @@ def _select_context_germline(
     homozygous_all = tuple(germline_ctx.homozygous(collected_tuple))
     homozygous_set = set(homozygous_all)
 
-    if (not getattr(transcript, "is_protein_coding", False)
+    if (not is_coding_eligible(transcript, annotate_noncanonical_coding)
             or not has_complete_coding_sequence(transcript)):
         return collected_tuple, homozygous_all, ()
 
@@ -1145,6 +1238,7 @@ def annotate_transcript_with_context(
         max_phase_hypotheses: Optional[int] = None,
         cryptic_policy: Optional[CrypticSplicePolicy] = None,
         local_aa_flank: Optional[int] = DEFAULT_LOCAL_GERMLINE_AA_FLANK,
+        annotate_noncanonical_coding: bool = False,
 ) -> MutationEffect | NotImplementedType:
     """Predict the effect of somatic variant(s) on ``transcript`` in a patient's germline context.
 
@@ -1262,7 +1356,40 @@ def annotate_transcript_with_context(
     germline, homozygous_germline, open_distant_blocks = _select_context_germline(
         variant_tuple, transcript, germline_ctx, phase_resolver,
         effective_max_phase, effective_cryptic, local_aa_flank,
-        sequence_provider=sequence_provider)
+        sequence_provider=sequence_provider,
+        annotate_noncanonical_coding=annotate_noncanonical_coding)
+
+    # For fusion-capable structural variants, also include germline variants
+    # overlapping partner transcripts in any reachable 2- or multi-gene chain.
+    structural_with_junctions = tuple(
+        v for v in variant_tuple
+        if getattr(v, "is_structural", False) and getattr(v, "junctions", ())
+    )
+    if structural_with_junctions:
+        from .effects.structural_fusions import trace_fusion_chains
+        chains = trace_fusion_chains(
+            structural_with_junctions,
+            transcript,
+            annotate_noncanonical_coding=annotate_noncanonical_coding,
+        )
+        if chains:
+            partner_txs = {}
+            for specs, _ in chains:
+                for partner_tx, _, _, _, _ in specs:
+                    if partner_tx.id != transcript.id:
+                        partner_txs[partner_tx.id] = partner_tx
+            if partner_txs:
+                extra = list(germline)
+                seen_g = set(germline)
+                for ptx in partner_txs.values():
+                    for g in germline_ctx.variants_in_window(
+                        ptx.contig, ptx.start, ptx.end
+                    ):
+                        if g not in seen_g:
+                            seen_g.add(g)
+                            extra.append(g)
+                germline = _unique_alleles(extra)
+                homozygous_germline = tuple(germline_ctx.homozygous(germline))
 
     result = TranscriptModelEffectAnnotator._predict_variants(
         variant_tuple, transcript,
@@ -1272,7 +1399,8 @@ def annotate_transcript_with_context(
         max_hypotheses=max_hypotheses,
         max_phase_hypotheses=effective_max_phase,
         homozygous_germline=homozygous_germline,
-        cryptic_policy=effective_cryptic)
+        cryptic_policy=effective_cryptic,
+        annotate_noncanonical_coding=annotate_noncanonical_coding)
     if result is NotImplemented:
         return result
     if open_distant_blocks:
@@ -1285,13 +1413,45 @@ def annotate_transcript_with_context(
 
 
 class TranscriptModelEffectAnnotator:
-    """Default annotator backed by the shared transcript model."""
+    """Annotator backed by the shared coordinate-aware transcript model.
+
+    Parameters
+    ----------
+    cryptic_policy : CrypticSplicePolicy, optional
+        Policy controlling heuristic DNA cryptic motif scans and ML splice
+        prediction thresholds / pluggable ``splice_scorer`` hooks.
+    annotate_noncanonical_coding : bool, default False
+        When True, annotate non-``protein_coding`` transcripts that carry a
+        complete annotated start-to-stop CDS (such as Ensembl
+        ``nonsense_mediated_decay``, ``IG_*_gene``, ``TR_*_gene``, and
+        ``polymorphic_pseudogene`` transcripts) through the coding pipeline
+        while preserving ``transcript.biotype`` provenance.
+    """
 
     name = "transcript_model"
     version = _varcode_version
 
+    def __init__(
+        self,
+        *,
+        cryptic_policy: Optional[CrypticSplicePolicy] = None,
+        annotate_noncanonical_coding: bool = False,
+    ) -> None:
+        if cryptic_policy is not None and not isinstance(cryptic_policy, CrypticSplicePolicy):
+            raise TypeError(
+                "cryptic_policy must be a CrypticSplicePolicy or None, got %s"
+                % type(cryptic_policy).__name__
+            )
+        self.cryptic_policy = cryptic_policy
+        self.annotate_noncanonical_coding = bool(annotate_noncanonical_coding)
+
     def annotate_on_transcript(self, variant, transcript):
-        return self._predict(variant, transcript)
+        return self._predict(
+            variant,
+            transcript,
+            cryptic_policy=self.cryptic_policy,
+            annotate_noncanonical_coding=self.annotate_noncanonical_coding,
+        )
 
     @staticmethod
     def _predict(variant, transcript, **kwargs):
@@ -1322,7 +1482,9 @@ class TranscriptModelEffectAnnotator:
         Delegates to :func:`annotate_transcript_with_context`.
         """
         return annotate_transcript_with_context(
-            (variant,), transcript, germline_ctx, phase_resolver=phase_resolver)
+            (variant,), transcript, germline_ctx, phase_resolver=phase_resolver,
+            cryptic_policy=self.cryptic_policy,
+            annotate_noncanonical_coding=self.annotate_noncanonical_coding)
 
     def annotate_haplotype(
             self, variants, transcript, germline_ctx=None, phase_resolver=None):
@@ -1334,9 +1496,14 @@ class TranscriptModelEffectAnnotator:
         variant_tuple = tuple(variants)
         if germline_ctx:
             result = annotate_transcript_with_context(
-                variant_tuple, transcript, germline_ctx, phase_resolver=phase_resolver)
+                variant_tuple, transcript, germline_ctx, phase_resolver=phase_resolver,
+                cryptic_policy=self.cryptic_policy,
+                annotate_noncanonical_coding=self.annotate_noncanonical_coding)
         else:
-            result = self._predict_variants(variant_tuple, transcript)
+            result = self._predict_variants(
+                variant_tuple, transcript,
+                cryptic_policy=self.cryptic_policy,
+                annotate_noncanonical_coding=self.annotate_noncanonical_coding)
         if result is not NotImplemented:
             if not getattr(result, "variants", None):
                 result.variants = variant_tuple
