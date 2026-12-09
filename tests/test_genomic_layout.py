@@ -205,3 +205,113 @@ def test_project_intervals_keeps_duplicate_exon_occurrences():
 def test_inserted_segment_requires_sequence():
     with pytest.raises(ValueError):
         LayoutSegment(None, None, None)
+
+
+@pytest.mark.parametrize("strand", ["+", "-"])
+@pytest.mark.parametrize(
+    "order",
+    [
+        (0, 1, 2),
+        (1, 0, 2),
+        (2, 1, 0),
+        (0, 2, 1),
+    ],
+)
+def test_apply_variants_reconciles_redundant_mnv_and_constituent_snvs(strand, order):
+    """Redundant MNV + constituent SNVs realize the unambiguous haplotype (#836)."""
+    layout = GenomicLayout.from_interval(
+        "a", 1, 12, strand=strand, sequence_provider=provider)
+    v1 = point("a", 3, "C", "T")
+    vm = point("a", 3, "CC", "TT")
+    v2 = point("a", 4, "C", "T")
+    variants = [v1, vm, v2]
+    ordered = [variants[i] for i in order]
+
+    realized = layout.apply_variants(ordered)
+    expected = layout.apply_point_variant(vm)
+
+    assert realized.materialize() == expected.materialize()
+    assert realized.origins() == expected.origins()
+
+
+@pytest.mark.parametrize("strand", ["+", "-"])
+def test_apply_variants_reconciles_gapped_and_partially_overlapping_mnvs(strand):
+    """Gapped MNV + constituent SNVs and partially overlapping consistent MNVs reconcile."""
+    layout = GenomicLayout.from_interval(
+        "a", 1, 12, strand=strand, sequence_provider=provider)
+
+    # Gapped MNV (pos 3..5 CCG>TCA) + constituent SNVs (3 C>T, 5 G>A)
+    gapped = point("a", 3, "CCG", "TCA")
+    left = point("a", 3, "C", "T")
+    right = point("a", 5, "G", "A")
+    assert layout.apply_variants([left, gapped, right]).materialize() == (
+        layout.apply_point_variant(gapped).materialize()
+    )
+
+    # Partially overlapping consistent MNVs: 3..4 CC>TT and 4..5 CG>TA -> 3..5 CCG>TTA
+    mnv_a = point("a", 3, "CC", "TT")
+    mnv_b = point("a", 4, "CG", "TA")
+    expected = layout.apply_point_variant(point("a", 3, "CCG", "TTA"))
+    assert layout.apply_variants([mnv_a, mnv_b]).materialize() == expected.materialize()
+    assert layout.apply_variants([mnv_b, mnv_a]).materialize() == expected.materialize()
+
+
+def test_apply_variants_reconciles_redundant_mnv_at_tier_zero_and_with_adjacent_insertion():
+    """Reconciliation works without sequence_provider (tier 0) and alongside non-overlapping indels."""
+    tier0 = GenomicLayout.from_interval("a", 1, 12)
+    v1 = point("a", 3, "C", "T")
+    vm = point("a", 3, "CC", "TT")
+    v2 = point("a", 4, "C", "T")
+    realized = tier0.apply_variants([v1, vm, v2])
+    assert realized.length == 12
+    assert realized.origins()[2] == ("a", 3, "alternate")
+    assert realized.origins()[3] == ("a", 4, "alternate")
+
+    # Non-overlapping insertion immediately after pos 4 still composes cleanly.
+    layout = GenomicLayout.from_interval("a", 1, 12, sequence_provider=provider)
+    ins_after = point("a", 4, "", "AA")
+    combined = layout.apply_variants([v1, vm, v2, ins_after])
+    assert combined.materialize() == "AATTAAGGTTAACC"
+
+
+def test_apply_variants_still_fails_closed_on_conflicting_or_indel_overlapping_edits():
+    """Conflicting overlapping alleles and indel-overlapping clusters must still raise (#836)."""
+    from varcode.errors import ReferenceMismatchError
+
+    layout = GenomicLayout.from_interval("a", 1, 12, sequence_provider=provider)
+
+    # SNV disagrees with MNV ALT at pos 4
+    with pytest.raises(ValueError, match="does not match realized layout"):
+        layout.apply_variants([point("a", 3, "CC", "TT"), point("a", 4, "C", "A")])
+
+    # SNV disagrees with unchanged internal base of gapped MNV at pos 4
+    with pytest.raises(ValueError, match="does not match realized layout"):
+        layout.apply_variants([point("a", 3, "CCG", "TCA"), point("a", 4, "C", "A")])
+
+    # Conflicting SNVs at same position
+    with pytest.raises(ValueError, match="does not match realized layout"):
+        layout.apply_variants([point("a", 3, "C", "T"), point("a", 3, "C", "A")])
+
+    # Deletion overlapping MNV+SNV cluster (deletes pos 4 before pos 3..4 is applied -> KeyError)
+    with pytest.raises((ValueError, KeyError)):
+        layout.apply_variants([
+            point("a", 3, "C", "T"),
+            point("a", 3, "CC", "TT"),
+            point("a", 4, "C", ""),
+        ])
+
+    # Insertion strictly inside MNV span (between pos 3 and pos 4)
+    with pytest.raises(ValueError, match="does not match realized layout"):
+        layout.apply_variants([
+            point("a", 3, "C", "T"),
+            point("a", 3, "CC", "TT"),
+            point("a", 3, "", "AA"),
+        ])
+
+    # Wrong reference across redundant cluster still raises ReferenceMismatchError
+    with pytest.raises(ReferenceMismatchError):
+        layout.apply_variants([
+            point("a", 3, "A", "T"),
+            point("a", 3, "AA", "TT"),
+            point("a", 4, "A", "T"),
+        ])

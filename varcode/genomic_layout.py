@@ -436,8 +436,8 @@ class GenomicLayout:
                 "Variant span crosses differently oriented segments")
         return low, high, strand
 
-    def apply_point_variant(self, variant, validate_reference=True):
-        """Apply one normalized nucleotide allele to its first occurrence."""
+    def _resolve_point_contig(self, variant):
+        """Resolve ``variant.contig`` against this layout's contig names."""
         contig = variant.contig
         names = {segment.contig for segment in self.segments if segment.contig is not None}
         if contig not in names:
@@ -450,6 +450,11 @@ class GenomicLayout:
                 raise UnsupportedLayoutEdit(resolution.diagnostic)
             if resolution.resolved_name is not None:
                 contig = resolution.resolved_name
+        return contig
+
+    def apply_point_variant(self, variant, validate_reference=True):
+        """Apply one normalized nucleotide allele to its first occurrence."""
+        contig = self._resolve_point_contig(variant)
         ref = variant.trimmed_ref.upper()
         alt = variant.trimmed_alt.upper()
         start = variant.trimmed_base1_start
@@ -636,8 +641,10 @@ class GenomicLayout:
                 return variant.affected_start
             return variant.trimmed_base1_start
 
+        reconciled = reconcile_consistent_substitutions(
+            variants, contig_resolver=self._resolve_point_contig)
         layout = self
-        for variant in sorted(variants, key=coordinate, reverse=True):
+        for variant in sorted(reconciled, key=coordinate, reverse=True):
             if getattr(variant, "is_structural", False):
                 layout = layout.apply_structural_variant(variant)
             else:
@@ -675,6 +682,185 @@ class GenomicLayout:
         segment = self.segments[0] if first else self.segments[-1]
         offset = 0 if first else segment.length - 1
         return segment.contig, segment.genomic_position(offset)
+
+
+def _is_equal_length_substitution(variant):
+    if getattr(variant, "is_structural", False):
+        return False
+    ref = getattr(variant, "trimmed_ref", "")
+    alt = getattr(variant, "trimmed_alt", "")
+    if not ref or len(ref) != len(alt):
+        return False
+    start = variant.trimmed_base1_start
+    end = variant.trimmed_base1_end
+    return end - start + 1 == len(ref)
+
+
+def _point_edit_overlaps_span(variant, span_start, span_end):
+    """Return True if a non-substitution point edit overlaps 1-based [span_start, span_end]."""
+    ref = getattr(variant, "trimmed_ref", "")
+    start = variant.trimmed_base1_start
+    if not ref:
+        # Pure insertion sits between `start` and `start + 1` on the forward strand.
+        return span_start <= start < span_end
+    end = variant.trimmed_base1_end
+    return start <= span_end and span_start <= end
+
+
+def _merge_consistent_component(component, by_pos, span_start, span_end):
+    """Return one edit covering a consistent overlapping substitution component."""
+    for variant in component:
+        if (
+            variant.trimmed_base1_start == span_start
+            and variant.trimmed_base1_end == span_end
+        ):
+            return variant
+    merged_ref = "".join(by_pos[pos][0] for pos in range(span_start, span_end + 1))
+    merged_alt = "".join(by_pos[pos][1] for pos in range(span_start, span_end + 1))
+    exemplar = component[0]
+    from .variant import Variant
+
+    if isinstance(exemplar, Variant):
+        combined = Variant(
+            contig=exemplar.contig,
+            start=span_start,
+            ref=merged_ref,
+            alt=merged_alt,
+            genome=exemplar.genome,
+            allow_extended_nucleotides=any(
+                getattr(v, "allow_extended_nucleotides", False) for v in component
+            ),
+            normalize_contig_names=False,
+            chrm_is_rcrs=any(getattr(v, "chrm_is_rcrs", False) for v in component),
+        )
+        combined.source_variants = tuple(component)
+        return combined
+    from types import SimpleNamespace
+
+    return SimpleNamespace(
+        contig=exemplar.contig,
+        trimmed_base1_start=span_start,
+        trimmed_base1_end=span_end,
+        trimmed_ref=merged_ref,
+        trimmed_alt=merged_alt,
+        is_structural=False,
+        genome=getattr(exemplar, "genome", None),
+        reference_name=getattr(exemplar, "reference_name", None),
+    )
+
+
+def reconcile_consistent_substitutions(variants, contig_resolver=None):
+    """Collapse allele-consistent overlapping cis substitutions into one edit per cluster.
+
+    When a cis group contains both a composite MNV and its constituent SNVs
+    (e.g. ``CC>TT`` alongside ``C>T`` + ``C>T``), or overlapping MNVs that
+    agree on every shared base's ``(ref, alt)`` pair, return a single
+    covering edit for that cluster so layout and cDNA realization produce the
+    unambiguous haplotype.
+
+    Conflicting overlaps (any shared position disagreeing on ``ref`` or
+    ``alt``) and substitution clusters overlapping a length-changing point
+    edit (indel/complex) are left untouched so downstream validation fails
+    closed.
+    """
+    variant_list = list(variants)
+    if len(variant_list) < 2:
+        return tuple(variant_list)
+
+    def _contig_of(variant):
+        if contig_resolver is not None:
+            return contig_resolver(variant)
+        return variant.contig
+
+    subs_by_contig = {}
+    other_point_by_contig = {}
+    for index, variant in enumerate(variant_list):
+        if getattr(variant, "is_structural", False):
+            continue
+        contig = _contig_of(variant)
+        if _is_equal_length_substitution(variant):
+            subs_by_contig.setdefault(contig, []).append((index, variant))
+        else:
+            other_point_by_contig.setdefault(contig, []).append(variant)
+
+    replacements = {}
+    dropped = set()
+
+    for contig, indexed_subs in subs_by_contig.items():
+        if len(indexed_subs) < 2:
+            continue
+        ordered = sorted(
+            indexed_subs,
+            key=lambda item: (
+                item[1].trimmed_base1_start,
+                item[1].trimmed_base1_end,
+                item[0],
+            ),
+        )
+        components = []
+        current = [ordered[0]]
+        current_end = ordered[0][1].trimmed_base1_end
+        for item in ordered[1:]:
+            if item[1].trimmed_base1_start <= current_end:
+                current.append(item)
+                if item[1].trimmed_base1_end > current_end:
+                    current_end = item[1].trimmed_base1_end
+            else:
+                components.append(current)
+                current = [item]
+                current_end = item[1].trimmed_base1_end
+        components.append(current)
+
+        non_subs = other_point_by_contig.get(contig, ())
+        for comp in components:
+            if len(comp) < 2:
+                continue
+            comp_variants = [v for _, v in comp]
+            span_start = min(v.trimmed_base1_start for v in comp_variants)
+            span_end = max(v.trimmed_base1_end for v in comp_variants)
+            if any(
+                _point_edit_overlaps_span(other, span_start, span_end)
+                for other in non_subs
+            ):
+                continue
+            by_pos = {}
+            consistent = True
+            for variant in comp_variants:
+                start = variant.trimmed_base1_start
+                ref = variant.trimmed_ref.upper()
+                alt = variant.trimmed_alt.upper()
+                for offset, (r_base, a_base) in enumerate(zip(ref, alt)):
+                    pos = start + offset
+                    pair = (r_base, a_base)
+                    existing = by_pos.get(pos)
+                    if existing is not None and existing != pair:
+                        consistent = False
+                        break
+                    by_pos[pos] = pair
+                if not consistent:
+                    break
+            if not consistent:
+                continue
+            comp_in_input_order = [
+                v for _, v in sorted(comp, key=lambda item: item[0])
+            ]
+            merged = _merge_consistent_component(
+                comp_in_input_order, by_pos, span_start, span_end
+            )
+            first_index = min(idx for idx, _ in comp)
+            replacements[first_index] = merged
+            for idx, _ in comp:
+                if idx != first_index:
+                    dropped.add(idx)
+
+    if not dropped:
+        return tuple(variant_list)
+
+    return tuple(
+        replacements.get(idx, variant)
+        for idx, variant in enumerate(variant_list)
+        if idx not in dropped
+    )
 
 
 def _point_replacement_segments(
