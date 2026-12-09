@@ -67,7 +67,26 @@ def test_test_script_uses_one_interpreter(tmp_path, has_xdist):
     assert args[:2] == ["-m", "pytest"]
     assert ("-n" in args) is has_xdist
     assert ("--dist=worksteal" in args) is has_xdist
+    assert ("--max-worker-restart=0" in args) is has_xdist
     assert args[-2:] == ["-k", "a or b"]
+
+
+@pytest.mark.parametrize("bad_args", [
+    ["-n", "auto"],
+    ["-nauto"],
+    ["-n", "logical"],
+    ["--numprocesses=auto"],
+    ["-n", "99"],
+])
+def test_unsafe_xdist_worker_override_is_refused(tmp_path, bad_args):
+    result = subprocess.run(
+        ["bash", str(TEST_SH), *bad_args],
+        env=dict(os.environ, TEST_SH_MAX="1", TEST_SH_MIN="1", TEST_SH_ALLOW_CONCURRENT="1"),
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 64
+    assert "refusing -n" in result.stderr
 
 
 @pytest.mark.parametrize("pytest_status", [0, 1])
