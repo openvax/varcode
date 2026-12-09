@@ -378,6 +378,13 @@ class ORFPhaseResolver:
         transcript = getattr(transcript, "reference_transcript", transcript)
         return query_in_cis(self.resolver, first, second, transcript)
 
+    def cis_groups(self, variants, transcript=None):
+        transcript = getattr(transcript, "reference_transcript", transcript)
+        fn = getattr(self.resolver, "cis_groups", None)
+        if fn is None:
+            return None
+        return fn(variants, transcript=transcript)
+
 
 def _annotate(variants, reference, *, metadata=None, germline=None,
               phase_resolver=None, rna_resolver=None):

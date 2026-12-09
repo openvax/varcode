@@ -410,13 +410,17 @@ def _find_cis_codon_cliques(
         comp_indices.sort()
         comp_variants = [bucket[idx] for idx in comp_indices]
 
-        # Require an all-pairs cis clique (declines contradictory evidence
-        # and ambiguous 1/1 + 1|0 + 0|1 triangles).
+        # Require an all-pairs cis clique and single-copy support (#851).
         is_clique = all(
             pair_cis[(comp_indices[a_pos], comp_indices[b_pos])] is True
             for a_pos in range(len(comp_indices))
             for b_pos in range(a_pos + 1, len(comp_indices))
         )
+        cis_groups_fn = getattr(resolver, "cis_groups", None)
+        if is_clique and cis_groups_fn is not None:
+            groups = cis_groups_fn(comp_variants, transcript=transcript)
+            if groups is not None:
+                is_clique = any(frozenset(comp_variants) <= frozenset(g) for g in groups)
         if not is_clique:
             warnings.warn(
                 "combine_cis_snvs: declining %s on %s due to contradictory or "

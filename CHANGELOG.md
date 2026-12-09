@@ -1,5 +1,11 @@
 # Change Log
 
+## v14.7.1
+
+- Fix polyploid VCF haplotype grouping emitting a joint protein effect absent from every chromosome copy (#851):
+  - Add `VCFPhaseResolver.cis_groups(variants, transcript=None)` (duck-typed by haplotype grouping, `ORFPhaseResolver`, and `combine_cis_snvs`) to partition phased variants directly by chromosome copy slot within each `(contig, phase_set, ploidy)` block, so polyploid pairwise-cis triangles such as triploid `1|1|0`, `0|1|1`, and `1|0|1` emit the three actual per-copy haplotypes (`AB`, `AC`, `BC`) instead of an absent three-variant chimera (`ABC`), while preserving real distinct subset copies (e.g. `1|1|0` + `1|1|0` + `0|1|0` emitting both `AB` and `ABC`) and suppressing copies only distinguished by uncalled `.` alleles.
+  - Require matching ploidies in `VCFPhaseResolver.in_cis` before comparing slot indices across phased records in the same phase set, and require single-copy support in `combine_cis_snvs` before proposing a multi-SNV codon clique.
+
 ## v14.7.0
 
 - Unify long-range haplotype and isoform realization on the shared coordinate-aware `GenomicLayout` engine while strictly simplifying and shrinking the public root API surface (`varcode.__all__` reduced from 147 to 117 exports with zero new root exports; runtime lazy compatibility retained during 14.x):

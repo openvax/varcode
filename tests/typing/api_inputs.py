@@ -23,7 +23,7 @@ from varcode import (
     GeneLike, Genotype, GermlineContext, InvalidContigError, MutationEffect, MutantTranscript,
     ORFAnnotation, ReferenceSegment, SpanningDeletionRecord, StructuralVariant,
     TranscriptLike, TranscriptModelEffectAnnotator,
-    Unresolved, Variant, VariantCollection, Zygosity,
+    Unresolved, Variant, VariantCollection, VCFPhaseResolver, Zygosity,
     bind_orf_reference, combine_cis_snvs,
     effect_collection_from_json,
     effect_collection_to_json, effect_from_json,
@@ -163,6 +163,8 @@ def check_annotation_workflow(
     assert_type(variants.groupby(lambda v: v.contig), dict[str, VariantCollection])
     assert_type(variants.spanning_deletion_records, tuple[SpanningDeletionRecord, ...])
     assert_type(combine_cis_snvs(variants, sample="tumor"), VariantCollection)
+    vcf_resolver = VCFPhaseResolver(variants, sample="tumor")
+    assert_type(vcf_resolver.cis_groups(list(variants)), tuple[tuple[Any, ...], ...])
     effects = variant.effects(annotator="fast", raise_on_error=False)
     assert_type(next(iter(effects)), MutationEffect)
     assert_type(effects[0], MutationEffect)
