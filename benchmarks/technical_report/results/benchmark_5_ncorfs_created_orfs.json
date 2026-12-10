@@ -1,0 +1,73 @@
+{
+  "cdkn2a_c_minus34_g_to_t": {
+    "exact_match": true,
+    "expected_peptide": "MGRAGSGRRGAAWSRRRGAAWSLRLTGWPRPRPGVG",
+    "predicted_peptides": [
+      "MGRAGSGRRGAAWSRRRGAAWSLRLTGWPRPRPGVG"
+    ],
+    "reference": "Liu et al. 1999 (Nature Genetics, doi:10.1038/5082)",
+    "transcript_id": "ENST00000498124"
+  },
+  "cohorts": [
+    {
+      "canonical_class_of_newly_coding_ncorf_variants": {
+        "FivePrimeUTR": 5,
+        "Intronic": 2,
+        "NoncodingTranscript": 2,
+        "Silent": 1,
+        "ThreePrimeUTR": 2
+      },
+      "label": "HCC1395 SEQC2 (SNV+Indel)",
+      "n_canonical_protein_mod_variants": 392,
+      "n_created_orf_starts": 133,
+      "n_ncorf_effects_total": 4909,
+      "n_ncorf_protein_mod_effects": 143,
+      "n_ncorf_protein_mod_variants": 13,
+      "n_newly_protein_altering_variants_via_ncorf": 12,
+      "n_variants": 41482,
+      "n_variants_creating_de_novo_orf": 30,
+      "ncorf_protein_mod_classes": {
+        "StartLoss": 1,
+        "Substitution": 142
+      },
+      "total_cpu_seconds": 2405.1
+    },
+    {
+      "canonical_class_of_newly_coding_ncorf_variants": {
+        "FivePrimeUTR": 3,
+        "NoncodingTranscript": 1,
+        "Silent": 1,
+        "ThreePrimeUTR": 1,
+        "Unresolved": 1
+      },
+      "label": "COLO829 NYGC v6",
+      "n_canonical_protein_mod_variants": 298,
+      "n_created_orf_starts": 46,
+      "n_ncorf_effects_total": 3708,
+      "n_ncorf_protein_mod_effects": 17,
+      "n_ncorf_protein_mod_variants": 7,
+      "n_newly_protein_altering_variants_via_ncorf": 7,
+      "n_variants": 43192,
+      "n_variants_creating_de_novo_orf": 17,
+      "ncorf_protein_mod_classes": {
+        "StartLoss": 1,
+        "StopLoss": 2,
+        "Substitution": 14
+      },
+      "total_cpu_seconds": 1921.42
+    }
+  ],
+  "ensembl_release": 115,
+  "orfdata_biotype_counts": {
+    "dORF": 4414,
+    "doORF": 565,
+    "intORF": 10075,
+    "lncRNA": 17426,
+    "processed_transcript": 968,
+    "uORF": 27359,
+    "uoORF": 6722
+  },
+  "orfdata_total_orfs": 67529,
+  "orfdata_transcripts_covered": 52243,
+  "varcode_version": "14.7.2"
+}

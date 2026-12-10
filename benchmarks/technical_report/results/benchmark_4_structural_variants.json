@@ -1,0 +1,186 @@
+{
+  "colo829_sv_truth": {
+    "effect_class_counts": {
+      "ComplexSubstitution": 3,
+      "Deletion": 15,
+      "ExonLoss": 110,
+      "FivePrimeUTR": 11,
+      "FrameShift": 18,
+      "FrameShiftTruncation": 5,
+      "GeneFusion": 7,
+      "Intergenic": 16,
+      "Intronic": 59,
+      "NoncodingTranscript": 244,
+      "StartLoss": 13,
+      "StructuralVariantEffect": 20,
+      "TranslocationToIntergenic": 22,
+      "Unresolved": 1
+    },
+    "examples": [
+      {
+        "event": "BND(1:87337011 -> 10:36119127)",
+        "gene": "SEP15",
+        "short_description": "sv-translocation-intergenic",
+        "sv_type": "BND",
+        "top_class": "TranslocationToIntergenic"
+      },
+      {
+        "event": "DEL(1:207981231-208014821)",
+        "gene": "C1orf132",
+        "short_description": "non-coding-transcript",
+        "sv_type": "DEL",
+        "top_class": "NoncodingTranscript"
+      },
+      {
+        "event": "DUP(1:224646602-224800120)",
+        "gene": "CNIH3",
+        "short_description": "non-coding-transcript",
+        "sv_type": "DUP",
+        "top_class": "NoncodingTranscript"
+      },
+      {
+        "event": "DEL(1:224782795-224786033)",
+        "gene": "CNIH3",
+        "short_description": "non-coding-transcript",
+        "sv_type": "DEL",
+        "top_class": "NoncodingTranscript"
+      },
+      {
+        "event": "BND(10:7634373 -> 18:9868617)",
+        "gene": "ITIH5",
+        "short_description": "sv-translocation-intergenic",
+        "sv_type": "BND",
+        "top_class": "TranslocationToIntergenic"
+      },
+      {
+        "event": "DEL(10:33386453-36119060)",
+        "gene": "PARD3",
+        "short_description": "exon-loss",
+        "sv_type": "DEL",
+        "top_class": "ExonLoss"
+      },
+      {
+        "event": "BND(10:60477422 -> 12:72667075)",
+        "gene": "BICC1",
+        "short_description": "sv-translocation-intergenic",
+        "sv_type": "BND",
+        "top_class": "TranslocationToIntergenic"
+      },
+      {
+        "event": "DEL(10:89700299-89712340)",
+        "gene": "PTEN",
+        "short_description": "p.G165fs",
+        "sv_type": "DEL",
+        "top_class": "FrameShift"
+      },
+      {
+        "event": "INS(12:129771777-129771777)",
+        "gene": "TMEM132D",
+        "short_description": "unresolved-sequence-unavailable",
+        "sv_type": "INS",
+        "top_class": "Unresolved"
+      },
+      {
+        "event": "BND(15:23685608 -> 20:37274468)",
+        "gene": "GOLGA6L2",
+        "short_description": "sv-gene-fusion",
+        "sv_type": "BND",
+        "top_class": "GeneFusion"
+      },
+      {
+        "event": "INV(15:23831660-23992700)",
+        "gene": "MAGEL2",
+        "short_description": "unresolved-structural-transcript",
+        "sv_type": "INV",
+        "top_class": "StructuralVariantEffect"
+      },
+      {
+        "event": "DUP(15:41621293-41628506)",
+        "gene": "NUSAP1",
+        "short_description": "unresolved-structural-transcript",
+        "sv_type": "DUP",
+        "top_class": "StructuralVariantEffect"
+      }
+    ],
+    "n_effects": 544,
+    "n_paired_events": 68,
+    "n_raw_records": 134,
+    "seconds": 3.56,
+    "source": "Espejo Valle-Inclan et al. 2022 (Cell Genomics), GRCh37 / Ensembl 75",
+    "sv_type_counts": {
+      "BND": 14,
+      "DEL": 38,
+      "DUP": 7,
+      "INS": 2,
+      "INV": 7
+    },
+    "top_effect_class_counts": {
+      "ExonLoss": 9,
+      "FivePrimeUTR": 1,
+      "FrameShift": 4,
+      "FrameShiftTruncation": 1,
+      "GeneFusion": 3,
+      "Intergenic": 16,
+      "Intronic": 16,
+      "NoncodingTranscript": 6,
+      "StartLoss": 1,
+      "StructuralVariantEffect": 4,
+      "TranslocationToIntergenic": 6,
+      "Unresolved": 1
+    }
+  },
+  "hcc1395_consensus_sv": {
+    "effect_class_counts": {
+      "Deletion": 18,
+      "ExonLoss": 4140,
+      "FivePrimeUTR": 19,
+      "FrameShift": 58,
+      "FrameShiftTruncation": 14,
+      "GeneFusion": 266,
+      "IncompleteTranscript": 348,
+      "Insertion": 39,
+      "Intergenic": 673,
+      "Intronic": 857,
+      "NoncodingTranscript": 48832,
+      "Silent": 3,
+      "StartLoss": 37,
+      "StructuralVariantEffect": 25950,
+      "ThreePrimeUTR": 6,
+      "TranslocationToIntergenic": 159,
+      "Unresolved": 688
+    },
+    "n_effects": 82107,
+    "n_events": 1788,
+    "seconds": 27.54,
+    "source": "Talsania et al. 2022 (Genome Biology) Supplementary Table S4, GRCh38 / Ensembl 93",
+    "sv_type_counts": {
+      "BND": 11,
+      "DEL": 717,
+      "DUP": 230,
+      "INS": 551,
+      "INV": 133,
+      "TRA": 146
+    },
+    "top_effect_class_counts": {
+      "Deletion": 4,
+      "ExonLoss": 27,
+      "FivePrimeUTR": 1,
+      "FrameShift": 25,
+      "FrameShiftTruncation": 4,
+      "GeneFusion": 48,
+      "IncompleteTranscript": 10,
+      "Insertion": 15,
+      "Intergenic": 673,
+      "Intronic": 291,
+      "NoncodingTranscript": 246,
+      "StartLoss": 5,
+      "StructuralVariantEffect": 148,
+      "ThreePrimeUTR": 4,
+      "TranslocationToIntergenic": 39,
+      "Unresolved": 248
+    },
+    "top_with_mutant_protein": 352,
+    "top_with_mutant_transcript_template": 73
+  },
+  "varcode_version": "14.7.2"
+}

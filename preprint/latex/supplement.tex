@@ -1,0 +1,244 @@
+\documentclass[10pt,letterpaper]{article}
+
+\usepackage[left=0.88in,right=0.88in,top=0.88in,bottom=0.84in,headheight=20pt,headsep=16pt,footskip=26pt]{geometry}
+\usepackage{fontspec}
+\usepackage{microtype}
+\usepackage{amsmath,amssymb}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{tabularx}
+\usepackage{xcolor}
+\usepackage{tcolorbox}
+\tcbuselibrary{skins}
+\usepackage{titlesec}
+\usepackage{fancyhdr}
+\usepackage{caption}
+\usepackage{enumitem}
+\usepackage{setspace}
+\usepackage{needspace}
+
+\usepackage[
+  colorlinks=true,
+  linkcolor=accent,
+  urlcolor=accent,
+  citecolor=accent,
+  pdftitle={Varcode: Haplotype- and isoform-aware variant effect prediction for neoantigen discovery and comparative cancer genomics},
+  pdfauthor={Alex Rubinsteyn, Timothy J. O'Donnell, Tavi Nathanson, Arun Ahuja, Julia Kodysh, B. Arman Aksoy, Joshua Kravitz, Lee-kai Wang, Eliza Chang, Jacqueline Buros Novik, Jeffrey Hammerbacher}
+]{hyperref}
+
+% Typography: Palatino serif body, Helvetica Neue sans headings, Menlo code
+\setmainfont{Palatino}[Ligatures=TeX]
+\setsansfont{Helvetica Neue}[Scale=0.92]
+\setmonofont{Menlo}[Scale=0.78]
+
+% Palette
+\definecolor{ink}{HTML}{141414}
+\definecolor{accent}{HTML}{1B4F72}
+\definecolor{muted}{HTML}{525860}
+\definecolor{codeink}{HTML}{26323D}
+\definecolor{rulegray}{HTML}{D2D7DC}
+\definecolor{tint}{HTML}{F7F8FA}
+
+\color{ink}
+\setstretch{1.14}
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{5.2pt}
+\setlength{\columnsep}{18pt}
+\emergencystretch=1.5em
+
+% Inline code styling
+\newcommand{\code}[1]{\texttt{\color{codeink}#1}}
+
+% Section kickers & headings
+\newcommand{\sectionkicker}[1]{%
+  \par\addvspace{12pt}%
+  \Needspace{8\baselineskip}%
+  \noindent\textsf{\textbf{\fontsize{7.2}{9}\selectfont\color{accent}#1}}\par\nobreak\vspace{1.5pt}%
+}
+\titleformat{\section}
+  {\sffamily\bfseries\fontsize{12.0}{15.0}\selectfont\color{ink}}
+  {}{0pt}{}
+\titlespacing*{\section}{0pt}{2pt}{4.5pt}
+
+\titleformat{\subsection}
+  {\sffamily\bfseries\fontsize{9.7}{13.0}\selectfont\color{ink}}
+  {}{0pt}{}
+\titlespacing*{\subsection}{0pt}{8.5pt}{3pt}
+
+% Float & caption tuning
+\renewcommand{\topfraction}{0.92}
+\renewcommand{\bottomfraction}{0.85}
+\renewcommand{\textfraction}{0.07}
+\renewcommand{\floatpagefraction}{0.80}
+\captionsetup{
+  font={small,color=muted},
+  labelfont={sf,bf,color=ink},
+  labelsep=period,
+  justification=justified,
+  singlelinecheck=false,
+  skip=5pt
+}
+
+% Running headers & footers
+\pagestyle{fancy}
+\fancyhf{}
+\fancyhead[L]{\fontsize{8.2}{10}\selectfont\color{muted}\textit{Rubinsteyn et al. $\cdot$ Varcode (Supplementary Information)}}
+\fancyhead[R]{\fontsize{7.5}{10}\selectfont\color{muted}\textsf{Supplement $\cdot$ December 2026}}
+\fancyfoot[C]{\fontsize{8.6}{10}\selectfont\color{muted}\thepage}
+\renewcommand{\headrulewidth}{0.4pt}
+\renewcommand{\headrule}{\hbox to\headwidth{\color{rulegray}\leaders\hrule height \headrulewidth\hfill}}
+\renewcommand{\footrulewidth}{0pt}
+
+\fancypagestyle{plain}{
+  \fancyhf{}
+  \fancyfoot[C]{\fontsize{8.6}{10}\selectfont\color{muted}\thepage}
+  \renewcommand{\headrulewidth}{0pt}
+}
+
+\begin{document}
+\thispagestyle{plain}
+
+{\raggedright
+\noindent\textsf{\textbf{\fontsize{7.8}{10}\selectfont\color{accent}SUPPLEMENTARY INFORMATION $\cdot$ PREPRINT}}\par\vspace{4pt}
+\noindent\textsf{\textbf{\fontsize{16.5}{20.5}\selectfont\color{ink}Varcode: Haplotype- and isoform-aware variant effect prediction for neoantigen discovery and comparative cancer genomics}}\par\vspace{4pt}
+\noindent\textit{\fontsize{10.6}{14}\selectfont\color{muted}Unified mutant-transcript modeling, polyploid and germline phasing, structural-variant and noncanonical-ORF translation, and empirical validation across human and canine cancer benchmarks}\par\vspace{7pt}
+\noindent\textsf{\textbf{\fontsize{9.6}{13}\selectfont\color{ink}Alex Rubinsteyn\textsuperscript{1,2}*, Timothy J. O'Donnell\textsuperscript{2}, Tavi Nathanson\textsuperscript{2}, Arun Ahuja\textsuperscript{2}, Julia Kodysh\textsuperscript{2}, B. Arman Aksoy\textsuperscript{2}, Joshua Kravitz\textsuperscript{2}, Lee-kai Wang\textsuperscript{2}, Eliza Chang\textsuperscript{2}, Jacqueline Buros Novik\textsuperscript{2}, Jeffrey Hammerbacher\textsuperscript{2}}}\par\vspace{2pt}
+\noindent\textit{\fontsize{8.6}{11.8}\selectfont\color{muted}\textsuperscript{1}Personalized Immunotherapy Research Lab (PIRL), Lineberger Comprehensive Cancer Center, University of North Carolina at Chapel Hill, Chapel Hill, NC, USA; \textsuperscript{2}Hammer Lab, Department of Genetics and Genomic Sciences, Icahn School of Medicine at Mount Sinai, New York, NY, USA $\cdot$ *Correspondence: alex.rubinsteyn@unc.edu}\par\vspace{5pt}
+\noindent\textsf{\fontsize{8.0}{10.5}\selectfont\color{muted}Supplementary Methods and Tables S1--S3 $\cdot$ Varcode v14.7.4 $\cdot$ \href{https://github.com/openvax/varcode}{github.com/openvax/varcode}}\par\vspace{6pt}
+}
+\noindent\textcolor{ink}{\rule{\textwidth}{0.65pt}}\par\vspace{10pt}
+
+
+
+
+\setcounter{figure}{0}
+\setcounter{table}{0}
+\renewcommand{\thefigure}{S\arabic{figure}}
+\renewcommand{\thetable}{S\arabic{table}}
+\section*{Supplementary Methods}
+
+\subsection*{Formal specification of per-copy polyploid slot partitioning}
+
+Let $\mathcal{V}_T = \{v_1, \dots, v_n\}$ denote the set of variants overlapping transcript $T$ on contig $c$, and let $g(v)$ be the parsed VCF \code{Genotype} for sample $s$ with ploidy $p(v) = |g(v).\text{alleles}|$, phasing flag $\phi(v) \in \{\text{True}, \text{False}\}$, and phase-set identifier $\text{ps}(v)$ (taking the implicit chromosome-wide token when $\phi(v) = \text{True}$ and \code{PS} is absent per VCF 4.3 §1.6.2). Denote by $a(v)$ the 1-based ALT allele index of $v$ in its source VCF record and by $S(v) = \{k \in \{0, \dots, p(v)-1\} : g(v).\text{alleles}[k] = a(v)\}$ the set of chromosome copies carrying $v$.
+
+
+Define the homozygous-alt set on contig $c$ as:
+
+
+\begin{equation*}
+H_c = \{v \in \mathcal{V}_T : p(v) > 0 \land \forall k \in \{0, \dots, p(v)-1\},\ g(v).\text{alleles}[k] = a(v)\}
+\end{equation*}
+
+Notice that partially called genotypes such as \code{./\allowbreak{}1} contain an uncalled slot (\code{None}) and are therefore strictly excluded from $H_c$. For every phased block $B = (\text{ps}, p)$ containing non-homozygous phased variants $\mathcal{V}_B$, Varcode constructs one candidate copy group per chromosome copy index $k \in \{0, \dots, p-1\}$:
+
+
+\begin{equation*}
+G_{B,k} = \{v \in \mathcal{V}_B : k \in S(v)\} \cup H_c
+\end{equation*}
+
+If $G_{B,k}$ differs from another copy only at slots where a partner allele is uncalled (\code{None}), Varcode suppresses the unsupported subset copy rather than inventing a partially observed haplotype. Passing \code{min\_\allowbreak{}group\_\allowbreak{}size=2} yields all multi-variant cis haplotypes for collection collapse (\code{collapse\_\allowbreak{}cis=True}), whereas \code{min\_\allowbreak{}group\_\allowbreak{}size=1} yields every distinct somatic-bearing chromosome copy for mixed germline-somatic baseline composition (\code{PhasePartition.cis\_\allowbreak{}copies}), guaranteeing that both paths resolve identical per-copy alleles.
+
+
+\subsection*{Disjoint altered protein intervals for long-range cis haplotypes}
+
+When a cis haplotype modifies two or more separated codons on a transcript (for example, two missense substitutions at codons 10 and 200, or a missense mutation at codon 10 paired with a downstream frameshift at codon 180), reporting a single bounding interval \code{[10, 200]} erroneously labels 189 unchanged interior residues as mutated. Varcode tracks codon-level genomic origins through \code{GenomicLayout} and compares realized baseline and mutant residues at each mapped codon position, returning \code{MutationEffect.altered\_\allowbreak{}protein\_\allowbreak{}intervals} as a tuple of minimal half-open intervals \code{((10, 11), (200, 201))} while preserving \code{altered\_\allowbreak{}protein\_\allowbreak{}interval} as the outer bounding envelope for backwards compatibility.
+
+
+\clearpage
+
+\section*{Supplementary Tables}
+
+\textbf{Supplementary Table S1.} Public datasets and reference assemblies evaluated across Benchmarks 1–6 (100\% public, checksum-pinned data).
+
+
+| Dataset / fixture | Species \& assembly | Ensembl / source | Records / scope | Source citation |
+
+
+| --- | --- | --- | --- | --- |
+
+
+| \code{hcc1395-seqc2-snv.vcf.gz} | Human GRCh38 | Ensembl 93 | 39,560 truth SNVs (\code{PASS}, HighConf/MedConf) | Fang et al., 2021 [\hyperlink{ref-12}{12}] |
+
+
+| \code{hcc1395-seqc2-indel.vcf.gz} | Human GRCh38 | Ensembl 93 | 1,922 truth indels (\code{PASS}, HighConf/MedConf) | Fang et al., 2021 [\hyperlink{ref-12}{12}] |
+
+
+| \code{hcc1395-lancet2-two-tech.vcf.gz} | Human GRCh38 | Ensembl 93 | 75,825 two-technology somatic calls | Musunuri et al., 2026 [\hyperlink{ref-13}{13}] |
+
+
+| \code{colo829-nygc-v6.vcf.gz} | Human GRCh38 | Ensembl 93 | 43,192 NYGC v6 somatic calls | Musunuri et al., 2026 [\hyperlink{ref-13}{13}] |
+
+
+| \code{colo829-lancet2-two-tech.vcf.gz} | Human GRCh38 | Ensembl 93 | 38,850 two-technology somatic calls | Musunuri et al., 2026 [\hyperlink{ref-13}{13}] |
+
+
+| HCC1395 VEP v113 / Germline / Phased VCFs | Human GRCh38 | Ensembl 105 | 1,470 somatic + 23,108 germline + 24,504 phased | Griffith Lab / SEQC2 [\hyperlink{ref-9}{9}, \hyperlink{ref-12}{12}] |
+
+
+| \code{hcc1395-consensus-sv.tsv} | Human GRCh38 | Ensembl 93 | 1,788 consensus SV events (6 SV classes) | Talsania et al., 2022 [\hyperlink{ref-15}{15}] |
+
+
+| \code{colo829-sv-truth.vcf} | Human GRCh37 | Ensembl 75 | 134 breakend records $\to$ 68 paired SV events | Espejo Valle-Inclan et al., 2022 [\hyperlink{ref-16}{16}] |
+
+
+| \code{canine-osa-vep99.tsv} | Dog CanFam3.1 | Ensembl 99 | 2,141 sample-level records (1,936 unique alleles) | Das et al., 2021 [\hyperlink{ref-14}{14}] |
+
+
+| \code{canine-ros-native.json} | Dog ROS\_Cfam\_1.0 | Ensembl 2020\_10 | 10 curated native canine tumor alleles (26 tx) | Matsumura [\hyperlink{ref-19}{19}], Tsuruta [\hyperlink{ref-20}{20}], Tagawa [\hyperlink{ref-21}{21}] |
+
+
+| \code{ORFdata} human ncORF catalogue | Human GRCh38 | Ensembl 115 | 67,529 placed ncORFs across 52,243 transcripts | Mudge [\hyperlink{ref-10}{10}], Prensner [\hyperlink{ref-11}{11}] |
+
+
+| \code{dbnsfp\_\allowbreak{}validation\_\allowbreak{}set.csv} | Human GRCh37 | Ensembl 75 | 110 validated non-synonymous SNVs | Liu et al., 2013 [\hyperlink{ref-18}{18}] |
+
+
+| \code{HBV\_\allowbreak{}X04615.1.fa} | Hepatitis B virus | GenBank X04615.1 | 3,215 bp circular genome (\code{P} origin-crossing + \code{S}) | GenBank X04615.1 |
+
+
+| \code{native\_\allowbreak{}references/\allowbreak{}cases.json} + \code{dog-mito.json} | Mouse / Dog / CHM13 | Native GTF + FASTA | 100 multi-assembly + 4 mitochondrial Table 2 cases | Varcode test suite |
+
+
+\textbf{Supplementary Table S2.} Head-to-head annotator throughput and parity comparing \code{fast}, \code{dna}, and \code{transcript\_\allowbreak{}model} across three benchmark slices (\code{Benchmark 1}).
+
+
+| Benchmark slice | Variants | Effects (\code{dna}) | \code{fast} (var/s) | \code{dna} (var/s) | \code{transcript\_\allowbreak{}model} (var/s) | \code{dna} vs. \code{transcript\_\allowbreak{}model} | \code{dna} vs. \code{fast} |
+
+
+| --- | ---: | ---: | ---: | ---: | ---: | --- | --- |
+
+
+| HCC1395 SEQC2 Indel (complete) | 1,922 | 5,535 | 284.4 | 153.7 | 155.1 | 5,535 / 5,535 (100.00\%) | 5,519 / 5,535 (99.71\%) |
+
+
+| HCC1395 SEQC2 SNV (2,500 slice) | 2,500 | 6,846 | 311.0 | 135.5 | 134.5 | 6,846 / 6,846 (100.00\%) | 6,846 / 6,846 (100.00\%) |
+
+
+| COLO829 NYGC v6 (2,500 slice) | 2,500 | 5,696 | 304.4 | 191.9 | 190.0 | 5,696 / 5,696 (100.00\%) | 5,688 / 5,696 (99.86\%) |
+
+
+\textbf{Supplementary Table S3.} \code{ORFdata} GRCh38/Ensembl 115 noncanonical ORF biotype composition and newly protein-altering somatic variant breakdown (\code{Benchmark 5}).
+
+
+| Metric / category | Count (Catalogue / HCC1395 / COLO829) |
+
+
+| --- | --- |
+
+
+| Placed \code{ORFdata} ncORFs (GRCh38 / Ensembl 115) | 67,529 ORFs across 52,243 transcripts |
+
+
+| Catalogue breakdown by ORF class | uORF: 27,359 · lncRNA: 17,426 · intORF: 10,075 · uoORF: 6,722 · dORF: 4,414 · processed\_transcript: 968 · doORF: 565 |
+
+
+| HCC1395 SEQC2 newly coding via ncORF (+12 variants, 143 effects) | Former canonical class: FivePrimeUTR (5), ThreePrimeUTR (2), Intronic (2), NoncodingTranscript (2), Silent (1) |
+
+
+| COLO829 NYGC v6 newly coding via ncORF (+7 variants, 17 effects) | Former canonical class: FivePrimeUTR (3), ThreePrimeUTR (1), NoncodingTranscript (1), Silent (1), Unresolved (1) |
+
+
+| De novo created ORF starts (\code{discover\_\allowbreak{}created\_\allowbreak{}orfs}, \code{ATG}) | HCC1395: 30 variants (133 starts) · COLO829: 17 variants (46 starts) · \code{CDKN2A c.-34G>T}: exact 36-aa match |
+
+
+\end{document}

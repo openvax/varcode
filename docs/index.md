@@ -91,6 +91,7 @@ command-line usage, coordinate conventions, and saving results.
 | Pair breakends or left-align indels | [VariantCollection transforms](transforms.md) |
 | Annotate noncanonical ORFs or variant-created starts | [ncORF annotation](uorf_annotations.md) and [Created ORF starts](created_orfs.md) |
 | Use native mouse, dog, or T2T references | [Native references](native_references.md) |
+| Read the empirical benchmarks & preprint | [Technical report](technical-report.md) |
 | Fix genome-build, allele, and sample-name errors | [Troubleshooting](errors.md) |
 
 <a id="go-deeper"></a>

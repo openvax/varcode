@@ -1,0 +1,167 @@
+{
+  "formal_phasing_matrix": {
+    "diploid_hom_plus_trans": {
+      "avoids_phantom_triple": true,
+      "genotypes": {
+        "A": "1|0",
+        "B": "0|1",
+        "C": "1|1"
+      },
+      "max_group_size": 2,
+      "resolved_copy_groups": 2
+    },
+    "gene": "EGFR",
+    "transcript": "ENST00000275493",
+    "triploid_germline_somatic_composition": {
+      "all_proteins_resolved": true,
+      "germline_gts": [
+        "0|1|1",
+        "1|0|1"
+      ],
+      "n_realized_effects_on_transcript": 1,
+      "somatic_gt": "1|1|0"
+    },
+    "triploid_pairwise_cis_trap": {
+      "avoids_phantom_triple": true,
+      "genotypes": {
+        "A": "1|1|0",
+        "B": "0|1|1",
+        "C": "1|0|1"
+      },
+      "max_group_size": 2,
+      "resolved_copy_groups": 3
+    },
+    "unphased_het_pair_relation": "None"
+  },
+  "hcc1395_phased_composition": {
+    "compose_seconds": 88.69,
+    "distance_distribution": {
+      "0 aa (same codon/MNV)": 3,
+      "1-8 aa (MHC-I 9-mer)": 2,
+      "15-50 aa (local)": 10,
+      "9-14 aa (MHC-II 15-mer)": 2,
+      ">50 aa (distal)": 72
+    },
+    "examples": [
+      {
+        "composed_class": "FrameShift",
+        "composed_effect": "p.L73fs",
+        "gene": "KHDC3L",
+        "n_haplotype_members": 2,
+        "nearest_aa_delta": 1,
+        "pep15_changed": true,
+        "pep9_changed": true,
+        "transcript_id": "ENST00000370367",
+        "unphased_class": "FrameShift",
+        "unphased_effect": "p.L73fs",
+        "variant": "chr6 g.73363142_73363172delTTGATTCACGTGAATCGATTGGACCCTAACG"
+      },
+      {
+        "composed_class": "FrameShift",
+        "composed_effect": "p.L73fs",
+        "gene": "KHDC3L",
+        "n_haplotype_members": 2,
+        "nearest_aa_delta": 10,
+        "pep15_changed": true,
+        "pep9_changed": true,
+        "transcript_id": "ENST00000370367",
+        "unphased_class": "FrameShift",
+        "unphased_effect": "p.A85fs",
+        "variant": "chr6 g.73363177delG"
+      },
+      {
+        "composed_class": "Substitution",
+        "composed_effect": "p.W44S",
+        "gene": "UQCC1",
+        "n_haplotype_members": 1,
+        "nearest_aa_delta": 7,
+        "pep15_changed": true,
+        "pep9_changed": true,
+        "transcript_id": "ENST00000374385",
+        "unphased_class": "Substitution",
+        "unphased_effect": "p.W44S",
+        "variant": "chr20 g.35384132C>G"
+      },
+      {
+        "composed_class": "Substitution",
+        "composed_effect": "p.E672Q",
+        "gene": "CCDC66",
+        "n_haplotype_members": 1,
+        "nearest_aa_delta": 0,
+        "pep15_changed": true,
+        "pep9_changed": true,
+        "transcript_id": "ENST00000394672",
+        "unphased_class": "Substitution",
+        "unphased_effect": "p.E671Q",
+        "variant": "chr3 g.56617279G>C"
+      },
+      {
+        "composed_class": "Substitution",
+        "composed_effect": "p.W4445S",
+        "gene": "PCLO",
+        "n_haplotype_members": 1,
+        "nearest_aa_delta": 0,
+        "pep15_changed": true,
+        "pep9_changed": true,
+        "transcript_id": "ENST00000333891",
+        "unphased_class": "Substitution",
+        "unphased_effect": "p.W4444S",
+        "variant": "chr7 g.82908983C>G"
+      },
+      {
+        "composed_class": "Substitution",
+        "composed_effect": "p.D3796Y",
+        "gene": "PCLO",
+        "n_haplotype_members": 1,
+        "nearest_aa_delta": 0,
+        "pep15_changed": true,
+        "pep9_changed": true,
+        "transcript_id": "ENST00000333891",
+        "unphased_class": "Substitution",
+        "unphased_effect": "p.D3795Y",
+        "variant": "chr7 g.82916603C>A"
+      },
+      {
+        "composed_class": "Substitution",
+        "composed_effect": "p.T445M",
+        "gene": "ASMTL",
+        "n_haplotype_members": 1,
+        "nearest_aa_delta": 13,
+        "pep15_changed": true,
+        "pep9_changed": false,
+        "transcript_id": "ENST00000381317",
+        "unphased_class": "Substitution",
+        "unphased_effect": "p.T445M",
+        "variant": "chrX g.1419026G>A"
+      },
+      {
+        "composed_class": "ThreePrimeUTR",
+        "composed_effect": "3' UTR",
+        "gene": "VCX",
+        "n_haplotype_members": 1,
+        "nearest_aa_delta": 59,
+        "pep15_changed": true,
+        "pep9_changed": true,
+        "transcript_id": "ENST00000381059",
+        "unphased_class": "Substitution",
+        "unphased_effect": "p.P194L",
+        "variant": "chrX g.7843976C>T"
+      }
+    ],
+    "n_coding_somatic_variants": 398,
+    "n_coding_variants_15mer_window_changed": 8,
+    "n_coding_variants_9mer_window_changed": 7,
+    "n_coding_variants_mutant_protein_changed": 89,
+    "n_coding_variants_with_germline_protein_context": 0,
+    "n_consequence_class_changed": 1,
+    "n_germline_variants": 23108,
+    "n_phased_records": 24504,
+    "n_somatic_cis_collapsed_variants": 2,
+    "n_somatic_variants": 1470,
+    "pct_coding_15mer_window_changed": 2.01,
+    "pct_coding_9mer_window_changed": 1.76,
+    "pct_coding_mutant_protein_changed": 22.36,
+    "source": "HCC1395 somatic (1,470) + HCC1395BL germline (23,087) + pVACseq phased VCF (24,483), Ensembl 105 GRCh38"
+  },
+  "varcode_version": "14.7.2"
+}

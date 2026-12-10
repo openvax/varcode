@@ -1,0 +1,161 @@
+{
+  "canine_osa_vep99_canfam31": {
+    "alternate_start_codon_ttg": 1,
+    "complete_cds_concordance_pct": 99.949,
+    "exact_protein_change_agree": 1954,
+    "n_evaluable_complete_cds": 1957,
+    "n_total_records": 2141,
+    "source": "Das et al. 2021 Canine Osteosarcoma Supplementary Data 3 (CanFam3.1 / Ensembl 99 VEP)",
+    "splice_site_agree": 1,
+    "stop_loss_agree": 1,
+    "unresolved_partial_cds_or_igv": 184
+  },
+  "hcc1395_vep113_ensembl105": {
+    "category_counts": {
+      "canonical_splice_realized_protein_by_varcode": 66,
+      "consequence_agree": 4304,
+      "incomplete_transcript_cds_boundary": 775,
+      "non_protein_coding_or_nmd_biotype_boundary": 3249
+    },
+    "complete_protein_coding_nonsplice_agreement_pct": 100.0,
+    "frameshift_exact_tail_match_count": 33,
+    "frameshift_exact_tail_match_pct": 100.0,
+    "frameshift_tails_checked": 33,
+    "n_canonical_splice_label_agree": 0,
+    "n_canonical_splice_realized_protein_by_varcode": 66,
+    "n_complete_protein_coding_nonsplice_agree": 4304,
+    "n_complete_protein_coding_nonsplice_compared": 4304,
+    "n_incomplete_transcript_flagged": 775,
+    "n_non_protein_coding_or_nmd_boundary": 3249,
+    "n_somatic_variants": 1470,
+    "n_transcript_effects_compared": 8394,
+    "protein_exact_match_count": 980,
+    "protein_exact_match_pct": 100.0,
+    "protein_sequences_checked": 980,
+    "sample_discrepancies": [],
+    "source": "HCC1395 Griffith/WashU somatic exome VCF (VEP v113 / Ensembl 105 GRCh38, --plugin Frameshift --plugin Wildtype)",
+    "splice_realized_examples": [
+      {
+        "mutant_protein_len": 304,
+        "n_candidates": 4,
+        "symbol": "ALG5",
+        "transcript_id": "ENST00000239891",
+        "varcode_class": "Deletion",
+        "varcode_short": "p.NQMAIACGSRAHLEKESIAQ188del",
+        "variant": "chr13 g.36972023_36972054delATAGCCATTTGATTCTGAGGGAAAAAGCAGAG",
+        "vep_consequence": "splice_acceptor_variant&coding_sequence_variant&intron_variant"
+      },
+      {
+        "mutant_protein_len": 274,
+        "n_candidates": 4,
+        "symbol": "ALG5",
+        "transcript_id": "ENST00000443765",
+        "varcode_class": "Deletion",
+        "varcode_short": "p.NQMAIACGSRAHLEKESIAQ158del",
+        "variant": "chr13 g.36972023_36972054delATAGCCATTTGATTCTGAGGGAAAAAGCAGAG",
+        "vep_consequence": "splice_acceptor_variant&coding_sequence_variant&intron_variant"
+      },
+      {
+        "mutant_protein_len": 290,
+        "n_candidates": 4,
+        "symbol": "ALG5",
+        "transcript_id": "ENST00000679572",
+        "varcode_class": "Deletion",
+        "varcode_short": "p.NQMAIACGSRAHLEKESIAQ188del",
+        "variant": "chr13 g.36972023_36972054delATAGCCATTTGATTCTGAGGGAAAAAGCAGAG",
+        "vep_consequence": "splice_acceptor_variant&coding_sequence_variant&intron_variant"
+      },
+      {
+        "mutant_protein_len": 231,
+        "n_candidates": 4,
+        "symbol": "ALG5",
+        "transcript_id": "ENST00000679673",
+        "varcode_class": "Deletion",
+        "varcode_short": "p.NQMAIACGSRAHLEKESIAQ115del",
+        "variant": "chr13 g.36972023_36972054delATAGCCATTTGATTCTGAGGGAAAAAGCAGAG",
+        "vep_consequence": "splice_acceptor_variant&coding_sequence_variant&intron_variant"
+      },
+      {
+        "mutant_protein_len": 266,
+        "n_candidates": 4,
+        "symbol": "ALG5",
+        "transcript_id": "ENST00000679837",
+        "varcode_class": "Deletion",
+        "varcode_short": "p.NQMAIACGSRAHLEKESIAQ150del",
+        "variant": "chr13 g.36972023_36972054delATAGCCATTTGATTCTGAGGGAAAAAGCAGAG",
+        "vep_consequence": "splice_acceptor_variant&coding_sequence_variant&intron_variant"
+      },
+      {
+        "mutant_protein_len": 151,
+        "n_candidates": 4,
+        "symbol": "ALG5",
+        "transcript_id": "ENST00000680012",
+        "varcode_class": "Deletion",
+        "varcode_short": "p.NQMAIACGSRAHLEKESIAQ150del",
+        "variant": "chr13 g.36972023_36972054delATAGCCATTTGATTCTGAGGGAAAAAGCAGAG",
+        "vep_consequence": "splice_acceptor_variant&coding_sequence_variant&intron_variant"
+      },
+      {
+        "mutant_protein_len": 271,
+        "n_candidates": 4,
+        "symbol": "ALG5",
+        "transcript_id": "ENST00000681016",
+        "varcode_class": "Deletion",
+        "varcode_short": "p.NQMAIACGSRAHLEKESIAQ155del",
+        "variant": "chr13 g.36972023_36972054delATAGCCATTTGATTCTGAGGGAAAAAGCAGAG",
+        "vep_consequence": "splice_acceptor_variant&coding_sequence_variant&intron_variant"
+      },
+      {
+        "mutant_protein_len": 239,
+        "n_candidates": 4,
+        "symbol": "ALG5",
+        "transcript_id": "ENST00000681763",
+        "varcode_class": "Deletion",
+        "varcode_short": "p.NQMAIACGSRAHLEKESIAQ188del",
+        "variant": "chr13 g.36972023_36972054delATAGCCATTTGATTCTGAGGGAAAAAGCAGAG",
+        "vep_consequence": "splice_acceptor_variant&coding_sequence_variant&intron_variant"
+      },
+      {
+        "mutant_protein_len": 271,
+        "n_candidates": 4,
+        "symbol": "ALG5",
+        "transcript_id": "ENST00000681893",
+        "varcode_class": "Deletion",
+        "varcode_short": "p.NQMAIACGSRAHLEKESIAQ155del",
+        "variant": "chr13 g.36972023_36972054delATAGCCATTTGATTCTGAGGGAAAAAGCAGAG",
+        "vep_consequence": "splice_acceptor_variant&coding_sequence_variant&intron_variant"
+      },
+      {
+        "mutant_protein_len": 149,
+        "n_candidates": 4,
+        "symbol": "RASGRF1",
+        "transcript_id": "ENST00000394745",
+        "varcode_class": "FrameShift",
+        "varcode_short": "p.F149fs",
+        "variant": "chr15 g.78998816_78998845delGGGGGAAACCCTGGCAGCATGCGTGGCAGA",
+        "vep_consequence": "splice_acceptor_variant&coding_sequence_variant&intron_variant"
+      },
+      {
+        "mutant_protein_len": 933,
+        "n_candidates": 4,
+        "symbol": "RASGRF1",
+        "transcript_id": "ENST00000419573",
+        "varcode_class": "FrameShift",
+        "varcode_short": "p.F933fs",
+        "variant": "chr15 g.78998816_78998845delGGGGGAAACCCTGGCAGCATGCGTGGCAGA",
+        "vep_consequence": "splice_acceptor_variant&coding_sequence_variant&intron_variant"
+      },
+      {
+        "mutant_protein_len": 917,
+        "n_candidates": 4,
+        "symbol": "RASGRF1",
+        "transcript_id": "ENST00000558480",
+        "varcode_class": "FrameShift",
+        "varcode_short": "p.F917fs",
+        "variant": "chr15 g.78998816_78998845delGGGGGAAACCCTGGCAGCATGCGTGGCAGA",
+        "vep_consequence": "splice_acceptor_variant&coding_sequence_variant&intron_variant"
+      }
+    ]
+  },
+  "varcode_version": "14.7.2"
+}
