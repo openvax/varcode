@@ -129,6 +129,9 @@ Full documentation: [openvax.github.io/varcode](https://openvax.github.io/varcod
   patient context that refines predictions.
 - [Effect types](https://openvax.github.io/varcode/effect_types/) and the
   [API reference](https://openvax.github.io/varcode/api/).
+- [Technical report](https://openvax.github.io/varcode/technical-report/) and
+  [frozen XeLaTeX preprint snapshot](https://github.com/openvax/varcode/tree/main/preprint):
+  methods, VEP concordance, phased germline-somatic benchmarks, and multi-species validation.
 
 ## Development
 

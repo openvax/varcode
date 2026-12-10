@@ -1,0 +1,387 @@
+{
+  "annotator_comparison": [
+    {
+      "dna_vs_fast": {
+        "class_match": 5520,
+        "compared": 5535,
+        "diff_breakdown": {
+          "ComplexSubstitution vs ExonicSpliceSite": 2,
+          "Deletion vs ExonicSpliceSite": 3,
+          "FivePrimeUTR vs ExonicSpliceSite": 2,
+          "FrameShift vs ComplexSubstitution": 2,
+          "FrameShift vs ExonicSpliceSite": 2,
+          "FrameShift vs SpliceAcceptor": 2,
+          "StopLoss vs StopLoss": 1,
+          "ThreePrimeUTR vs ExonicSpliceSite": 1,
+          "Unresolved vs ExonicSpliceSite": 1
+        },
+        "exact_class_and_protein_match": 5519,
+        "exact_pct": 99.7109
+      },
+      "dna_vs_transcript_model": {
+        "class_match": 5535,
+        "compared": 5535,
+        "diff_breakdown": {},
+        "exact_class_and_protein_match": 5535,
+        "exact_pct": 100.0
+      },
+      "n_effects_dna": 5535,
+      "n_variants": 1922,
+      "seconds": {
+        "dna": 12.506,
+        "fast": 6.758,
+        "transcript_model": 12.392
+      },
+      "slice": "HCC1395 SEQC2 Indel (all 1,922)",
+      "speedup_dna_over_transcript_model": 0.99,
+      "variants_per_sec": {
+        "dna": 153.7,
+        "fast": 284.4,
+        "transcript_model": 155.1
+      }
+    },
+    {
+      "dna_vs_fast": {
+        "class_match": 6846,
+        "compared": 6846,
+        "diff_breakdown": {},
+        "exact_class_and_protein_match": 6846,
+        "exact_pct": 100.0
+      },
+      "dna_vs_transcript_model": {
+        "class_match": 6846,
+        "compared": 6846,
+        "diff_breakdown": {},
+        "exact_class_and_protein_match": 6846,
+        "exact_pct": 100.0
+      },
+      "n_effects_dna": 6846,
+      "n_variants": 2500,
+      "seconds": {
+        "dna": 18.451,
+        "fast": 8.038,
+        "transcript_model": 18.583
+      },
+      "slice": "HCC1395 SEQC2 SNV (2,500 slice)",
+      "speedup_dna_over_transcript_model": 1.01,
+      "variants_per_sec": {
+        "dna": 135.5,
+        "fast": 311.0,
+        "transcript_model": 134.5
+      }
+    },
+    {
+      "dna_vs_fast": {
+        "class_match": 5688,
+        "compared": 5696,
+        "diff_breakdown": {
+          "Deletion vs ExonicSpliceSite": 2,
+          "FivePrimeUTR vs ExonicSpliceSite": 1,
+          "Intronic vs IntronicSpliceSite": 5
+        },
+        "exact_class_and_protein_match": 5688,
+        "exact_pct": 99.8596
+      },
+      "dna_vs_transcript_model": {
+        "class_match": 5696,
+        "compared": 5696,
+        "diff_breakdown": {},
+        "exact_class_and_protein_match": 5696,
+        "exact_pct": 100.0
+      },
+      "n_effects_dna": 5696,
+      "n_variants": 2500,
+      "seconds": {
+        "dna": 13.027,
+        "fast": 8.212,
+        "transcript_model": 13.159
+      },
+      "slice": "COLO829 NYGC v6 (2,500 slice)",
+      "speedup_dna_over_transcript_model": 1.01,
+      "variants_per_sec": {
+        "dna": 191.9,
+        "fast": 304.4,
+        "transcript_model": 190.0
+      }
+    }
+  ],
+  "cohorts": [
+    {
+      "annotate_seconds_dna": 323.828,
+      "description": "Human breast cancer (SEQC2 v1.2.1)",
+      "effect_class_counts": {
+        "ComplexSubstitution": 1,
+        "Deletion": 2,
+        "FivePrimeUTR": 196,
+        "FrameShift": 31,
+        "IncompleteTranscript": 11607,
+        "Intergenic": 18176,
+        "Intragenic": 1,
+        "Intronic": 44748,
+        "NoncodingTranscript": 36117,
+        "PrematureStop": 31,
+        "Silent": 257,
+        "StartLoss": 2,
+        "StopLoss": 7,
+        "Substitution": 815,
+        "ThreePrimeUTR": 742
+      },
+      "effects_per_sec_dna": 348.1,
+      "fixture": "hcc1395-seqc2-snv.vcf.gz",
+      "label": "HCC1395 SEQC2 SNV",
+      "load_seconds": 0.468,
+      "n_effects": 112733,
+      "n_protein_modifying_effects": 889,
+      "n_variants": 39560,
+      "n_variants_protein_modifying": 354,
+      "reference": "GRCh38 / Ensembl 93",
+      "top_effect_class_counts": {
+        "ComplexSubstitution": 1,
+        "Deletion": 1,
+        "FivePrimeUTR": 119,
+        "FrameShift": 7,
+        "IncompleteTranscript": 369,
+        "Intergenic": 18176,
+        "Intronic": 14265,
+        "NoncodingTranscript": 5737,
+        "PrematureStop": 16,
+        "Silent": 113,
+        "StartLoss": 1,
+        "StopLoss": 2,
+        "Substitution": 326,
+        "ThreePrimeUTR": 427
+      },
+      "variants_per_sec_dna": 122.2
+    },
+    {
+      "annotate_seconds_dna": 20.081,
+      "description": "Human breast cancer (SEQC2 v1.2.1)",
+      "effect_class_counts": {
+        "ComplexSubstitution": 3,
+        "Deletion": 13,
+        "FivePrimeUTR": 7,
+        "FrameShift": 24,
+        "IncompleteTranscript": 632,
+        "Intergenic": 840,
+        "Intronic": 2124,
+        "NoncodingTranscript": 1855,
+        "PrematureStop": 3,
+        "StopLoss": 1,
+        "ThreePrimeUTR": 32,
+        "Unresolved": 1
+      },
+      "effects_per_sec_dna": 275.6,
+      "fixture": "hcc1395-seqc2-indel.vcf.gz",
+      "label": "HCC1395 SEQC2 Indel",
+      "load_seconds": 0.027,
+      "n_effects": 5535,
+      "n_protein_modifying_effects": 44,
+      "n_variants": 1922,
+      "n_variants_protein_modifying": 25,
+      "reference": "GRCh38 / Ensembl 93",
+      "top_effect_class_counts": {
+        "ComplexSubstitution": 2,
+        "Deletion": 8,
+        "FivePrimeUTR": 4,
+        "FrameShift": 13,
+        "IncompleteTranscript": 11,
+        "Intergenic": 840,
+        "Intronic": 727,
+        "NoncodingTranscript": 293,
+        "PrematureStop": 1,
+        "StopLoss": 1,
+        "ThreePrimeUTR": 21,
+        "Unresolved": 1
+      },
+      "variants_per_sec_dna": 95.7
+    },
+    {
+      "annotate_seconds_dna": 531.624,
+      "description": "Human breast cancer (two-tech)",
+      "effect_class_counts": {
+        "ComplexSubstitution": 4,
+        "Deletion": 21,
+        "FivePrimeUTR": 297,
+        "FrameShift": 78,
+        "IncompleteTranscript": 19492,
+        "Insertion": 2,
+        "Intergenic": 37334,
+        "Intragenic": 1,
+        "Intronic": 77978,
+        "NoncodingTranscript": 67663,
+        "PrematureStop": 29,
+        "Silent": 413,
+        "StartLoss": 8,
+        "StopLoss": 8,
+        "Substitution": 920,
+        "ThreePrimeUTR": 1291,
+        "Unresolved": 3
+      },
+      "effects_per_sec_dna": 386.6,
+      "fixture": "hcc1395-lancet2-two-tech.vcf.gz",
+      "label": "HCC1395 Lancet2",
+      "load_seconds": 3.413,
+      "n_effects": 205542,
+      "n_protein_modifying_effects": 1070,
+      "n_variants": 75825,
+      "n_variants_protein_modifying": 444,
+      "reference": "GRCh38 / Ensembl 93",
+      "top_effect_class_counts": {
+        "ComplexSubstitution": 3,
+        "Deletion": 13,
+        "FivePrimeUTR": 172,
+        "FrameShift": 29,
+        "IncompleteTranscript": 588,
+        "Insertion": 1,
+        "Intergenic": 37334,
+        "Intronic": 26213,
+        "NoncodingTranscript": 10109,
+        "PrematureStop": 16,
+        "Silent": 193,
+        "StartLoss": 3,
+        "StopLoss": 3,
+        "Substitution": 376,
+        "ThreePrimeUTR": 769,
+        "Unresolved": 3
+      },
+      "variants_per_sec_dna": 142.6
+    },
+    {
+      "annotate_seconds_dna": 286.176,
+      "description": "Human melanoma (NYGC truth)",
+      "effect_class_counts": {
+        "AlternateStartCodon": 9,
+        "Deletion": 14,
+        "FivePrimeUTR": 266,
+        "FrameShift": 42,
+        "IncompleteTranscript": 9473,
+        "Intergenic": 22954,
+        "Intronic": 37831,
+        "NoncodingTranscript": 31455,
+        "PrematureStop": 35,
+        "Silent": 271,
+        "StartLoss": 8,
+        "StopLoss": 1,
+        "Substitution": 621,
+        "ThreePrimeUTR": 530,
+        "Unresolved": 11
+      },
+      "effects_per_sec_dna": 361.7,
+      "fixture": "colo829-nygc-v6.vcf.gz",
+      "label": "COLO829 NYGC v6",
+      "load_seconds": 1.255,
+      "n_effects": 103521,
+      "n_protein_modifying_effects": 721,
+      "n_variants": 43192,
+      "n_variants_protein_modifying": 288,
+      "reference": "GRCh38 / Ensembl 93",
+      "top_effect_class_counts": {
+        "AlternateStartCodon": 5,
+        "Deletion": 8,
+        "FivePrimeUTR": 153,
+        "FrameShift": 10,
+        "IncompleteTranscript": 356,
+        "Intergenic": 22954,
+        "Intronic": 12826,
+        "NoncodingTranscript": 6192,
+        "PrematureStop": 16,
+        "Silent": 126,
+        "StartLoss": 4,
+        "StopLoss": 1,
+        "Substitution": 249,
+        "ThreePrimeUTR": 289,
+        "Unresolved": 3
+      },
+      "variants_per_sec_dna": 150.9
+    },
+    {
+      "annotate_seconds_dna": 262.611,
+      "description": "Human melanoma (two-tech)",
+      "effect_class_counts": {
+        "Deletion": 6,
+        "FivePrimeUTR": 132,
+        "FrameShift": 37,
+        "IncompleteTranscript": 8482,
+        "Intergenic": 20663,
+        "Intronic": 34184,
+        "NoncodingTranscript": 28386,
+        "PrematureStop": 32,
+        "Silent": 244,
+        "Substitution": 459,
+        "ThreePrimeUTR": 469
+      },
+      "effects_per_sec_dna": 354.5,
+      "fixture": "colo829-lancet2-two-tech.vcf.gz",
+      "label": "COLO829 Lancet2",
+      "load_seconds": 1.187,
+      "n_effects": 93094,
+      "n_protein_modifying_effects": 534,
+      "n_variants": 38850,
+      "n_variants_protein_modifying": 199,
+      "reference": "GRCh38 / Ensembl 93",
+      "top_effect_class_counts": {
+        "Deletion": 3,
+        "FivePrimeUTR": 71,
+        "FrameShift": 8,
+        "IncompleteTranscript": 319,
+        "Intergenic": 20663,
+        "Intronic": 11508,
+        "NoncodingTranscript": 5722,
+        "PrematureStop": 14,
+        "Silent": 113,
+        "Substitution": 174,
+        "ThreePrimeUTR": 255
+      },
+      "variants_per_sec_dna": 147.9
+    },
+    {
+      "annotate_seconds_dna": 9.242,
+      "description": "Canine osteosarcoma (Das et al. 2021)",
+      "effect_class_counts": {
+        "AlternateStartCodon": 5,
+        "ComplexSubstitution": 33,
+        "Deletion": 66,
+        "FivePrimeUTR": 41,
+        "FrameShift": 406,
+        "FrameShiftTruncation": 10,
+        "IncompleteTranscript": 374,
+        "Insertion": 84,
+        "Intronic": 412,
+        "NoncodingTranscript": 5,
+        "PrematureStop": 198,
+        "Silent": 21,
+        "StopLoss": 1,
+        "Substitution": 3866,
+        "ThreePrimeUTR": 22,
+        "Unresolved": 1
+      },
+      "effects_per_sec_dna": 600.0,
+      "fixture": "canine-osa-vep99.tsv",
+      "label": "Canine OSA (Das 2021)",
+      "load_seconds": 0.005,
+      "n_effects": 5545,
+      "n_protein_modifying_effects": 4664,
+      "n_variants": 2141,
+      "n_variants_protein_modifying": 1988,
+      "reference": "CanFam3.1 / Ensembl 99",
+      "top_effect_class_counts": {
+        "AlternateStartCodon": 1,
+        "ComplexSubstitution": 15,
+        "Deletion": 42,
+        "FivePrimeUTR": 1,
+        "FrameShift": 184,
+        "FrameShiftTruncation": 7,
+        "IncompleteTranscript": 134,
+        "Insertion": 52,
+        "Intronic": 9,
+        "NoncodingTranscript": 3,
+        "PrematureStop": 77,
+        "Silent": 5,
+        "StopLoss": 1,
+        "Substitution": 1610
+      },
+      "variants_per_sec_dna": 231.7
+    }
+  ],
+  "varcode_version": "14.7.2"
+}

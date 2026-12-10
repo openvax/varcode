@@ -1,5 +1,10 @@
 # Change Log
 
+## v14.7.4
+
+- Add the living **Varcode Technical Report** (`docs/technical-report.md`, web stylesheet/lightbox, ReportLab PDF, and Word DOCX via `scripts/build_technical_report.py`) and a decoupled frozen **XeLaTeX Preprint Snapshot** (`preprint/manuscript.md`, vector PDF figures, inspectable `.tex` sources, and main/supplement/combined PDFs via `preprint/build_preprint.py`).
+- Add reproducible 100% public empirical benchmark and figure-generation scripts (`benchmarks/technical_report/run_benchmarks.py` and `make_figures.py`) covering six human and canine somatic cohorts (201,490 variant records; 525,970 transcript effects), head-to-head concordance against Ensembl VEP v113 (HCC1395) and VEP 99 (canine osteosarcoma), real HCC1395 phased somatic+germline composition and polyploid per-copy phasing, HCC1395 and COLO829 structural variants, `ORFdata` noncanonical ORFs and `discover_created_orfs`, and multi-species/native/circular viral (`HBV X04615.1`) validation.
+
 ## v14.7.3
 
 - Synchronize `AGENTS.md` and `CLAUDE.md` (`@AGENTS.md` pointer) with OpenVax ecosystem standards (Python 3.11+, NumPy 2+, Pandas 3+, `datacache`/`mhcgnomes` reuse, pre-LLM code/testing conventions, living Technical Report and preprint snapshot policy).

@@ -24,6 +24,10 @@ theme:
 
 extra_css:
   - stylesheets/docs.css
+  - stylesheets/technical-report.css
+
+extra_javascript:
+  - javascripts/technical-report.js
 
 validation:
   nav:
@@ -37,6 +41,7 @@ validation:
 nav:
   - Home: index.md
   - Getting started: getting_started.md
+  - Technical report: technical-report.md
   - Everyday tasks:
       - Effect annotation: effect_annotation.md
       - Genotypes & sample queries: genotype.md
