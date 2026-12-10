@@ -1,4 +1,5 @@
 argcomplete>=3
+datacache>=1.38.0,<2.0.0
 numpy>=2.0.0,<3.0.0
 pandas>=3.0.0,<4.0.0
 pyensembl>=2.36.0

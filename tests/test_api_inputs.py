@@ -67,21 +67,31 @@ def test_loaders_reject_non_text_paths(loader, path):
         loader(path)
 
 
-def test_vcf_http_url_remains_a_string_and_retains_gzip_handling(tmp_path, monkeypatch):
-    import urllib.request
-    downloaded = tmp_path / "download"
+def test_vcf_http_url_remains_a_string_and_retains_gzip_handling(monkeypatch):
+    import datacache
+
     url = "https://example.test/variants.vcf.gz"
+    seen_destination: list[Path] = []
 
-    def retrieve(actual_url):
+    def fake_fetch(actual_url, *, destination, force=False, raw=False, http_representation="decoded"):
         assert actual_url == url
-        downloaded.write_bytes(gzip.compress((DATA / "simple.1.vcf").read_bytes()))
-        return str(downloaded), {}
+        assert force is True
+        assert raw is True
+        assert http_representation == "encoded"
+        dest = Path(destination)
+        assert dest.name == "variants.vcf.gz"
+        dest.write_bytes(gzip.compress((DATA / "simple.1.vcf").read_bytes()))
+        seen_destination.append(dest)
+        return str(dest)
 
-    monkeypatch.setattr(urllib.request, "urlretrieve", retrieve)
+    monkeypatch.delenv("OPENVAX_OFFLINE", raising=False)
+    monkeypatch.delenv("DATACACHE_OFFLINE", raising=False)
+    monkeypatch.setattr(datacache, "fetch_file", fake_fetch)
     variant, = load_vcf(url)
     assert (variant.start, variant.ref, variant.alt) == (13281, "C", "G")
-    assert not downloaded.exists()
-    assert not downloaded.with_suffix(".gz").exists()
+    assert len(seen_destination) == 1
+    assert not seen_destination[0].exists()
+    assert not seen_destination[0].parent.exists()
 
 
 @pytest.fixture

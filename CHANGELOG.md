@@ -1,5 +1,11 @@
 # Change Log
 
+## v14.7.2
+
+- Enforce `OPENVAX_OFFLINE` / `DATACACHE_OFFLINE` before remote VCF downloads in `load_vcf()` and route remote VCF downloads through `datacache.fetch_file` (#849):
+  - Reject remote VCF URLs (`http`, `https`, `ftp`, `ftps`) with `datacache.OfflineError` before touching disk or transport when offline mode is active while continuing to load local paths and `file://` URIs.
+  - Download remote VCFs into a scoped `tempfile.TemporaryDirectory` using `datacache.fetch_file(..., force=True, raw=True, http_representation="encoded")`, sharing `datacache`'s retry/streaming behavior while preserving raw gzip bytes, file suffixes (including with URL query strings/fragments), and automatic temporary-file cleanup.
+
 ## v14.7.1
 
 - Fix polyploid VCF per-copy haplotype grouping across both collection phasing and mixed germline-somatic annotation (#851, #853):
