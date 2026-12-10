@@ -14,8 +14,8 @@
 
 import os
 from operator import index
+import tempfile
 import urllib.parse
-import urllib.request
 import logging
 from collections import OrderedDict
 from typing import Literal
@@ -183,20 +183,32 @@ def _check_header_reference(path, header, key, reference, assembly, chrm_is_rcrs
         % (path, key, reference, named, assembly, key))
 
 
+def _remote_vcf_filename(parsed_path: urllib.parse.ParseResult) -> str:
+    """Derive a local temp basename preserving VCF and compression suffixes."""
+    basename = os.path.basename(parsed_path.path.rstrip("/"))
+    if not basename or basename in (".", ".."):
+        return "remote.vcf"
+    return basename
+
+
 def _load_remote_vcf(url: str, parsed_path: urllib.parse.ParseResult, **load_kwargs) -> VariantCollection:
     """Download a remote VCF URL to a temporary file and delegate to `load_vcf()`."""
-    # pandas.read_table nominally supports HTTP, but tends to fail on large
-    # files and does not reliably stream gzipped responses. Materialize to a
-    # temp file preserving extension, then clean up.
-    filename, _headers = urllib.request.urlretrieve(url)
-    try:
-        new_filename = "%s.%s" % (filename, parsed_path.path.split(".")[-1])
-        os.rename(filename, new_filename)
-        filename = new_filename
+    # Honor stack-wide offline mode (OPENVAX_OFFLINE / DATACACHE_OFFLINE) before
+    # touching disk or network, and delegate the download to datacache.fetch_file()
+    # so retries, streaming, and raw gzip byte preservation match the rest of OpenVax (#849).
+    import datacache
+
+    datacache.require_online(url)
+    with tempfile.TemporaryDirectory(prefix="varcode-remote-vcf-") as tmpdir:
+        destination = os.path.join(tmpdir, _remote_vcf_filename(parsed_path))
+        filename = datacache.fetch_file(
+            url,
+            destination=destination,
+            force=True,
+            raw=True,
+            http_representation="encoded",
+        )
         return load_vcf(filename, **load_kwargs)
-    finally:
-        logger.info("Removing temporary file: %s", filename)
-        os.unlink(filename)
 
 
 def _resolve_vcf_genome_and_header(
@@ -267,9 +279,12 @@ def load_vcf(
     """
     Load reference name and Variant objects from the given VCF filename.
 
-    Local files are parsed directly. HTTP/HTTPS URLs are downloaded to a
-    temporary file and ``load_vcf`` recurses on the local copy; pandas
-    doesn't reliably stream gzipped HTTP responses, so we materialize first.
+    Local files are parsed directly. Remote URLs (HTTP/HTTPS/FTP) are
+    checked against ``OPENVAX_OFFLINE`` / ``DATACACHE_OFFLINE`` via
+    ``datacache.require_online`` (raising ``datacache.OfflineError`` when
+    offline mode is active), downloaded to a temporary file via
+    ``datacache.fetch_file`` preserving raw compressed bytes and file
+    suffixes, and parsed locally before the temporary file is removed.
 
     Reference-identical ALT alleles are skipped with a counted warning.
     They do not count toward ``max_variants``; retained alleles keep their

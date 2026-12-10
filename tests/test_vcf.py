@@ -183,3 +183,116 @@ def test_sample_info_genotype():
         '0/1')
     eq_(variants.metadata[variants[1]]['sample_info']['metastasis']['GT'],
         '0/1')
+
+
+@pytest.mark.parametrize("env_key", ["OPENVAX_OFFLINE", "DATACACHE_OFFLINE"])
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://example.invalid/calls.vcf.gz",
+        "http://example.invalid/calls.vcf",
+        "ftp://example.invalid/calls.vcf.gz",
+    ],
+)
+def test_load_remote_vcf_blocked_before_transport_when_offline(monkeypatch, env_key, url):
+    """Remote VCF URLs raise datacache.OfflineError before any network transport (#849)."""
+    from unittest.mock import patch
+
+    import datacache
+
+    monkeypatch.delenv("OPENVAX_OFFLINE", raising=False)
+    monkeypatch.delenv("DATACACHE_OFFLINE", raising=False)
+    monkeypatch.setenv(env_key, "1")
+
+    with patch("urllib.request.urlretrieve", side_effect=AssertionError("urlretrieve attempted")):
+        with patch("datacache.fetch_file", side_effect=AssertionError("fetch_file attempted")):
+            with pytest.raises(datacache.OfflineError, match=env_key):
+                load_vcf(url, genome=81)
+
+
+def test_load_local_vcf_allowed_when_offline(monkeypatch):
+    """Local paths and file:// URIs continue to load when OPENVAX_OFFLINE=1 (#849)."""
+    monkeypatch.setenv("OPENVAX_OFFLINE", "1")
+    for path in (
+        HG19_VCF_FILENAME,
+        HG19_VCF_FILENAME + ".gz",
+        f"file://{HG19_VCF_FILENAME}",
+        f"file://{HG19_VCF_FILENAME}.gz",
+    ):
+        variants = load_vcf(path)
+        assert variants.reference_names() == {"GRCh37"}
+        assert len(variants) == 13
+
+
+def test_load_remote_vcf_via_local_http_preserves_gzip_suffix_and_cleans_up(monkeypatch):
+    """Remote VCF/VCF.GZ downloads via datacache preserve gzip bytes, suffix, and temp cleanup (#849)."""
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+    import threading
+
+    import datacache
+
+    plain_bytes = open(HG19_VCF_FILENAME, "rb").read()
+    gzip_bytes = open(HG19_VCF_FILENAME + ".gz", "rb").read()
+    request_paths: list[str] = []
+
+    class _Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            request_paths.append(self.path)
+            route = self.path.split("?", 1)[0]
+            if route == "/somatic_hg19_14muts.vcf":
+                body = plain_bytes
+                headers = {"Content-Type": "text/plain"}
+            elif route == "/somatic_hg19_14muts.vcf.gz":
+                body = gzip_bytes
+                headers = {"Content-Type": "application/gzip"}
+            elif route == "/encoded/somatic_hg19_14muts.vcf.gz":
+                body = gzip_bytes
+                headers = {
+                    "Content-Type": "application/octet-stream",
+                    "Content-Encoding": "gzip",
+                }
+            else:
+                self.send_response(404)
+                self.end_headers()
+                return
+            self.send_response(200)
+            for key, val in headers.items():
+                self.send_header(key, val)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, format, *args):
+            return
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), _Handler)
+    port = server.server_address[1]
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        monkeypatch.delenv("OPENVAX_OFFLINE", raising=False)
+        monkeypatch.delenv("DATACACHE_OFFLINE", raising=False)
+
+        local_variants = load_vcf(HG19_VCF_FILENAME)
+        for route in (
+            "/somatic_hg19_14muts.vcf",
+            "/somatic_hg19_14muts.vcf.gz",
+            "/encoded/somatic_hg19_14muts.vcf.gz?token=abc#frag",
+        ):
+            variants = load_vcf(f"http://127.0.0.1:{port}{route}")
+            assert list(variants) == list(local_variants)
+            assert variants.reference_names() == {"GRCh37"}
+            assert variants.path is not None
+            assert not os.path.exists(variants.path)
+            assert not os.path.exists(os.path.dirname(variants.path))
+
+        # Offline mode rejects remote HTTP before hitting the server.
+        before = len(request_paths)
+        monkeypatch.setenv("OPENVAX_OFFLINE", "1")
+        with pytest.raises(datacache.OfflineError, match="OPENVAX_OFFLINE=1"):
+            load_vcf(f"http://127.0.0.1:{port}/somatic_hg19_14muts.vcf.gz")
+        assert len(request_paths) == before
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=5)
