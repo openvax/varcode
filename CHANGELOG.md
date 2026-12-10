@@ -1,5 +1,9 @@
 # Change Log
 
+## v14.7.3
+
+- Synchronize `AGENTS.md` and `CLAUDE.md` (`@AGENTS.md` pointer) with OpenVax ecosystem standards (Python 3.11+, NumPy 2+, Pandas 3+, `datacache`/`mhcgnomes` reuse, pre-LLM code/testing conventions, living Technical Report and preprint snapshot policy).
+
 ## v14.7.2
 
 - Enforce `OPENVAX_OFFLINE` / `DATACACHE_OFFLINE` before remote VCF downloads in `load_vcf()` and route remote VCF downloads through `datacache.fetch_file` (#849):
