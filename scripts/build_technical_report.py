@@ -52,9 +52,9 @@ REPORT_MD = DOCS / "technical-report.md"
 OUT_REPORT_PDF = DOCS / "assets" / "technical-report" / "varcode-technical-report.pdf"
 OUT_REPORT_DOCX = DOCS / "assets" / "technical-report" / "varcode-technical-report.docx"
 
-TAG = "v14.7.4"
+TAG = "v14.7.5"
 GH_DOCS = f"https://github.com/openvax/varcode/blob/{TAG}/docs/"
-AUTHORS_META = "Alex Rubinsteyn, Timothy J. O'Donnell, Tavi Nathanson, Arun Ahuja, Julia Kodysh, B. Arman Aksoy, Joshua Kravitz, Lee-kai Wang, Eliza Chang, Jacqueline Buros Novik, Jeffrey Hammerbacher"
+AUTHORS_META = "Alex Rubinsteyn, Timothy J. O'Donnell, Tavi Nathanson, Arun Ahuja, Jeffrey Hammerbacher"
 TITLE_META = "Varcode: Haplotype- and isoform-aware variant effect prediction for neoantigen discovery and comparative cancer genomics"
 SUBTITLE_META = "Unified mutant-transcript modeling, polyploid and germline phasing, structural-variant and noncanonical-ORF translation, and empirical validation across human and canine cancer benchmarks"
 
@@ -505,7 +505,7 @@ def render_markdown_to_pdf(
         story.append(Paragraph(escape_xml(eyebrow), styles["eyebrow"]))
         story.append(Paragraph(escape_xml(TITLE_META), styles["title"]))
         story.append(Paragraph(escape_xml(SUBTITLE_META), styles["subtitle"]))
-        story.append(Paragraph("Alex Rubinsteyn¹˒²*, Timothy J. O'Donnell², Tavi Nathanson², Arun Ahuja², Julia Kodysh², B. Arman Aksoy², Joshua Kravitz², Lee-kai Wang², Eliza Chang², Jacqueline Buros Novik², Jeffrey Hammerbacher²", styles["authors"]))
+        story.append(Paragraph("Alex Rubinsteyn¹˒²*, Timothy J. O'Donnell², Tavi Nathanson², Arun Ahuja², Jeffrey Hammerbacher²", styles["authors"]))
         story.append(
             Paragraph(
                 "¹Personalized Immunotherapy Research Lab (PIRL), Lineberger Comprehensive Cancer Center, "

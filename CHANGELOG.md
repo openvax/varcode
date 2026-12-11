@@ -1,5 +1,11 @@
 # Change Log
 
+## v14.7.5
+
+- Editorial polish and co-author refinement across the living Technical Report (`docs/technical-report.md`, PDF/DOCX) and frozen XeLaTeX Preprint Snapshot (`preprint/`):
+  - Narrow co-author list to major contributors based on repository commit history (Alex Rubinsteyn, Timothy J. O’Donnell, Tavi Nathanson, Arun Ahuja, Jeffrey Hammerbacher) and explicitly acknowledge smaller Hammer Lab and external contributors (Julia Kodysh, B. Arman Aksoy, Joshua Kravitz, Lee-kai Wang, Eliza Chang, Jacqueline Buros Novik, Tuomas Tikkanen, Ye Chang, Georges Bedran) in Acknowledgements.
+  - Tighten prose across all sections (removing em-dash filler and promotional phrasing, clarifying OpenVax sibling tools and genomics acronyms on first mention) and verify all 22 bibliographic citations against Crossref metadata.
+
 ## v14.7.4
 
 - Add the living **Varcode Technical Report** (`docs/technical-report.md`, web stylesheet/lightbox, ReportLab PDF, and Word DOCX via `scripts/build_technical_report.py`) and a decoupled frozen **XeLaTeX Preprint Snapshot** (`preprint/manuscript.md`, vector PDF figures, inspectable `.tex` sources, and main/supplement/combined PDFs via `preprint/build_preprint.py`).

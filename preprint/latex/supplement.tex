@@ -23,7 +23,7 @@
   urlcolor=accent,
   citecolor=accent,
   pdftitle={Varcode: Haplotype- and isoform-aware variant effect prediction for neoantigen discovery and comparative cancer genomics},
-  pdfauthor={Alex Rubinsteyn, Timothy J. O'Donnell, Tavi Nathanson, Arun Ahuja, Julia Kodysh, B. Arman Aksoy, Joshua Kravitz, Lee-kai Wang, Eliza Chang, Jacqueline Buros Novik, Jeffrey Hammerbacher}
+  pdfauthor={Alex Rubinsteyn, Timothy J. O'Donnell, Tavi Nathanson, Arun Ahuja, Jeffrey Hammerbacher}
 ]{hyperref}
 
 % Typography: Palatino serif body, Helvetica Neue sans headings, Menlo code
@@ -102,9 +102,9 @@
 \noindent\textsf{\textbf{\fontsize{7.8}{10}\selectfont\color{accent}SUPPLEMENTARY INFORMATION $\cdot$ PREPRINT}}\par\vspace{4pt}
 \noindent\textsf{\textbf{\fontsize{16.5}{20.5}\selectfont\color{ink}Varcode: Haplotype- and isoform-aware variant effect prediction for neoantigen discovery and comparative cancer genomics}}\par\vspace{4pt}
 \noindent\textit{\fontsize{10.6}{14}\selectfont\color{muted}Unified mutant-transcript modeling, polyploid and germline phasing, structural-variant and noncanonical-ORF translation, and empirical validation across human and canine cancer benchmarks}\par\vspace{7pt}
-\noindent\textsf{\textbf{\fontsize{9.6}{13}\selectfont\color{ink}Alex Rubinsteyn\textsuperscript{1,2}*, Timothy J. O'Donnell\textsuperscript{2}, Tavi Nathanson\textsuperscript{2}, Arun Ahuja\textsuperscript{2}, Julia Kodysh\textsuperscript{2}, B. Arman Aksoy\textsuperscript{2}, Joshua Kravitz\textsuperscript{2}, Lee-kai Wang\textsuperscript{2}, Eliza Chang\textsuperscript{2}, Jacqueline Buros Novik\textsuperscript{2}, Jeffrey Hammerbacher\textsuperscript{2}}}\par\vspace{2pt}
+\noindent\textsf{\textbf{\fontsize{9.6}{13}\selectfont\color{ink}Alex Rubinsteyn\textsuperscript{1,2}*, Timothy J. O'Donnell\textsuperscript{2}, Tavi Nathanson\textsuperscript{2}, Arun Ahuja\textsuperscript{2}, Jeffrey Hammerbacher\textsuperscript{2}}}\par\vspace{2pt}
 \noindent\textit{\fontsize{8.6}{11.8}\selectfont\color{muted}\textsuperscript{1}Personalized Immunotherapy Research Lab (PIRL), Lineberger Comprehensive Cancer Center, University of North Carolina at Chapel Hill, Chapel Hill, NC, USA; \textsuperscript{2}Hammer Lab, Department of Genetics and Genomic Sciences, Icahn School of Medicine at Mount Sinai, New York, NY, USA $\cdot$ *Correspondence: alex.rubinsteyn@unc.edu}\par\vspace{5pt}
-\noindent\textsf{\fontsize{8.0}{10.5}\selectfont\color{muted}Supplementary Methods and Tables S1--S3 $\cdot$ Varcode v14.7.4 $\cdot$ \href{https://github.com/openvax/varcode}{github.com/openvax/varcode}}\par\vspace{6pt}
+\noindent\textsf{\fontsize{8.0}{10.5}\selectfont\color{muted}Supplementary Methods and Tables S1--S3 $\cdot$ Varcode v14.7.5 $\cdot$ \href{https://github.com/openvax/varcode}{github.com/openvax/varcode}}\par\vspace{6pt}
 }
 \noindent\textcolor{ink}{\rule{\textwidth}{0.65pt}}\par\vspace{10pt}
 
@@ -129,7 +129,7 @@ Define the homozygous-alt set on contig $c$ as:
 H_c = \{v \in \mathcal{V}_T : p(v) > 0 \land \forall k \in \{0, \dots, p(v)-1\},\ g(v).\text{alleles}[k] = a(v)\}
 \end{equation*}
 
-Notice that partially called genotypes such as \code{./\allowbreak{}1} contain an uncalled slot (\code{None}) and are therefore strictly excluded from $H_c$. For every phased block $B = (\text{ps}, p)$ containing non-homozygous phased variants $\mathcal{V}_B$, Varcode constructs one candidate copy group per chromosome copy index $k \in \{0, \dots, p-1\}$:
+Partially called genotypes such as \code{./\allowbreak{}1} contain an uncalled slot (\code{None}) and are strictly excluded from $H_c$. For every phased block $B = (\text{ps}, p)$ containing non-homozygous phased variants $\mathcal{V}_B$, Varcode constructs one candidate copy group per chromosome copy index $k \in \{0, \dots, p-1\}$:
 
 
 \begin{equation*}
@@ -141,7 +141,7 @@ If $G_{B,k}$ differs from another copy only at slots where a partner allele is u
 
 \subsection*{Disjoint altered protein intervals for long-range cis haplotypes}
 
-When a cis haplotype modifies two or more separated codons on a transcript (for example, two missense substitutions at codons 10 and 200, or a missense mutation at codon 10 paired with a downstream frameshift at codon 180), reporting a single bounding interval \code{[10, 200]} erroneously labels 189 unchanged interior residues as mutated. Varcode tracks codon-level genomic origins through \code{GenomicLayout} and compares realized baseline and mutant residues at each mapped codon position, returning \code{MutationEffect.altered\_\allowbreak{}protein\_\allowbreak{}intervals} as a tuple of minimal half-open intervals \code{((10, 11), (200, 201))} while preserving \code{altered\_\allowbreak{}protein\_\allowbreak{}interval} as the outer bounding envelope for backwards compatibility.
+When a cis haplotype modifies two or more separated codons on a transcript (for example, two missense substitutions at codons 10 and 200, or a missense mutation at codon 10 paired with a downstream frameshift at codon 180), reporting a single bounding interval \code{[10, 200]} labels 189 unchanged interior residues as mutated. Varcode tracks codon-level genomic origins through \code{GenomicLayout} and compares realized baseline and mutant residues at each mapped codon position, returning \code{MutationEffect.altered\_\allowbreak{}protein\_\allowbreak{}intervals} as a tuple of minimal half-open intervals \code{((10, 11), (200, 201))} while preserving \code{altered\_\allowbreak{}protein\_\allowbreak{}interval} as the outer bounding envelope for backwards compatibility.
 
 
 \clearpage

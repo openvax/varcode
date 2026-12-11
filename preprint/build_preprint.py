@@ -39,25 +39,17 @@ OUT_SUPP_PDF = PREPRINT_DIR / "varcode-preprint-supplement.pdf"
 OUT_COMBINED_PDF = PREPRINT_DIR / "varcode-preprint-combined.pdf"
 
 SUPPLEMENT_MARKER = "<!-- PART: SUPPLEMENT -->"
-TAG = "v14.7.4"
+TAG = "v14.7.5"
 TITLE_TEXT = "Varcode: Haplotype- and isoform-aware variant effect prediction for neoantigen discovery and comparative cancer genomics"
 SUBTITLE_TEXT = "Unified mutant-transcript modeling, polyploid and germline phasing, structural-variant and noncanonical-ORF translation, and empirical validation across human and canine cancer benchmarks"
 AUTHORS_TEXT = (
-    "Alex Rubinsteyn, Timothy J. O'Donnell, Tavi Nathanson, Arun Ahuja, "
-    "Julia Kodysh, B. Arman Aksoy, Joshua Kravitz, Lee-kai Wang, Eliza Chang, "
-    "Jacqueline Buros Novik, Jeffrey Hammerbacher"
+    "Alex Rubinsteyn, Timothy J. O'Donnell, Tavi Nathanson, Arun Ahuja, Jeffrey Hammerbacher"
 )
 AUTHORS_TEX = (
     r"Alex Rubinsteyn\textsuperscript{1,2}*, "
     r"Timothy J. O'Donnell\textsuperscript{2}, "
     r"Tavi Nathanson\textsuperscript{2}, "
     r"Arun Ahuja\textsuperscript{2}, "
-    r"Julia Kodysh\textsuperscript{2}, "
-    r"B. Arman Aksoy\textsuperscript{2}, "
-    r"Joshua Kravitz\textsuperscript{2}, "
-    r"Lee-kai Wang\textsuperscript{2}, "
-    r"Eliza Chang\textsuperscript{2}, "
-    r"Jacqueline Buros Novik\textsuperscript{2}, "
     r"Jeffrey Hammerbacher\textsuperscript{2}"
 )
 AFFILIATION_TEX = (
