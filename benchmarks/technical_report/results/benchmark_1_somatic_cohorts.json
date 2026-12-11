@@ -28,16 +28,16 @@
       "n_effects_dna": 5535,
       "n_variants": 1922,
       "seconds": {
-        "dna": 12.506,
-        "fast": 6.758,
-        "transcript_model": 12.392
+        "dna": 15.08,
+        "fast": 8.346,
+        "transcript_model": 12.734
       },
       "slice": "HCC1395 SEQC2 Indel (all 1,922)",
-      "speedup_dna_over_transcript_model": 0.99,
+      "speedup_dna_over_transcript_model": 0.84,
       "variants_per_sec": {
-        "dna": 153.7,
-        "fast": 284.4,
-        "transcript_model": 155.1
+        "dna": 127.5,
+        "fast": 230.3,
+        "transcript_model": 150.9
       }
     },
     {
@@ -58,16 +58,16 @@
       "n_effects_dna": 6846,
       "n_variants": 2500,
       "seconds": {
-        "dna": 18.451,
-        "fast": 8.038,
-        "transcript_model": 18.583
+        "dna": 20.786,
+        "fast": 9.252,
+        "transcript_model": 18.847
       },
       "slice": "HCC1395 SEQC2 SNV (2,500 slice)",
-      "speedup_dna_over_transcript_model": 1.01,
+      "speedup_dna_over_transcript_model": 0.91,
       "variants_per_sec": {
-        "dna": 135.5,
-        "fast": 311.0,
-        "transcript_model": 134.5
+        "dna": 120.3,
+        "fast": 270.2,
+        "transcript_model": 132.6
       }
     },
     {
@@ -92,22 +92,22 @@
       "n_effects_dna": 5696,
       "n_variants": 2500,
       "seconds": {
-        "dna": 13.027,
-        "fast": 8.212,
-        "transcript_model": 13.159
+        "dna": 15.327,
+        "fast": 9.228,
+        "transcript_model": 13.612
       },
       "slice": "COLO829 NYGC v6 (2,500 slice)",
-      "speedup_dna_over_transcript_model": 1.01,
+      "speedup_dna_over_transcript_model": 0.89,
       "variants_per_sec": {
-        "dna": 191.9,
-        "fast": 304.4,
-        "transcript_model": 190.0
+        "dna": 163.1,
+        "fast": 270.9,
+        "transcript_model": 183.7
       }
     }
   ],
   "cohorts": [
     {
-      "annotate_seconds_dna": 323.828,
+      "annotate_seconds_dna": 387.121,
       "description": "Human breast cancer (SEQC2 v1.2.1)",
       "effect_class_counts": {
         "ComplexSubstitution": 1,
@@ -126,10 +126,10 @@
         "Substitution": 815,
         "ThreePrimeUTR": 742
       },
-      "effects_per_sec_dna": 348.1,
+      "effects_per_sec_dna": 291.2,
       "fixture": "hcc1395-seqc2-snv.vcf.gz",
       "label": "HCC1395 SEQC2 SNV",
-      "load_seconds": 0.468,
+      "load_seconds": 0.564,
       "n_effects": 112733,
       "n_protein_modifying_effects": 889,
       "n_variants": 39560,
@@ -151,10 +151,10 @@
         "Substitution": 326,
         "ThreePrimeUTR": 427
       },
-      "variants_per_sec_dna": 122.2
+      "variants_per_sec_dna": 102.2
     },
     {
-      "annotate_seconds_dna": 20.081,
+      "annotate_seconds_dna": 26.056,
       "description": "Human breast cancer (SEQC2 v1.2.1)",
       "effect_class_counts": {
         "ComplexSubstitution": 3,
@@ -170,10 +170,10 @@
         "ThreePrimeUTR": 32,
         "Unresolved": 1
       },
-      "effects_per_sec_dna": 275.6,
+      "effects_per_sec_dna": 212.4,
       "fixture": "hcc1395-seqc2-indel.vcf.gz",
       "label": "HCC1395 SEQC2 Indel",
-      "load_seconds": 0.027,
+      "load_seconds": 0.035,
       "n_effects": 5535,
       "n_protein_modifying_effects": 44,
       "n_variants": 1922,
@@ -193,10 +193,10 @@
         "ThreePrimeUTR": 21,
         "Unresolved": 1
       },
-      "variants_per_sec_dna": 95.7
+      "variants_per_sec_dna": 73.8
     },
     {
-      "annotate_seconds_dna": 531.624,
+      "annotate_seconds_dna": 617.432,
       "description": "Human breast cancer (two-tech)",
       "effect_class_counts": {
         "ComplexSubstitution": 4,
@@ -217,10 +217,10 @@
         "ThreePrimeUTR": 1291,
         "Unresolved": 3
       },
-      "effects_per_sec_dna": 386.6,
+      "effects_per_sec_dna": 332.9,
       "fixture": "hcc1395-lancet2-two-tech.vcf.gz",
       "label": "HCC1395 Lancet2",
-      "load_seconds": 3.413,
+      "load_seconds": 4.175,
       "n_effects": 205542,
       "n_protein_modifying_effects": 1070,
       "n_variants": 75825,
@@ -244,10 +244,10 @@
         "ThreePrimeUTR": 769,
         "Unresolved": 3
       },
-      "variants_per_sec_dna": 142.6
+      "variants_per_sec_dna": 122.8
     },
     {
-      "annotate_seconds_dna": 286.176,
+      "annotate_seconds_dna": 348.041,
       "description": "Human melanoma (NYGC truth)",
       "effect_class_counts": {
         "AlternateStartCodon": 9,
@@ -266,10 +266,10 @@
         "ThreePrimeUTR": 530,
         "Unresolved": 11
       },
-      "effects_per_sec_dna": 361.7,
+      "effects_per_sec_dna": 297.4,
       "fixture": "colo829-nygc-v6.vcf.gz",
       "label": "COLO829 NYGC v6",
-      "load_seconds": 1.255,
+      "load_seconds": 1.644,
       "n_effects": 103521,
       "n_protein_modifying_effects": 721,
       "n_variants": 43192,
@@ -292,10 +292,10 @@
         "ThreePrimeUTR": 289,
         "Unresolved": 3
       },
-      "variants_per_sec_dna": 150.9
+      "variants_per_sec_dna": 124.1
     },
     {
-      "annotate_seconds_dna": 262.611,
+      "annotate_seconds_dna": 325.631,
       "description": "Human melanoma (two-tech)",
       "effect_class_counts": {
         "Deletion": 6,
@@ -310,10 +310,10 @@
         "Substitution": 459,
         "ThreePrimeUTR": 469
       },
-      "effects_per_sec_dna": 354.5,
+      "effects_per_sec_dna": 285.9,
       "fixture": "colo829-lancet2-two-tech.vcf.gz",
       "label": "COLO829 Lancet2",
-      "load_seconds": 1.187,
+      "load_seconds": 1.523,
       "n_effects": 93094,
       "n_protein_modifying_effects": 534,
       "n_variants": 38850,
@@ -332,10 +332,10 @@
         "Substitution": 174,
         "ThreePrimeUTR": 255
       },
-      "variants_per_sec_dna": 147.9
+      "variants_per_sec_dna": 119.3
     },
     {
-      "annotate_seconds_dna": 9.242,
+      "annotate_seconds_dna": 16.63,
       "description": "Canine osteosarcoma (Das et al. 2021)",
       "effect_class_counts": {
         "AlternateStartCodon": 5,
@@ -355,10 +355,10 @@
         "ThreePrimeUTR": 22,
         "Unresolved": 1
       },
-      "effects_per_sec_dna": 600.0,
+      "effects_per_sec_dna": 333.4,
       "fixture": "canine-osa-vep99.tsv",
       "label": "Canine OSA (Das 2021)",
-      "load_seconds": 0.005,
+      "load_seconds": 0.009,
       "n_effects": 5545,
       "n_protein_modifying_effects": 4664,
       "n_variants": 2141,
@@ -380,8 +380,8 @@
         "StopLoss": 1,
         "Substitution": 1610
       },
-      "variants_per_sec_dna": 231.7
+      "variants_per_sec_dna": 128.7
     }
   ],
-  "varcode_version": "14.7.2"
+  "varcode_version": "14.7.6"
 }

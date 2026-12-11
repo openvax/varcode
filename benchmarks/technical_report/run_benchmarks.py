@@ -1397,8 +1397,21 @@ def main() -> None:
     for key, fn in runners:
         if key in selected:
             fn()
+    import datacache
+    import orfdata
+    import pyensembl
+
     elapsed = round(time.perf_counter() - t_start, 2)
-    _save_json("summary_meta.json", {"varcode_version": varcode.__version__, "total_seconds": elapsed})
+    _save_json(
+        "summary_meta.json",
+        {
+            "varcode_version": varcode.__version__,
+            "pyensembl_version": pyensembl.__version__,
+            "orfdata_version": orfdata.__version__,
+            "datacache_version": datacache.__version__,
+            "total_seconds": elapsed,
+        },
+    )
     _log(f"\nCompleted selected benchmarks in {elapsed:.1f}s.")
 
 

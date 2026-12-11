@@ -105,7 +105,7 @@
     "n_effects": 544,
     "n_paired_events": 68,
     "n_raw_records": 134,
-    "seconds": 3.56,
+    "seconds": 3.9,
     "source": "Espejo Valle-Inclan et al. 2022 (Cell Genomics), GRCh37 / Ensembl 75",
     "sv_type_counts": {
       "BND": 14,
@@ -151,7 +151,7 @@
     },
     "n_effects": 82107,
     "n_events": 1788,
-    "seconds": 27.54,
+    "seconds": 32.87,
     "source": "Talsania et al. 2022 (Genome Biology) Supplementary Table S4, GRCh38 / Ensembl 93",
     "sv_type_counts": {
       "BND": 11,
@@ -182,5 +182,5 @@
     "top_with_mutant_protein": 352,
     "top_with_mutant_transcript_template": 73
   },
-  "varcode_version": "14.7.2"
+  "varcode_version": "14.7.6"
 }

@@ -52,7 +52,7 @@ REPORT_MD = DOCS / "technical-report.md"
 OUT_REPORT_PDF = DOCS / "assets" / "technical-report" / "varcode-technical-report.pdf"
 OUT_REPORT_DOCX = DOCS / "assets" / "technical-report" / "varcode-technical-report.docx"
 
-TAG = "v14.7.5"
+TAG = "v14.7.6"
 GH_DOCS = f"https://github.com/openvax/varcode/blob/{TAG}/docs/"
 AUTHORS_META = "Alex Rubinsteyn, Timothy J. O'Donnell, Tavi Nathanson, Arun Ahuja, Jeffrey Hammerbacher"
 TITLE_META = "Varcode: Haplotype- and isoform-aware variant effect prediction for neoantigen discovery and comparative cancer genomics"

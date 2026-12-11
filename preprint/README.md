@@ -1,6 +1,6 @@
-# Varcode Preprint Snapshot (`v14.7.5`)
+# Varcode Preprint Snapshot (`v14.7.6`)
 
-This directory is a frozen, self-contained, XeLaTeX-compiled preprint snapshot of **Varcode** (`v14.7.5`). It evaluates 100% public human, canine, murine, and viral benchmark datasets (zero private patient cohorts, zero internal engineering Appendices) and is decoupled from the living Technical Report in [`docs/technical-report.md`](../docs/technical-report.md).
+This directory is a frozen, self-contained, XeLaTeX-compiled preprint snapshot of **Varcode** (`v14.7.6`). It evaluates 100% public human, canine, murine, and viral benchmark datasets (zero private patient cohorts, zero internal engineering Appendices) and is decoupled from the living Technical Report in [`docs/technical-report.md`](../docs/technical-report.md).
 
 ## Output Files
 
@@ -37,12 +37,12 @@ Rebuilding the living Technical Report (`python scripts/build_technical_report.p
   5. **Jeffrey Hammerbacher** — Hammer Lab, Department of Genetics and Genomic Sciences, Icahn School of Medicine at Mount Sinai, New York, NY, USA
 - **Acknowledgements:** Former Hammer Lab contributors (Julia Kodysh, B. Arman Aksoy, Joshua Kravitz, Lee-kai Wang, Eliza Chang, Jacqueline Buros Novik) and external open-source contributors (Tuomas Tikkanen, Ye Chang, Georges Bedran).
 - **License (recommended):** CC-BY 4.0
-- **Data Availability:** All public cancer cohorts, reference assemblies, and viral fixtures are publicly available via NCBI, Zenodo, Ensembl, and published supplements (Supplementary Table S1). Code is open-source under Apache-2.0 at `https://github.com/openvax/varcode` (`v14.7.5`).
+- **Data Availability:** All public cancer cohorts, reference assemblies, and viral fixtures are publicly available via NCBI, Zenodo, Ensembl, and published supplements (Supplementary Table S1). Code is open-source under Apache-2.0 at `https://github.com/openvax/varcode` (`v14.7.6`).
 - **Human Subjects / Ethics:** Secondary analysis of publicly available, de-identified reference cell-line and published benchmark datasets only.
 
 ## Pre-Upload Checklist
 
 - [ ] Confirm spelling, current affiliations (if any co-authors prefer listing both historical Hammer Lab and current affiliations), ORCIDs, and submission consent with all co-authors.
 - [ ] Finalize the **Competing Interests** and **Funding** statements in `preprint/manuscript.md` and re-run `python preprint/build_preprint.py`.
-- [ ] Optionally mint a **Zenodo DOI** for the tagged `v14.7.5` GitHub release and insert it into `Data and code availability`.
+- [ ] Optionally mint a **Zenodo DOI** for the tagged `v14.7.6` GitHub release and insert it into `Data and code availability`.
 - [ ] Verify all 22 reference DOIs resolve cleanly before uploading to bioRxiv (Crossref metadata verified for all DOI references).
