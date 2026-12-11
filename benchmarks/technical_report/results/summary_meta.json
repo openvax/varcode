@@ -1,4 +1,7 @@
 {
-  "total_seconds": 593.35,
-  "varcode_version": "14.7.2"
+  "datacache_version": "1.42.1",
+  "orfdata_version": "0.63.7",
+  "pyensembl_version": "2.44.12",
+  "total_seconds": 2209.53,
+  "varcode_version": "14.7.6"
 }

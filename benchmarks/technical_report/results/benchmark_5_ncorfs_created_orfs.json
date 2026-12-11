@@ -5,8 +5,7 @@
     "predicted_peptides": [
       "MGRAGSGRRGAAWSRRRGAAWSLRLTGWPRPRPGVG"
     ],
-    "reference": "Liu et al. 1999 (Nature Genetics, doi:10.1038/5082)",
-    "transcript_id": "ENST00000498124"
+    "reference": "Liu et al. 1999 (Nature Genetics, doi:10.1038/5082)"
   },
   "cohorts": [
     {
@@ -30,7 +29,7 @@
         "StartLoss": 1,
         "Substitution": 142
       },
-      "total_cpu_seconds": 2405.1
+      "total_cpu_seconds": 4195.08
     },
     {
       "canonical_class_of_newly_coding_ncorf_variants": {
@@ -54,7 +53,7 @@
         "StopLoss": 2,
         "Substitution": 14
       },
-      "total_cpu_seconds": 1921.42
+      "total_cpu_seconds": 3573.56
     }
   ],
   "ensembl_release": 115,
@@ -69,5 +68,5 @@
   },
   "orfdata_total_orfs": 67529,
   "orfdata_transcripts_covered": 52243,
-  "varcode_version": "14.7.2"
+  "varcode_version": "14.7.6"
 }

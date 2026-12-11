@@ -39,7 +39,7 @@ OUT_SUPP_PDF = PREPRINT_DIR / "varcode-preprint-supplement.pdf"
 OUT_COMBINED_PDF = PREPRINT_DIR / "varcode-preprint-combined.pdf"
 
 SUPPLEMENT_MARKER = "<!-- PART: SUPPLEMENT -->"
-TAG = "v14.7.5"
+TAG = "v14.7.6"
 TITLE_TEXT = "Varcode: Haplotype- and isoform-aware variant effect prediction for neoantigen discovery and comparative cancer genomics"
 SUBTITLE_TEXT = "Unified mutant-transcript modeling, polyploid and germline phasing, structural-variant and noncanonical-ORF translation, and empirical validation across human and canine cancer benchmarks"
 AUTHORS_TEXT = (

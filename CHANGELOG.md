@@ -1,5 +1,9 @@
 # Change Log
 
+## v14.7.6
+
+- Re-run all six public empirical benchmark suites end-to-end on the latest OpenVax stack (`varcode 14.7.6`, `pyensembl 2.44.12`, `orfdata 0.63.7`, `datacache 1.42.1`), record ecosystem versions in `benchmarks/technical_report/results/summary_meta.json`, and regenerate all figures, the living Technical Report PDF/DOCX, and the frozen XeLaTeX Preprint Snapshot PDFs directly from the `14.7.6` outputs.
+
 ## v14.7.5
 
 - Editorial polish and co-author refinement across the living Technical Report (`docs/technical-report.md`, PDF/DOCX) and frozen XeLaTeX Preprint Snapshot (`preprint/`):

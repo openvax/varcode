@@ -34,7 +34,7 @@
     "unphased_het_pair_relation": "None"
   },
   "hcc1395_phased_composition": {
-    "compose_seconds": 88.69,
+    "compose_seconds": 96.61,
     "distance_distribution": {
       "0 aa (same codon/MNV)": 3,
       "1-8 aa (MHC-I 9-mer)": 2,
@@ -163,5 +163,5 @@
     "pct_coding_mutant_protein_changed": 22.36,
     "source": "HCC1395 somatic (1,470) + HCC1395BL germline (23,087) + pVACseq phased VCF (24,483), Ensembl 105 GRCh38"
   },
-  "varcode_version": "14.7.2"
+  "varcode_version": "14.7.6"
 }
