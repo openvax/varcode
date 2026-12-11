@@ -101,12 +101,12 @@ jobs:
           pyensembl install --release 99 --species dog
           pyensembl install --release 2020_10 --species dog
           echo "After installing Ensembl releases" && df -h
-      - name: Run unit tests (Python 3.11, no CTracer coverage overhead)
-        if: matrix.python-version == '3.11'
+      - name: Run unit tests (no coverage overhead)
+        if: matrix.python-version != '3.14'
         run: |
           ./test.sh --no-cov
-      - name: Run unit tests (Python 3.12+, PEP 669 sysmon coverage)
-        if: matrix.python-version != '3.11'
+      - name: Run unit tests (Python 3.14, PEP 669 sysmon coverage)
+        if: matrix.python-version == '3.14'
         run: |
           ./test.sh --cov-report=xml:coverage.xml
       # Experimental annotators may decline inputs. Compare protein_diff on
@@ -117,22 +117,10 @@ jobs:
         run: |
           ./test.sh --no-cov --annotator=protein_diff -m parity
       - name: Publish coverage to Coveralls
-        if: matrix.python-version != '3.11'
+        if: matrix.python-version == '3.14'
         # Keep checksum validation enabled; never fail the test matrix or cancel
         # sibling jobs on transient Coveralls reporter download issues (#807).
         continue-on-error: true
         uses: coverallsapp/github-action@v2.3.6
         with:
-          parallel: true
           file: coverage.xml
-
-  coveralls-finish:
-    needs: build
-    if: ${{ !cancelled() }}
-    runs-on: ubuntu-latest
-    continue-on-error: true
-    steps:
-      - name: Finalize Coveralls
-        uses: coverallsapp/github-action@v2.3.6
-        with:
-          parallel-finished: true

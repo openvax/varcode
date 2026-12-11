@@ -1,5 +1,9 @@
 # Change Log
 
+## v14.7.7
+
+- Exempt `cpu_cap()` in CI inside `test.sh` (unlocking full runner vCPUs while keeping local machine reserves intact) and collect `--cov` + Coveralls strictly on Python 3.14 (PEP 669 `sys.monitoring`).
+
 ## v14.7.6
 
 - Re-run all six public empirical benchmark suites end-to-end on the latest OpenVax stack (`varcode 14.7.6`, `pyensembl 2.44.12`, `orfdata 0.63.7`, `datacache 1.42.1`), record ecosystem versions in `benchmarks/technical_report/results/summary_meta.json`, and regenerate all figures, the living Technical Report PDF/DOCX, and the frozen XeLaTeX Preprint Snapshot PDFs directly from the `14.7.6` outputs.
