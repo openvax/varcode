@@ -20,13 +20,19 @@ EXPECTED_COAUTHORS = [
     "Timothy J. O’Donnell",
     "Tavi Nathanson",
     "Arun Ahuja",
+    "Jeffrey Hammerbacher",
+]
+
+EXPECTED_ACKNOWLEDGEMENTS = [
     "Julia Kodysh",
     "B. Arman Aksoy",
     "Joshua Kravitz",
     "Lee-kai Wang",
     "Eliza Chang",
     "Jacqueline Buros Novik",
-    "Jeffrey Hammerbacher",
+    "Tuomas Tikkanen",
+    "Ye Chang",
+    "Georges Bedran",
 ]
 
 
@@ -35,8 +41,12 @@ def test_technical_report_markdown_structure():
     text = REPORT_MD.read_text(encoding="utf-8")
     assert "<!-- PART: SUPPLEMENT -->" in text
     assert "<!-- PART: APPENDICES -->" in text
+    byline = text.splitlines()[4]
     for author in EXPECTED_COAUTHORS:
-        assert author in text, f"Missing co-author in technical report: {author}"
+        assert author in byline, f"Missing co-author in technical report byline: {author}"
+    for person in EXPECTED_ACKNOWLEDGEMENTS:
+        assert person not in byline, f"Smaller contributor should be in Acknowledgements, not byline: {person}"
+        assert person in text, f"Missing acknowledged contributor in technical report: {person}"
     # No unrendered raw LaTeX display math in MkDocs / ReportLab Markdown
     assert "$$" not in text
     assert "\\mathcal{" not in text
@@ -64,8 +74,12 @@ def test_preprint_snapshot_decoupled_and_complete():
     manuscript = (PREPRINT_DIR / "manuscript.md").read_text(encoding="utf-8")
     assert "<!-- PART: SUPPLEMENT -->" in manuscript
     assert "<!-- PART: APPENDICES -->" not in manuscript
+    byline = manuscript.splitlines()[4]
     for author in EXPECTED_COAUTHORS:
-        assert author in manuscript, f"Missing co-author in preprint: {author}"
+        assert author in byline, f"Missing co-author in preprint byline: {author}"
+    for person in EXPECTED_ACKNOWLEDGEMENTS:
+        assert person not in byline, f"Smaller contributor should be in Acknowledgements, not byline: {person}"
+        assert person in manuscript, f"Missing acknowledged contributor in preprint: {person}"
 
     figs = re.findall(r"\((figures/[^)]+\.pdf)\)", manuscript)
     assert len(figs) == 6
