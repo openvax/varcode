@@ -203,6 +203,25 @@ class RecordMetadataDict(dict):
             )
         return first
 
+    def indexed_records(self, positions: Mapping[int, int]) -> list[tuple[Any, dict]]:
+        """Encode identity by collection position, retaining filtered-out keys by value."""
+        return [
+            (positions.get(id(variant), variant), meta)
+            for variant, meta in self._by_id.values()
+        ]
+
+    @classmethod
+    def from_indexed_records(cls, records, variants) -> Self:
+        """Bind serialized positions to the actual variants before sorting."""
+        result = cls()
+        for key, meta in records:
+            if isinstance(key, int):
+                if not 0 <= key < len(variants):
+                    raise ValueError(f"Invalid metadata record position {key}")
+                key = variants[key]
+            result.add_record(key, meta)
+        return result
+
     def add_record(self, variant: Any, meta: dict[str, Any]) -> None:
         self._by_id[id(variant)] = (variant, meta)
         self._by_value.setdefault(variant, []).append(meta)
@@ -283,6 +302,15 @@ class VariantCollection(Collection[Variant]):
         """
         if source_to_metadata_dict is None:
             source_to_metadata_dict = {}
+        # Ordinary and legacy sources are mappings. Only duplicate-preserving
+        # sources use a list of records, since a dict collapses equal keys.
+        if any(isinstance(m, list) for m in source_to_metadata_dict.values()):
+            variants = list(variants)
+            source_to_metadata_dict = {
+                source: RecordMetadataDict.from_indexed_records(m, variants)
+                if isinstance(m, list) else m
+                for source, m in source_to_metadata_dict.items()
+            }
         self.source_to_metadata_dict = source_to_metadata_dict
         self.spanning_deletion_records: tuple[SpanningDeletionRecord, ...] = tuple(
             spanning_deletion_records or ())
@@ -320,12 +348,19 @@ class VariantCollection(Collection[Variant]):
         Since Collection.to_dict() returns a state dictionary with an
         'elements' field we have to rename it to 'variants'.
         """
+        metadata = self.source_to_metadata_dict
+        if any(isinstance(m, RecordMetadataDict) for m in metadata.values()):
+            positions = {id(v): i for i, v in enumerate(self.variants)}
+            metadata = {
+                source: m.indexed_records(positions) if isinstance(m, RecordMetadataDict) else m
+                for source, m in metadata.items()
+            }
         result = dict(
             variants=self.variants,
             distinct=self.distinct,
             sort_key=self.sort_key,
             sources=self.sources,
-            source_to_metadata_dict=self.source_to_metadata_dict)
+            source_to_metadata_dict=metadata)
         if self.spanning_deletion_records:
             result["spanning_deletion_records"] = self.spanning_deletion_records
         return result
@@ -339,9 +374,14 @@ class VariantCollection(Collection[Variant]):
         leaves that dictionary as-is, which may result in extraneous entries
         or missing entries.
         """
-        kwargs = self.to_dict()
-        kwargs["variants"] = new_elements
-        return self.from_dict(kwargs)
+        # Reuse the live mapping. Serialized positions refer to the old order.
+        return type(self)(
+            variants=new_elements,
+            distinct=self.distinct,
+            sort_key=self.sort_key,
+            sources=self.sources,
+            source_to_metadata_dict=self.source_to_metadata_dict,
+            spanning_deletion_records=self.spanning_deletion_records)
 
     def effects(
             self, raise_on_error: bool | None = None,

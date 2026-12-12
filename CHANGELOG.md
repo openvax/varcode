@@ -1,5 +1,9 @@
 # Change Log
 
+## v14.7.9
+
+- Preserve each repeated variant's ID and genotype across JSON, pickle and deep copy, including filtered and reordered collections (#861, #862).
+
 ## v14.7.8
 
 - Keep the first VCF record's metadata with its original coordinates during deduplication. Warn when discarded records have conflicting metadata. Use `distinct=False` to retain all records (#864).
