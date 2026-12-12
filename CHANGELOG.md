@@ -1,5 +1,9 @@
 # Change Log
 
+## v14.7.8
+
+- Keep the first VCF record's metadata with its original coordinates during deduplication. Warn when discarded records have conflicting metadata. Use `distinct=False` to retain all records (#864).
+
 ## v14.7.7
 
 - Exempt `cpu_cap()` in CI inside `test.sh` (unlocking full runner vCPUs while keeping local machine reserves intact) and collect `--cov` + Coveralls strictly on Python 3.14 (PEP 669 `sys.monitoring`).

@@ -343,7 +343,8 @@ def load_vcf(
         Set to None to not to sort the variants.
 
     distinct : bool, default True
-        Don't keep repeated variants
+        Keep the first occurrence and its metadata when variants compare equal.
+        Conflicting metadata triggers a warning. Use False to retain every record.
 
     normalize_contig_names : bool, default True
         By default contig names will be normalized by converting integers
@@ -664,7 +665,6 @@ class _VCFVariantCollector:
         "structural_variant_genome",
         "parse_structural_variants",
         "variants",
-        "metadata",
         "record_metadata",
         "pending_spanning_deletions",
         "n_filtered_records",
@@ -695,7 +695,6 @@ class _VCFVariantCollector:
         self.structural_variant_genome = variant_kwargs.get("genome")
         self.parse_structural_variants = parse_structural_variants
         self.variants: list[Variant] = []
-        self.metadata: dict[Variant, dict] = {}
         self.record_metadata: list[tuple[Variant, dict]] = []
         self.pending_spanning_deletions: list[dict] = []
         # Split skip counters so warnings name actionable causes (#264).
@@ -808,7 +807,6 @@ class _VCFVariantCollector:
                 'alt_allele_index': alt_num,
                 'vcf_alt_alleles': alt_alleles,
             }
-            self.metadata[variant] = record_meta
             self.record_metadata.append((variant, record_meta))
             if self.max_variants is not None and len(self.variants) >= self.max_variants:
                 return True
@@ -922,11 +920,7 @@ def dataframes_to_variant_collection(
             break
 
     distinct = variant_collection_kwargs.get("distinct", True)
-    metadata = (
-        RecordMetadataDict(collector.record_metadata)
-        if not distinct and len(collector.record_metadata) > len(collector.metadata)
-        else collector.metadata
-    )
+    metadata = RecordMetadataDict.from_records(collector.record_metadata, distinct=distinct)
     spanning_deletion_records = _resolve_spanning_deletion_records(
         collector.pending_spanning_deletions, collector.variants, metadata)
     collector.emit_warnings(warn_on_filtered=warn_on_filtered)
