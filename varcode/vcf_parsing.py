@@ -97,7 +97,7 @@ _STRUCT_FIELD_RE = re.compile(
     (?P<key>     \w+         )           # field name
     \s* = \s*
     (?:
-        " (?P<quoted> [^"]* ) "          # quoted value — commas allowed inside
+        " (?P<quoted> (?: [^"\\] | \\. )* ) "  # escaped quotes stay inside the value
       |
           (?P<plain>  [^,]* )            # bare value — terminated by comma / end
     )
@@ -124,20 +124,14 @@ def split_struct_fields(body: str) -> "OrderedDict[str, str]":
             ("Description", "dbSNP, build 129"),  # comma preserved
         ])
 
-    Limitations (matched against PyVCF3 for behavioural compatibility):
-
-    - Backslash-escaped quotes inside the quoted form are *not* honored;
-      the regex is ``[^"]*``, same as PyVCF3's. Real-world VCFs don't
-      embed quotes in Description fields.
-    - VCF 4.3 §1.2's percent-encoding for special characters
-      (``%22`` / ``%2C`` / ``%3B`` / ``%3D``) is *not* decoded. PyVCF3
-      doesn't decode either; if/when we want spec-compliant decoding,
-      it's a small post-processing step on the captured value.
+    Decode escaped quotes and backslashes in quoted values. Percent
+    escapes remain encoded, matching PyVCF3.
     """
     fields: "OrderedDict[str, str]" = OrderedDict()
     for m in _STRUCT_FIELD_RE.finditer(body):
         fields[m["key"]] = (
-            m["quoted"] if m["quoted"] is not None else m["plain"].strip())
+            re.sub(r'\\(["\\])', r'\1', m["quoted"])
+            if m["quoted"] is not None else m["plain"].strip())
     return fields
 
 

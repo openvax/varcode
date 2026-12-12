@@ -1,5 +1,11 @@
 # Change Log
 
+## v14.7.11
+
+- Preserve sample barcodes as text and retain both distinct non-reference tumor alleles when reading MAF (#866, #867).
+- Keep repeated VCF rows separate on export after loading with distinct=False, including multi-allelic groups (#863).
+- Decode quoted VCF header escapes without interpreting description text as field declarations (#868).
+
 ## v14.7.10
 
 - Keep tumor and matched-normal barcodes and optional counts with each MAF row when loading with `distinct=False`. Deduplication keeps the first row and warns on conflicts (#865).
