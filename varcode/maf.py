@@ -54,6 +54,14 @@ MAF_COLUMN_NAMES = [
 ]
 
 
+# pandas.read_csv's default missing tokens for non-barcode fields. pandas
+# only offers a global keep_default_na switch, so supply them per column.
+_MAF_NA_VALUES = [
+    "", "#N/A", "#N/A N/A", "#NA", "-1.#IND", "-1.#QNAN", "-NaN", "-nan",
+    "1.#IND", "1.#QNAN", "<NA>", "N/A", "NA", "NULL", "NaN", "None", "n/a", "nan", "null",
+]
+
+
 # MAF columns kept as each variant's metadata.
 _METADATA_COLUMNS = (
     'Hugo_Symbol', 'Center', 'Strand', 'Variant_Classification', 'Variant_Type',
@@ -111,7 +119,7 @@ def load_maf_dataframe(
         low_memory=False,
         dtype=barcodes,
         keep_default_na=False,
-        na_values=[""],
+        na_values={name: [""] if name in barcodes else _MAF_NA_VALUES for name in header.columns},
         nrows=nrows,
         encoding=encoding)
 
