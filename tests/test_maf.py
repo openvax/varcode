@@ -194,6 +194,35 @@ def test_grch37_chrm_rows_keep_their_name_and_fail_annotation(tmp_path, build, c
         hg19_mt.effects()
 
 
+def test_shared_maf_variant_keeps_each_samples_barcodes_and_counts(tmp_path):
+    from varcode import VariantCollection
+    from varcode.maf import MAF_COLUMN_NAMES
+
+    rows = []
+    for position, sample, count in [("200", "3", "7"), ("100", "1", "12"), ("100", "2", "34")]:
+        row = _maf_row("GRCh38", "chr7", position, "A", "T")
+        row[MAF_COLUMN_NAMES.index("Tumor_Sample_Barcode")] = "T" + sample
+        row[MAF_COLUMN_NAMES.index("Matched_Norm_Sample_Barcode")] = "N" + sample
+        rows.append(row + [count])
+    maf = _write_maf(tmp_path / "multi.maf", MAF_COLUMN_NAMES + ["t_alt_count"], rows)
+
+    def records(collection):
+        return [
+            (v.start, collection.metadata[v]["Tumor_Sample_Barcode"],
+             collection.metadata[v]["Matched_Norm_Sample_Barcode"],
+             collection.metadata[v]["t_alt_count"])
+            for v in collection
+        ]
+
+    calls = load_maf(maf, optional_cols=["t_alt_count"], distinct=False)
+    expected = [(100, "T1", "N1", 12), (100, "T2", "N2", 34), (200, "T3", "N3", 7)]
+    assert records(calls) == expected
+    assert records(VariantCollection.from_json(calls.to_json())) == expected
+    with pytest.warns(UserWarning, match="distinct=False"):
+        deduplicated = load_maf(maf, optional_cols=["t_alt_count"])
+    assert records(deduplicated) == [expected[0], expected[2]]
+
+
 def test_empty_cells_are_none_and_the_collection_round_trips_through_json(tmp_path):
     # pandas reads an empty cell as NaN, which JSON can't hold (#704). GDC MAFs
     # leave dbSNP_Val_Status empty; some writers leave Tumor_Seq_Allele1 empty.

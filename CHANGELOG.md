@@ -1,5 +1,9 @@
 # Change Log
 
+## v14.7.10
+
+- Keep tumor and matched-normal barcodes and optional counts with each MAF row when loading with `distinct=False`. Deduplication keeps the first row and warns on conflicts (#865).
+
 ## v14.7.9
 
 - Preserve each repeated variant's ID and genotype across JSON, pickle and deep copy, including filtered and reordered collections (#861, #862).
