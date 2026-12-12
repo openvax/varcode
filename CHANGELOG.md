@@ -1,5 +1,12 @@
 # Change Log
 
+## v14.7.12
+
+- Speed up `variant.effects()` (~4.2x faster steady-state across GRCh38 Ensembl 115 somatic variants, 0 diffs) (#860):
+  - Add a guarded deep-intronic fast path and precomputed exon cDNA offsets in `DNAEffectAnnotator._try_dna_fast_path`, bypassing full layout realization for variants strictly outside splice windows while preserving `mutant_protein_sequence` and `ReferenceMismatchError` validation.
+  - Replace per-base `piece.origins()` expansion in `transcript_layout._assemble_product` with segment-level coordinate emission and start-codon offset lookup.
+  - Precompute exon cDNA offset tables from monotonic `exon_intervals` in `genome_sequence.plus_strand_slice` (avoiding repeated `Transcript.spliced_offset` / `exons` lookups) and add a bounded identity-keyed per-genome cache to transcript-cDNA `reference_range` lookups.
+
 ## v14.7.11
 
 - Preserve sample barcodes as text and retain both distinct non-reference tumor alleles when reading MAF (#866, #867).

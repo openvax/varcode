@@ -41,6 +41,7 @@ from .effects.classify import classify_from_protein_diff
 from .effects.codon_tables import STANDARD, codon_table_for_transcript
 from .effects.effect_classes import (
     IncompleteTranscript,
+    Intronic,
     NoncodingTranscript,
     Silent,
 )
@@ -51,6 +52,7 @@ from .effects.transcript_helpers import (
     is_coding_eligible,
 )
 from .errors import ReferenceMismatchError
+from .genome_sequence import reference_range
 from .mutant_transcript import MutantTranscript
 from .nucleotides import reverse_complement
 from .splice_graph import variant_has_ml_splice_info
@@ -631,34 +633,43 @@ def _flatten_to_candidates(effect: Any, transcript: Any) -> Tuple[EffectCandidat
 
 
 _TRANSCRIPT_FAST_PATH_CACHE: WeakKeyDictionary[
-    Any, Optional[Tuple[str, Tuple[Tuple[int, int], ...], int, str, str]]
+    Any, Optional[Tuple[str, Tuple[Tuple[int, int, int], ...], int, int, int, str, str]]
 ] = WeakKeyDictionary()
 _STANDARD_FORWARD = STANDARD.forward_table
 _STANDARD_STOPS = STANDARD.stop_codons
 _ACGT = frozenset("ACGT")
+_INTRONIC_SPLICE_MARGIN_BP = 7
 
 
 def _transcript_fast_path_info(
     transcript: Any,
-) -> Optional[Tuple[str, Tuple[Tuple[int, int], ...], int, str, str]]:
-    """Cached per-transcript safety check for the interior coding fast-path."""
+) -> Optional[Tuple[str, Tuple[Tuple[int, int, int], ...], int, int, int, str, str]]:
+    """Cached per-transcript geometry & sequence for the guarded DNA fast-path."""
     try:
         return _TRANSCRIPT_FAST_PATH_CACHE[transcript]
     except (KeyError, TypeError):
         pass
 
-    result: Optional[Tuple[str, Tuple[Tuple[int, int], ...], int, str, str]] = None
+    result: Optional[
+        Tuple[str, Tuple[Tuple[int, int, int], ...], int, int, int, str, str]
+    ] = None
     strand = "-" if transcript.on_backward_strand else "+"
-    exons = transcript.exons
-    wraps_origin = any(ex.start > ex.end for ex in exons)
-    if not wraps_origin and len(exons) > 1:
+    raw_intervals = getattr(transcript, "exon_intervals", None)
+    if raw_intervals:
+        raw_bounds = tuple((int(lo), int(hi)) for lo, hi in raw_intervals)
+    else:
+        raw_bounds = tuple((int(ex.start), int(ex.end)) for ex in transcript.exons)
+    wraps_origin = not raw_bounds or any(lo > hi for lo, hi in raw_bounds)
+    if not wraps_origin and len(raw_bounds) > 1:
         if strand == "+":
             wraps_origin = any(
-                exons[i + 1].start < exons[i].start for i in range(len(exons) - 1)
+                raw_bounds[i + 1][0] <= raw_bounds[i][1]
+                for i in range(len(raw_bounds) - 1)
             )
         else:
             wraps_origin = any(
-                exons[i + 1].end > exons[i].end for i in range(len(exons) - 1)
+                raw_bounds[i + 1][1] >= raw_bounds[i][0]
+                for i in range(len(raw_bounds) - 1)
             )
     if (
         not wraps_origin
@@ -672,8 +683,23 @@ def _transcript_fast_path_info(
             if raw_protein is not None:
                 ref_protein = str(raw_protein)
                 if "X" not in ref_protein:
-                    exon_bounds = tuple((int(ex.start), int(ex.end)) for ex in exons)
-                    result = (strand, exon_bounds, cds_start, seq, ref_protein)
+                    exon_spans_list = []
+                    cdna_off = 0
+                    for lo, hi in raw_bounds:
+                        exon_spans_list.append((lo, hi, cdna_off))
+                        cdna_off += hi - lo + 1
+                    if cdna_off == len(seq):
+                        tx_min = min(raw_bounds[0][0], raw_bounds[-1][0])
+                        tx_max = max(raw_bounds[0][1], raw_bounds[-1][1])
+                        result = (
+                            strand,
+                            tuple(exon_spans_list),
+                            tx_min,
+                            tx_max,
+                            cds_start,
+                            seq,
+                            ref_protein,
+                        )
 
     try:
         _TRANSCRIPT_FAST_PATH_CACHE[transcript] = result
@@ -734,15 +760,27 @@ def _try_dna_fast_path(
 
     ref = getattr(variant, "trimmed_ref", "")
     alt = getattr(variant, "trimmed_alt", "")
+    if not ref and not alt:
+        return None
     if len(ref) >= _FAST_PATH_MAX_ALLELE_BP or len(alt) >= _FAST_PATH_MAX_ALLELE_BP:
         return None
     if alt and not (_ACGT.issuperset(alt.upper())):
+        return None
+    if getattr(variant, "contig", None) != getattr(transcript, "contig", None):
         return None
 
     info = _transcript_fast_path_info(transcript)
     if info is None:
         return None
-    strand, exon_bounds, cds_start, seq, ref_protein = info
+    (
+        strand,
+        exon_spans,
+        tx_min,
+        tx_max,
+        cds_start,
+        seq,
+        ref_protein,
+    ) = info
 
     v_start = variant.trimmed_base1_start
     v_end = variant.trimmed_base1_end
@@ -750,10 +788,11 @@ def _try_dna_fast_path(
     orig_end = variant.end
     g_start = min(v_start, orig_start)
     g_end = max(v_end, orig_end)
-    last_idx = len(exon_bounds) - 1
+    last_idx = len(exon_spans) - 1
 
-    hit_exon = False
-    for idx, (ex_start, ex_end) in enumerate(exon_bounds):
+    matched_exon: Optional[Tuple[int, int, int]] = None
+    near_any_exon = False
+    for idx, (ex_start, ex_end, cdna_off) in enumerate(exon_spans):
         if ex_start <= g_start and g_end <= ex_end:
             if strand == "+":
                 if idx > 0 and g_start <= ex_start + (1 if not ref else 0):
@@ -765,19 +804,32 @@ def _try_dna_fast_path(
                     return None
                 if idx < last_idx and g_start <= ex_start + (3 if not ref else 2):
                     return None
-            hit_exon = True
+            matched_exon = (ex_start, ex_end, cdna_off)
             break
-    if not hit_exon:
-        return None
+        if g_end >= ex_start - _INTRONIC_SPLICE_MARGIN_BP and g_start <= ex_end + _INTRONIC_SPLICE_MARGIN_BP:
+            near_any_exon = True
 
+    if matched_exon is None:
+        if near_any_exon or g_start < tx_min or g_end > tx_max:
+            return None
+        if ref:
+            genome = getattr(variant, "genome", None)
+            if genome is not None:
+                observed = reference_range(genome, variant.contig, v_start, v_end)
+                if observed and observed.upper() != ref.upper():
+                    return None
+        effect = Intronic(variant, transcript, nearest_exon=None, distance_to_exon=0)
+        effect.mutant_protein_sequence = ref_protein
+        return _wrap_simple_dna_effect(effect, variant)
+
+    ex_start, ex_end, ex_cdna_off = matched_exon
     orig_ref = getattr(variant, "ref", "")
     if orig_ref:
-        try:
-            orig_cdna_start = transcript.spliced_offset(
-                orig_end if strand == "-" else orig_start
-            )
-        except (KeyError, ValueError):
-            return None
+        orig_cdna_start = (
+            ex_cdna_off + (ex_end - orig_end)
+            if strand == "-"
+            else ex_cdna_off + (orig_start - ex_start)
+        )
         orig_cdna_ref = (
             reverse_complement(orig_ref).upper() if strand == "-" else orig_ref.upper()
         )
@@ -793,16 +845,21 @@ def _try_dna_fast_path(
                 genome_end=orig_end,
             )
 
-    try:
-        if not ref:
-            anchor_off = transcript.spliced_offset(v_start)
-            cdna_start = anchor_off + 1 if strand == "+" else anchor_off
-            cdna_end = cdna_start
-        else:
-            cdna_start = transcript.spliced_offset(v_end if strand == "-" else v_start)
-            cdna_end = cdna_start + len(ref)
-    except (KeyError, ValueError):
-        return None
+    if not ref:
+        anchor_off = (
+            ex_cdna_off + (ex_end - v_start)
+            if strand == "-"
+            else ex_cdna_off + (v_start - ex_start)
+        )
+        cdna_start = anchor_off + 1 if strand == "+" else anchor_off
+        cdna_end = cdna_start
+    else:
+        cdna_start = (
+            ex_cdna_off + (ex_end - v_end)
+            if strand == "-"
+            else ex_cdna_off + (v_start - ex_start)
+        )
+        cdna_end = cdna_start + len(ref)
 
     cds_edit_start = cdna_start - cds_start
     cds_edit_end = cdna_end - cds_start
