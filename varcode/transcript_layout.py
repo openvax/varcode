@@ -229,13 +229,58 @@ def _assemble_product(transcript, layout, intervals, junctions, evidence):
     """Assemble and translate one selected path without losing base origins."""
     pieces = tuple(layout.slice(start, end) for start, end in intervals)
     cdna = "".join(piece.materialize() for piece in pieces)
-    origins = tuple(
-        (contig, layout.genomic(contig, position), kind)
-        for piece in pieces for contig, position, kind in piece.origins())
     target = _start_codon_first_position(transcript)
-    start = next((i for i, (contig, position, kind) in enumerate(origins)
-                  if contig == transcript.contig and position == target
-                  and kind != "inverted"), None) if target is not None else None
+    tx_contig = transcript.contig
+    circular_contigs = layout.circular_contigs
+    start = None
+    genomic_positions = []
+    inserted_offsets = []
+    offset = 0
+    for piece in pieces:
+        for segment in piece.segments:
+            seg_len = segment.length
+            seg_start = segment.start
+            seg_end = segment.end
+            if seg_start is None or seg_end is None:
+                genomic_positions.extend([None] * seg_len)
+            else:
+                seg_contig = segment.contig
+                circular_len = (
+                    circular_contigs.get(seg_contig) if circular_contigs else None
+                )
+                if circular_len is None:
+                    if segment.strand == "+":
+                        if (start is None and target is not None
+                                and seg_contig == tx_contig
+                                and segment.origin_kind != "inverted"
+                                and seg_start <= target <= seg_end):
+                            start = offset + (target - seg_start)
+                        genomic_positions.extend(range(seg_start, seg_end + 1))
+                    else:
+                        if (start is None and target is not None
+                                and seg_contig == tx_contig
+                                and segment.origin_kind != "inverted"
+                                and seg_start <= target <= seg_end):
+                            start = offset + (seg_end - target)
+                        genomic_positions.extend(range(seg_end, seg_start - 1, -1))
+                else:
+                    raw_positions = (
+                        range(seg_start, seg_end + 1)
+                        if segment.strand == "+"
+                        else range(seg_end, seg_start - 1, -1)
+                    )
+                    wrapped = [((pos - 1) % circular_len) + 1 for pos in raw_positions]
+                    if (start is None and target is not None
+                            and seg_contig == tx_contig
+                            and segment.origin_kind != "inverted"):
+                        for idx, pos in enumerate(wrapped):
+                            if pos == target:
+                                start = offset + idx
+                                break
+                    genomic_positions.extend(wrapped)
+            if segment.origin_kind == "inserted":
+                inserted_offsets.extend(range(offset, offset + seg_len))
+            offset += seg_len
     protein, start_present, start_codon, completeness = _translate_from_start(
         transcript, cdna, start, pieces)
     return RealizedTranscriptProduct(
@@ -249,11 +294,10 @@ def _assemble_product(transcript, layout, intervals, junctions, evidence):
             "protein_completeness": completeness.value,
             "start_codon": start_codon,
             "start_codon_offset": start,
-            "genomic_positions": tuple(position for _, position, _ in origins),
+            "genomic_positions": tuple(genomic_positions),
             # None alone cannot distinguish a known insertion from unmapped
             # external RNA. Discovery consumes this explicit distinction.
-            "inserted_base_offsets": tuple(i for i, (_, _, kind) in enumerate(origins)
-                                            if kind == "inserted"),
+            "inserted_base_offsets": tuple(inserted_offsets),
         })
 
 

@@ -40,12 +40,97 @@ module-level functions for ad-hoc use.
 Tracked in openvax/varcode#372 and #488.
 """
 
+from bisect import bisect_right
+from collections import OrderedDict
 import logging
 from typing import Any, Optional
+import weakref
 
 from .nucleotides import reverse_complement
 
 logger = logging.getLogger(__name__)
+
+# Bounded identity-keyed caches (keyed by id() + weakref so distinct equal
+# Genome instances or monkeypatched methods never collide or leak).
+_REFERENCE_RANGE_CACHE_MAXSIZE = 4096
+_REFERENCE_RANGE_CACHE: dict[int, tuple[Any, Any, OrderedDict]] = {}
+_EXON_OFFSET_TABLE_CACHE: weakref.WeakKeyDictionary[Any, Any] = weakref.WeakKeyDictionary()
+
+
+def _get_genome_range_cache(genome: Any) -> Optional[OrderedDict]:
+    """Return a bounded per-genome-instance cache, or ``None`` if uncacheable."""
+    lookup_fn = getattr(genome, "transcripts_at_locus", None)
+    genome_id = id(genome)
+    entry = _REFERENCE_RANGE_CACHE.get(genome_id)
+    if entry is not None:
+        ref, cached_lookup, cache = entry
+        if ref() is genome and cached_lookup == lookup_fn:
+            return cache
+    try:
+        ref = weakref.ref(genome)
+    except TypeError:
+        return None
+    cache: OrderedDict = OrderedDict()
+    _REFERENCE_RANGE_CACHE[genome_id] = (ref, lookup_fn, cache)
+    weakref.finalize(genome, _evict_genome_range_cache, genome_id, ref)
+    return cache
+
+
+def _evict_genome_range_cache(genome_id: int, ref: Any) -> None:
+    entry = _REFERENCE_RANGE_CACHE.get(genome_id)
+    if entry is not None and entry[0] is ref:
+        _REFERENCE_RANGE_CACHE.pop(genome_id, None)
+
+
+def _exon_offset_table(transcript: Any):
+    """Return ``(sorted_spans, starts)`` for strictly non-abutting monotonic exons."""
+    raw = getattr(transcript, "exon_intervals", None)
+    if not raw:
+        return None
+    strand = getattr(transcript, "strand", None)
+    if strand not in ("+", "-"):
+        return None
+    try:
+        cached = _EXON_OFFSET_TABLE_CACHE.get(transcript)
+    except TypeError:
+        cached = None
+    if cached is not None and cached[0] is raw and cached[1] == strand:
+        return cached[2]
+
+    spans = []
+    cdna_offset = 0
+    prev_start = None
+    prev_end = None
+    table = None
+    for interval in raw:
+        try:
+            lo, hi = interval
+        except (TypeError, ValueError):
+            return None
+        if not isinstance(lo, int) or not isinstance(hi, int) or hi < lo:
+            return None
+        if prev_start is not None and prev_end is not None:
+            if strand == "+":
+                if lo <= prev_end + 1:
+                    break
+            elif hi >= prev_start - 1:
+                break
+        spans.append((lo, hi, cdna_offset))
+        cdna_offset += hi - lo + 1
+        prev_start = lo
+        prev_end = hi
+    else:
+        if strand == "-":
+            spans.reverse()
+        sorted_spans = tuple(spans)
+        starts = tuple(span[0] for span in sorted_spans)
+        table = (sorted_spans, starts)
+
+    try:
+        _EXON_OFFSET_TABLE_CACHE[transcript] = (raw, strand, table)
+    except TypeError:
+        pass
+    return table
 
 
 # --------------------------------------------------------------------
@@ -113,24 +198,35 @@ def reference_range(genome: Any, contig: str, start: int, end: int) -> str:
         if from_fasta and len(from_fasta) == end - start + 1:
             return from_fasta
 
+    cache = _get_genome_range_cache(genome)
+    cache_key = (contig, start, end)
+    if cache is not None and cache_key in cache:
+        cache.move_to_end(cache_key)
+        return cache[cache_key]
+
     # One locus query serves both the single-transcript span and the
     # per-position fallback: a transcript covering any position inside
     # the range necessarily overlaps the range itself.
     transcripts = _transcripts_at(genome, contig, start, end)
     span = _range_from_transcripts(transcripts, start, end)
-    if span is not None:
-        return span
-    span = _range_from_exon_slices(transcripts, contig, start, end)
-    if span is not None:
-        return span
+    if span is None:
+        span = _range_from_exon_slices(transcripts, contig, start, end)
+    if span is None:
+        bases = []
+        for pos in range(start, end + 1):
+            base = _base_from_transcripts(transcripts, contig, pos)
+            if not base:
+                span = ""
+                break
+            bases.append(base)
+        else:
+            span = "".join(bases)
 
-    bases = []
-    for pos in range(start, end + 1):
-        base = _base_from_transcripts(transcripts, contig, pos)
-        if not base:
-            return ""
-        bases.append(base)
-    return "".join(bases)
+    if cache is not None:
+        cache[cache_key] = span
+        if len(cache) > _REFERENCE_RANGE_CACHE_MAXSIZE:
+            cache.popitem(last=False)
+    return span
 
 
 def _range_from_exon_slices(transcripts, contig, start, end):
@@ -294,14 +390,33 @@ def plus_strand_slice(transcript: Any, start: int, end: int) -> str:
         ``-`` strand), or ``""`` when ``[start, end]`` is not contiguously
         covered by one exon of ``transcript``.
     """
-    try:
-        start_offset = transcript.spliced_offset(start)
-        end_offset = transcript.spliced_offset(end)
-    except (ValueError, KeyError):
+    if end < start:
         return ""
-    lo, hi = sorted((start_offset, end_offset))
-    if hi - lo != end - start:
-        return ""
+    table = _exon_offset_table(transcript)
+    if table is not None:
+        sorted_spans, starts = table
+        idx = bisect_right(starts, start) - 1
+        if idx < 0:
+            return ""
+        ex_start, ex_end, cdna_offset = sorted_spans[idx]
+        if end > ex_end:
+            return ""
+        strand = transcript.strand
+        if strand == "+":
+            lo = cdna_offset + (start - ex_start)
+            hi = cdna_offset + (end - ex_start)
+        else:
+            lo = cdna_offset + (ex_end - end)
+            hi = cdna_offset + (ex_end - start)
+    else:
+        try:
+            start_offset = transcript.spliced_offset(start)
+            end_offset = transcript.spliced_offset(end)
+        except (ValueError, KeyError):
+            return ""
+        lo, hi = sorted((start_offset, end_offset))
+        if hi - lo != end - start:
+            return ""
     seq = transcript.sequence
     if seq is None:
         return ""

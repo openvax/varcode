@@ -752,3 +752,59 @@ def test_uniform_mutation_effect_candidate_api_and_outcomes_roundtrip():
         RNAEvidence([make_rna_outcome(observed, source="isovar", read_count=4)]),
     )
     assert any(c.evidence.get("rna_observation") for c in refined_coll[0].candidates)
+
+
+def test_dna_deep_intronic_fast_path_parity_and_boundaries(monkeypatch):
+    """Deep-intronic variants bypass full layout realization while keeping exact parity."""
+    from varcode.effects.effect_classes import Intronic
+    from varcode.transcript_model import TranscriptModelEffectAnnotator
+
+    met = GENOME.transcript_by_id("ENST00000397752")   # + strand
+    tp53 = GENOME.transcript_by_id("ENST00000269305")  # - strand
+    met_pos = met.exons[13].end + 400
+    tp53_pos = tp53.exons[2].start - 400
+
+    v_met = Variant(met.contig, met_pos, "A", "G", genome=GENOME)
+    v_tp53 = Variant(tp53.contig, tp53_pos, "C", "T", genome=GENOME)
+
+    tm_met = v_met.effect_on_transcript(met, annotator="transcript_model")
+    tm_tp53 = v_tp53.effect_on_transcript(tp53, annotator="transcript_model")
+
+    full_calls = []
+    orig_full = TranscriptModelEffectAnnotator.annotate_on_transcript
+
+    def spy_full(self, variant, transcript):
+        full_calls.append((variant, transcript.id))
+        return orig_full(self, variant, transcript)
+
+    monkeypatch.setattr(TranscriptModelEffectAnnotator, "annotate_on_transcript", spy_full)
+
+    u_met = v_met.effect_on_transcript(met, annotator="dna")
+    u_tp53 = v_tp53.effect_on_transcript(tp53, annotator="dna")
+
+    assert full_calls == []
+    for u_eff, tm_eff in ((u_met, tm_met), (u_tp53, tm_tp53)):
+        assert isinstance(u_eff, Intronic)
+        assert type(u_eff) is type(tm_eff)
+        assert u_eff.short_description == tm_eff.short_description
+        assert u_eff.mutant_protein_sequence == tm_eff.mutant_protein_sequence
+        assert len(u_eff.candidates) == 1
+
+    # Donor +1 intronic variant must still fall through to full splice modeling.
+    donor_pos = met.exons[13].end + 1
+    v_donor = Variant(met.contig, donor_pos, "G", "A", genome=GENOME)
+    u_donor = v_donor.effect_on_transcript(met, annotator="dna")
+    assert len(full_calls) == 1
+    assert not isinstance(u_donor, Intronic)
+
+    # Deep-intronic variant overlapping a mismatched reference base still raises ReferenceMismatchError.
+    monkeypatch.setattr(
+        "varcode.dna_annotator.reference_range",
+        lambda genome, contig, start, end: "T" * (end - start + 1),
+    )
+    monkeypatch.setattr(
+        "varcode.transcript_model.reference_range",
+        lambda genome, contig, start, end: "T" * (end - start + 1),
+    )
+    with pytest.raises(ReferenceMismatchError):
+        v_met.effect_on_transcript(met, annotator="dna")
