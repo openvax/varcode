@@ -165,9 +165,9 @@ def _combine_spanning_deletion_records(
 
 
 class RecordMetadataDict(dict):
-    """Per-source variant metadata dict preserving distinct duplicate VCF records (#847).
+    """Per-source variant metadata dict preserving duplicate VCF and MAF records.
 
-    When ``distinct=False`` retains repeated alleles from a VCF, each retained
+    When ``distinct=False`` retains repeated alleles from a VCF or MAF, each retained
     :class:`Variant` instance keeps its own record metadata via object identity
     lookup (``id(variant)``). Value-based lookup with a freshly constructed
     ``Variant`` succeeds when unambiguous and raises ``ValueError`` when

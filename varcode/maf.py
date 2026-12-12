@@ -23,7 +23,7 @@ from pandas import isnull
 
 from .reference import infer_genome
 from .variant import Variant, variant_ascending_position_sort_key
-from .variant_collection import VariantCollection
+from .variant_collection import RecordMetadataDict, VariantCollection
 
 if TYPE_CHECKING:
     from pyensembl import Genome as EnsemblGenome
@@ -205,7 +205,8 @@ def load_maf(
         Set to None to not to sort the variants.
 
     distinct : bool
-        Don't keep repeated variants
+        Keep the first occurrence and its metadata, warning if later rows
+        disagree. Set to False to preserve separate calls across samples.
 
     raise_on_error : bool
         Raise ``ValueError`` for a row that can't be read as a variant (an
@@ -237,8 +238,7 @@ def load_maf(
     genomes: dict[str | int | float, EnsemblGenome | Genome] = {
         build: infer_genome(_reference_name(build))[0]
         for build in maf_df.NCBI_Build.dropna().unique()}
-    variants = []
-    metadata = {}
+    records = []
     for x in maf_df.to_dict("records"):
         try:
             variant = _row_variant(x, genomes)
@@ -249,16 +249,15 @@ def load_maf(
             continue
 
         # keep metadata about the variant and its TCGA annotation
-        metadata[variant] = {
-            column: _cell(x, column) for column in _METADATA_COLUMNS}
+        metadata = {column: _cell(x, column) for column in _METADATA_COLUMNS}
         for optional_col in optional_cols:
             if optional_col in x:
-                metadata[variant][optional_col] = _cell(x, optional_col)
+                metadata[optional_col] = _cell(x, optional_col)
 
-        variants.append(variant)
+        records.append((variant, metadata))
 
     return VariantCollection(
-        variants=variants,
-        source_to_metadata_dict={path: metadata},
+        variants=(variant for variant, _ in records),
+        source_to_metadata_dict={path: RecordMetadataDict.from_records(records, distinct=distinct)},
         sort_key=sort_key,
         distinct=distinct)
