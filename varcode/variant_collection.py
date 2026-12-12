@@ -182,6 +182,27 @@ class RecordMetadataDict(dict):
         for variant, meta in records:
             self.add_record(variant, meta)
 
+    @classmethod
+    def from_records(cls, records: Sequence[tuple[Any, dict]], *, distinct: bool) -> dict:
+        """Match Collection's first-occurrence rule or retain metadata per instance."""
+        first = {}
+        conflicts = 0
+        for variant, metadata in records:
+            previous = first.setdefault(variant, metadata)
+            if previous is metadata:
+                continue
+            if not distinct:
+                return cls(records)
+            if previous != metadata:
+                conflicts += 1
+        if conflicts:
+            warnings.warn(
+                f"Kept the first record for repeated variants with conflicting metadata "
+                f"({conflicts} later records discarded). Use distinct=False to retain all records.",
+                stacklevel=3,
+            )
+        return first
+
     def add_record(self, variant: Any, meta: dict[str, Any]) -> None:
         self._by_id[id(variant)] = (variant, meta)
         self._by_value.setdefault(variant, []).append(meta)

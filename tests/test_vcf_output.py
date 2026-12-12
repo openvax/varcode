@@ -45,6 +45,40 @@ TEST_FILENAMES_MOUSE = [
 TEST_FILENAMES = TEST_FILENAMES_HUMAN + TEST_FILENAMES_MOUSE
 
 
+@pytest.mark.parametrize("reverse", [False, True])
+def test_deduplication_keeps_first_vcf_record_intact(tmp_path, reverse):
+    path = tmp_path / "padded.vcf"
+    rows = [
+        "1\t100\tfirst\tA\tC\t42\tPASS\t.\tGT\t0/1\n",
+        "1\t99\tsecond\tGA\tGC\t87\tPASS\t.\tGT\t1/1\n",
+    ]
+    if reverse:
+        rows.reverse()
+    path.write_text(
+        "##fileformat=VCFv4.3\n"
+        '##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">\n'
+        "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\n"
+        + "".join(rows)
+    )
+    with pytest.warns(UserWarning, match="distinct=False"):
+        calls = load_vcf(path, genome=81, chunk_size=1)
+    assert len(calls) == 1
+    exported = tmp_path / "out.vcf"
+    with exported.open("w") as stream:
+        variants_to_vcf(calls, calls.metadata, out=stream)
+    for collection in (calls, load_vcf(exported)):
+        variant, = collection
+        record = collection.metadata[variant]
+        assert (variant.original_start, variant.original_ref, variant.original_alt,
+                record["id"], record["qual"], record["vcf_alt_alleles"],
+                collection.genotype(variant, "S").raw_gt) == (
+            (99, "GA", "GC", "second", 87, ("GC",), "1/1") if reverse else
+            (100, "A", "C", "first", 42, ("C",), "0/1")
+        )
+    retained = load_vcf(path, genome=81, distinct=False, chunk_size=1)
+    assert {retained.metadata[v]["id"] for v in retained} == {"first", "second"}
+
+
 def _merge_metadata_naive(variants):
     return {
         k: v
