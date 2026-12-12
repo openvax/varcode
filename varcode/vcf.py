@@ -733,7 +733,7 @@ class _VCFVariantCollector:
             chrm_is_rcrs=self.variant_kwargs.get("chrm_is_rcrs", False),
         )
 
-    def add_row(self, tpl) -> bool:
+    def add_row(self, tpl, record_index: int | None = None) -> bool:
         """Process one DataFrame row from a VCF chunk; return True if `max_variants` was reached."""
         (_i, chrom, pos, id_, ref, alts, qual, raw_filter) = tpl[:8]
         flter, skipped_filter = _parse_vcf_filter(raw_filter, self.only_passing)
@@ -807,6 +807,8 @@ class _VCFVariantCollector:
                 'alt_allele_index': alt_num,
                 'vcf_alt_alleles': alt_alleles,
             }
+            if record_index is not None:
+                record_meta["vcf_record_index"] = record_index
             self.record_metadata.append((variant, record_meta))
             if self.max_variants is not None and len(self.variants) >= self.max_variants:
                 return True
@@ -905,6 +907,10 @@ def dataframes_to_variant_collection(
         variant_kwargs=variant_kwargs,
         parse_structural_variants=parse_structural_variants,
     )
+    distinct = variant_collection_kwargs.get("distinct", True)
+    # The source occurrence must survive sorting, filtering and JSON.
+    # DataFrame indexes may restart for each chunk.
+    record_index = 0
     limit_reached = max_variants == 0
     for chunk in (() if limit_reached else dataframes):
         if chunk.columns.tolist() != expected_columns:
@@ -913,13 +919,13 @@ def dataframes_to_variant_collection(
                     chunk.columns, expected_columns))
 
         for tpl in chunk.itertuples():
-            if collector.add_row(tpl):
+            if collector.add_row(tpl, None if distinct else record_index):
                 limit_reached = True
                 break
+            record_index += 1
         if limit_reached:
             break
 
-    distinct = variant_collection_kwargs.get("distinct", True)
     metadata = RecordMetadataDict.from_records(collector.record_metadata, distinct=distinct)
     spanning_deletion_records = _resolve_spanning_deletion_records(
         collector.pending_spanning_deletions, collector.variants, metadata)

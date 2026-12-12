@@ -166,3 +166,42 @@ def test_likelihoods_must_agree_with_allele_count_and_ploidy():
     v = _variant()
     with pytest.raises(ValueError, match="ALT/ploidy"):
         _export([v], {v: {"sample_info": {"s": {"GT": "0/1", "PL": [0, 1, 2, 3, 4, 5]}}}})
+
+
+@pytest.mark.parametrize("alts", ["C", "G,C"])
+@pytest.mark.parametrize("second_gt", ["0/1", "1/1"])
+def test_vcf_export_preserves_repeated_source_rows(tmp_path, alts, second_gt):
+    from varcode import VariantCollection
+
+    path = tmp_path / "repeat.vcf"
+    path.write_text(
+        '##fileformat=VCFv4.3\n'
+        '##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">\n'
+        '#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\n'
+        f'1\t100\t.\tA\t{alts}\t.\tPASS\t.\tGT\t0/1\n'
+        f'1\t100\t.\tA\t{alts}\t.\tPASS\t.\tGT\t{second_gt}\n')
+    vc = load_vcf(path, genome=81, distinct=False, chunk_size=1)
+    for calls in (vc, VariantCollection.from_json(vc.to_json())):
+        text = _export(calls, calls.metadata)
+        fields = [line.split("\t") for line in text.splitlines() if not line.startswith("#")]
+        assert [(row[4], row[-1]) for row in fields] == [(alts, "0/1"), (alts, second_gt)]
+        if alts == "G,C":
+            # Two halves from different records must not form one complete row.
+            variants = [v for v in calls if v.alt == "G"][:1] + [v for v in calls if v.alt == "C"][1:]
+            with pytest.raises(ValueError, match="incomplete source ALT list"):
+                _export(variants, calls.metadata)
+
+
+def test_escaped_header_descriptions_cannot_change_declared_types():
+    desc = r'From \"source\", Type=String, path C:\\data'
+    header = VCFHeader.from_lines([
+        f'##INFO=<ID=X,Number=1,Type=Integer,Description="{desc}">',
+        f'##FORMAT=<ID=DP,Number=1,Type=Integer,Description="{desc}">',
+    ])
+    v = _variant()
+    text = _export([v], {v: {"info": {"X": 12}, "sample_info": {"S": {"DP": 7}}}}, header=header)
+    for h in (header, VCFHeader.from_lines(text.splitlines())):
+        assert h.parse_info("X=12")["X"] == 12
+        for field in (h.info_fields["X"], h.format_fields["DP"]):
+            assert field.type == "Integer"
+            assert field.description == r'From "source", Type=String, path C:\data'

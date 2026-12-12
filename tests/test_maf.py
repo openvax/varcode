@@ -310,3 +310,38 @@ def test_an_unrecognised_build_fails_the_file_once(tmp_path):
         with pytest.raises(ValueError, match="GRCh99"):
             load_maf(maf, raise_on_error=raise_on_error)
 
+
+@pytest.mark.parametrize("lowercase", [False, True])
+def test_maf_barcodes_are_text_even_when_counts_are_numeric(tmp_path, lowercase):
+    from varcode.maf import MAF_COLUMN_NAMES
+
+    rows = []
+    for i, (tumor, normal) in enumerate([("001", "NA"), ("1", ""), ("", "NULL")]):
+        row = _maf_row("GRCh38", "1", str(100+i), "A", "T")
+        row[MAF_COLUMN_NAMES.index("Tumor_Sample_Barcode")] = tumor
+        row[MAF_COLUMN_NAMES.index("Matched_Norm_Sample_Barcode")] = normal
+        rows.append(row + ["NA" if i == 0 else "12"])
+    names = [c.lower() for c in MAF_COLUMN_NAMES] if lowercase else MAF_COLUMN_NAMES
+    path = _write_maf(tmp_path / "ids.maf", names + ["t_alt_count"], rows)
+    calls = load_maf(path, optional_cols=["t_alt_count"])
+    metadata = [calls.metadata[v] for v in calls]
+    assert [m["Tumor_Sample_Barcode"] for m in metadata] == ["001", "1", None]
+    assert [m["Matched_Norm_Sample_Barcode"] for m in metadata] == ["NA", None, "NULL"]
+    assert [m["t_alt_count"] for m in metadata] == [None, 12, 12]
+
+
+@pytest.mark.parametrize("first,second,expected", [
+    ("G", "C", ["C", "G"]), ("C", "G", ["C", "G"]),
+    ("C", "C", ["C"]), ("A", "C", ["C"]), ("C", "A", ["C"]),
+])
+def test_maf_keeps_each_distinct_nonreference_tumor_allele(tmp_path, first, second, expected):
+    from varcode.maf import MAF_COLUMN_NAMES
+
+    row = _maf_row("GRCh38", "1", "100", "A", second)
+    row[MAF_COLUMN_NAMES.index("Tumor_Seq_Allele1")] = first
+    path = _write_maf(tmp_path / "both.maf", MAF_COLUMN_NAMES, [row])
+    calls = load_maf(path, distinct=False)
+    assert sorted(v.original_alt for v in calls) == expected
+    for v in calls:
+        assert calls.metadata[v]["Tumor_Sample_Barcode"] == "T"
+        assert calls.metadata[v]["Matched_Norm_Sample_Barcode"] == "N"

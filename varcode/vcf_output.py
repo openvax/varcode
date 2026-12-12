@@ -75,7 +75,7 @@ def _records(variants, metadata):
         meta = metadata[variant]
         source_alts = tuple(meta.get("vcf_alt_alleles") or ())
         key = (variant.original_contig, variant.original_start, variant.original_ref,
-               meta.get("id"), source_alts or (variant.original_alt,))
+               meta.get("id"), source_alts or (variant.original_alt,), meta.get("vcf_record_index"))
         groups[key].append((variant, meta))
     records = []
     for key, entries in groups.items():
@@ -142,7 +142,8 @@ def variants_to_vcf(variants, variant_to_metadata, out=None, header=None):
         Filtered groups are rejected rather than changing genotype meaning.
     variant_to_metadata : dict
         Variant-to-metadata mapping, normally from a loaded VariantCollection.
-        ``load_vcf`` retains source ALT order in ``vcf_alt_alleles``.
+        Source ALT order is stored in vcf_alt_alleles. When distinct=False,
+        vcf_record_index distinguishes occurrences of the same source row.
     out : writable stream, optional
         Defaults to the current sys.stdout. Inputs are validated before writing.
     header : VCFHeader, optional

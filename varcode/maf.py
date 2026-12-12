@@ -54,6 +54,14 @@ MAF_COLUMN_NAMES = [
 ]
 
 
+# pandas.read_csv's default missing tokens for non-barcode fields. pandas
+# only offers a global keep_default_na switch, so supply them per column.
+_MAF_NA_VALUES = [
+    "", "#N/A", "#N/A N/A", "#NA", "-1.#IND", "-1.#QNAN", "-NaN", "-nan",
+    "1.#IND", "1.#QNAN", "<NA>", "N/A", "NA", "NULL", "NaN", "None", "n/a", "nan", "null",
+]
+
+
 # MAF columns kept as each variant's metadata.
 _METADATA_COLUMNS = (
     'Hugo_Symbol', 'Center', 'Strand', 'Variant_Classification', 'Variant_Type',
@@ -97,13 +105,21 @@ def load_maf_dataframe(
     if not isinstance(path, str):
         raise TypeError("Path to MAF must resolve to str, got %s" % type(path).__name__)
 
+    # Match the actual header spelling before type inference can strip
+    # leading zeros or turn a literal sample ID like "NA" into a null.
+    header = pandas.read_csv(path, comment="#", sep="\t", nrows=0, encoding=encoding)
+    barcodes = {
+        name: str for name in header.columns
+        if name.lower() in ("tumor_sample_barcode", "matched_norm_sample_barcode")
+    }
     df = pandas.read_csv(
         path,
         comment="#",
         sep="\t",
         low_memory=False,
-        skip_blank_lines=True,
-        header=0,
+        dtype=barcodes,
+        keep_default_na=False,
+        na_values={name: [""] if name in barcodes else _MAF_NA_VALUES for name in header.columns},
         nrows=nrows,
         encoding=encoding)
 
@@ -145,8 +161,8 @@ def _reference_name(build):
     return "B%d" % int(build) if isinstance(build, int) or str(build).isdigit() else str(build)
 
 
-def _row_variant(x, genomes):
-    """The Variant in MAF row ``x``; ValueError if the row can't be read as one.
+def _row_variants(x, genomes):
+    """The distinct non-reference variants in MAF row ``x``; ValueError if the row can't be read as one.
 
     ``genomes`` maps each ``NCBI_Build`` value to its genome, since one MAF
     can mix builds.
@@ -157,19 +173,21 @@ def _row_variant(x, genomes):
         raise ValueError("MAF row has no %s: %s" % (", ".join(empty), x))
     ref = x["Reference_Allele"]
 
-    # The alt is the first tumor allele that differs from the reference.
-    # An empty cell (NaN) is no allele, not the alt "nan".
-    alts = [allele for allele in (_cell(x, "Tumor_Seq_Allele1"), _cell(x, "Tumor_Seq_Allele2"))
-            if allele is not None and allele != ref]
+    # Two equal tumor alleles describe one call, even with distinct=False.
+    alts = dict.fromkeys(
+        allele for allele in (_cell(x, "Tumor_Seq_Allele1"), _cell(x, "Tumor_Seq_Allele2"))
+        if allele is not None and allele != ref)
     if not alts:
         raise ValueError("No tumor allele differs from reference %s: %s" % (ref, x))
 
     # GDC GRCh38 MAFs name contigs "chr7" and "chrM"; Ensembl annotation
     # names them "7" and "MT", as load_vcf converts them. Variant leaves
     # hg19's chrM alone, since it isn't Ensembl's MT (#707).
-    return Variant(
-        _integral(x["Chromosome"]), x["Start_Position"], str(ref), str(alts[0]), genomes[x["NCBI_Build"]],
-        convert_ucsc_contig_names=True)
+    return [
+        Variant(_integral(x["Chromosome"]), x["Start_Position"], str(ref), str(alt),
+                genomes[x["NCBI_Build"]], convert_ucsc_contig_names=True)
+        for alt in alts
+    ]
 
 
 def load_maf(
@@ -188,7 +206,10 @@ def load_maf(
     Ensembl's ``7`` and ``MT``. In a GRCh37 MAF, ``chrM`` and ``M`` keep their
     names and fail annotation: hg19's chrM is not the rCRS that Ensembl names
     MT, and its positions are offset from it. Empty cells become None in each
-    variant's metadata.
+    variant's metadata. Barcodes retain their original spelling. When both
+    tumor alleles are distinct from each other and the reference, both
+    variants carry the original row's metadata. Optional counts remain
+    row-level measurements.
 
     Parameters
     ----------
@@ -241,7 +262,7 @@ def load_maf(
     records = []
     for x in maf_df.to_dict("records"):
         try:
-            variant = _row_variant(x, genomes)
+            variants = _row_variants(x, genomes)
         except ValueError as error:
             if raise_on_error:
                 raise
@@ -254,7 +275,8 @@ def load_maf(
             if optional_col in x:
                 metadata[optional_col] = _cell(x, optional_col)
 
-        records.append((variant, metadata))
+        for variant in variants:
+            records.append((variant, metadata.copy()))
 
     return VariantCollection(
         variants=(variant for variant, _ in records),
