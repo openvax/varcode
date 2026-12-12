@@ -17,12 +17,14 @@ Uses a hand-rolled VCF with a mix of phased, unphased, multi-allelic,
 and cross-block cases. No Isovar or other external deps.
 """
 
+from copy import deepcopy
 import os
+import pickle
 import tempfile
 
 import pytest
 
-from varcode import Variant, VCFPhaseResolver, load_vcf
+from varcode import Variant, VariantCollection, VCFPhaseResolver, load_vcf
 
 
 # Two samples, two phase sets, mix of phased/unphased/homozygous/
@@ -454,8 +456,8 @@ def test_union_of_single_sample_vcfs_preserves_both_samples_order_independently(
         assert union.zygosity(v_ac, "B") is Zygosity.HETEROZYGOUS
 
 
-def test_duplicate_vcf_records_with_distinct_false_preserve_per_row_metadata(tmp_path):
-    """Loading repeated alleles with distinct=False preserves each row's ID and genotype (#847)."""
+@pytest.fixture
+def repeated_calls(tmp_path):
     path = tmp_path / "repeat.vcf"
     path.write_text(
         "##fileformat=VCFv4.3\n"
@@ -464,7 +466,18 @@ def test_duplicate_vcf_records_with_distinct_false_preserve_per_row_metadata(tmp
         "1\t100\tfirst\tA\tC\t.\tPASS\t.\tGT\t0/1\n"
         "1\t100\tsecond\tA\tC\t.\tPASS\t.\tGT\t1/1\n"
     )
-    vc = load_vcf(path, genome=81, distinct=False)
+    return load_vcf(path, genome=81, distinct=False)
+
+
+@pytest.mark.parametrize("roundtrip", [
+    pytest.param(lambda vc: vc, id="original"),
+    pytest.param(lambda vc: VariantCollection.from_json(vc.to_json()), id="json"),
+    pytest.param(lambda vc: pickle.loads(pickle.dumps(vc)), id="pickle"),
+    pytest.param(deepcopy, id="deepcopy"),
+])
+def test_duplicate_vcf_records_with_distinct_false_preserve_per_row_metadata(repeated_calls, roundtrip):
+    """Each row keeps its ID and genotype across serialization (#847, #861, #862)."""
+    vc = roundtrip(repeated_calls)
     assert len(vc) == 2
     assert [(vc.metadata[v]["id"], vc.genotype(v, "S").raw_gt) for v in vc] == [
         ("first", "0/1"),
@@ -476,6 +489,19 @@ def test_duplicate_vcf_records_with_distinct_false_preserve_per_row_metadata(tmp
         _ = vc.metadata[fresh]
     with pytest.raises(ValueError, match="Ambiguous metadata lookup"):
         vc.genotype(fresh, "S")
+
+
+@pytest.mark.parametrize("positions", [[1], [1, 0]])
+def test_json_matches_reordered_or_filtered_vcf_records(repeated_calls, positions):
+    subset = repeated_calls.clone_with_new_elements(repeated_calls[i] for i in positions)
+    restored = VariantCollection.from_json(subset.to_json())
+    assert [restored.metadata[v]["id"] for v in restored] == [
+        ["first", "second"][i] for i in positions
+    ]
+    assert [restored.genotype(v, "S").raw_gt for v in restored] == [
+        ["0/1", "1/1"][i] for i in positions
+    ]
+    assert restored.metadata == repeated_calls.metadata
 
 
 @pytest.mark.parametrize("annotator", ["dna", "transcript_model"])
