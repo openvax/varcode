@@ -307,12 +307,6 @@ def _splice_window_contact(variant: Any, transcript: Any) -> tuple[bool, bool, t
     return canonical, weak, tuple(touched)
 
 
-def _in_splice_window(variant: Any, transcript: Any) -> bool:
-    """True when ``variant`` touches an exon-intron splice window on ``transcript``."""
-    canonical, weak, _ = _splice_window_contact(variant, transcript)
-    return canonical or weak
-
-
 def _snv_creates_stop(variant: Any, transcript: Any, cds_start: int, cds_offset: int) -> bool:
     """Conservative check whether a germline SNV could create a premature stop codon."""
     from .effects.codon_tables import codon_table_for_transcript
