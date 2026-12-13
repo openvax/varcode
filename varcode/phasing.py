@@ -410,11 +410,6 @@ class VCFPhaseResolver:
             if allele == alt_idx
         )
 
-    def _haplotype_slot(self, genotype, variant) -> Optional[int]:
-        """First index into ``genotype.alleles`` carrying this variant's alt, or ``None``."""
-        slots = self._haplotype_slots(genotype, variant)
-        return slots[0] if slots else None
-
     @staticmethod
     def _is_homozygous_alt(genotype, alt_idx: int) -> bool:
         """True when every copy in ``genotype.alleles`` is called and equals ``alt_idx``.

@@ -1,5 +1,9 @@
 # Change Log
 
+## v14.7.13
+
+- Remove unused single-result private wrappers (`_haplotype_slot`, `_best_cryptic_boundary`, `_in_splice_window`) superseded by multi-result helpers (#872).
+
 ## v14.7.12
 
 - Speed up `variant.effects()` (~4.2x faster steady-state across GRCh38 Ensembl 115 somatic variants, 0 diffs) (#860):

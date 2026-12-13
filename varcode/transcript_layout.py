@@ -479,15 +479,6 @@ def enumerate_cryptic_boundaries(
     return tuple(candidates[:policy.max_sites_per_junction])
 
 
-def _best_cryptic_boundary(layout, canonical_offset, side, valid_interval, scan_flank=50):
-    """Return the top-scoring non-canonical interbase offset and motif score."""
-    policy = CrypticSplicePolicy(scan_flank=scan_flank, max_sites_per_junction=1)
-    candidates = enumerate_cryptic_boundaries(
-        layout, canonical_offset, side, valid_interval, policy=policy
-    )
-    return candidates[0] if candidates else None
-
-
 def _coalesce_intervals(intervals):
     result = []
     for start, end in sorted(intervals):
