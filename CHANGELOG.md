@@ -1,5 +1,20 @@
 # Change Log
 
+## v14.8.1
+
+- API cleanup and hygiene:
+  - Expose the remaining public submodules (`cli`, `collection`, `dna_annotator`, `effect_summary`, `genomic_layout`, `prediction_refinement`, `protein_completeness`, `provenance`, `splice_events`, `transcript_layout`) via lazy attribute access on `varcode` without expanding `varcode.__all__`.
+  - Remove unused dead helpers and aliases (`warn_deprecated` in `varcode.effects.common`, `_DEPRECATED_ALIASES` in `varcode.annotators.registry`, and `_attach_candidate_set` in `varcode.transcript_model`).
+  - Update stale `Variant.effects()`, `VariantCollection.effects()`, `predict_variant_effects()`, and `use_annotator()` docstrings to reflect the default `"dna"` annotator.
+  - Replace the unbounded global `_transcript_ids_cache` dict in `varcode.util` with a `WeakKeyDictionary` so temporary `Genome` instances are garbage-collected (#133).
+- Annotation and layout performance improvements (0 diffs across 9,335 HCC1395 GRCh38 Ensembl 115 effects; ~2.9x faster on SNVs, ~6.7x faster on indels, and ~4.8x–7.7x faster on `annotator="transcript_model"`):
+  - Skip `transcripts_at_locus` queries for intergenic variants in `predict_variant_effects()` and resolve overlapping transcripts for genic variants via PyEnsembl's indexed, memoized `transcript_ids_of_gene_id()` (`circular_origin.transcripts_for_gene_ids_at_locus`), with deterministic `(start, end, id)` ordering and fallback for circular contigs and custom or monkeypatched genomes.
+  - Avoid building and sorting `EffectCollection` twice in `predict_variant_effects()` when no legacy `SpliceSite` effects need wrapping, and add a direct fast path in `effect_priority()` for unattached or single self-referencing `EffectCandidate` effects.
+  - Extend `DNAEffectAnnotator._try_dna_fast_path` to deep-intronic deletions of any length and insertions below `LARGE_INSERTION_THRESHOLD` (50 bp net gain) while keeping exon-spanning deletions and `>= 50` bp open-template insertions on the full model.
+  - Cache `TranscriptFrame` per transcript in a `WeakKeyDictionary` over `exon_intervals` (loading `transcript.exons` lazily only when accessed) and reuse `exon_intervals` in `splice_graph.disrupted_splice_sites()`, `dna_annotator._reference_exon_joins()`, and `transcript_layout._unchanged_product_effect()`.
+  - Precompute segment lengths and cumulative segment offsets on `GenomicLayout` for `O(1)` `.length`, `bisect`-indexed `.origin()`/`.base()`, single-pass `.slice()`/`.replace()`, and `GenomicLayout.is_contiguous_reference_window()` fast checks in `splice_graph.donor_status()` and `acceptor_status()`.
+  - Reuse precomputed `ExonRun` tuples and per-plan realized products inside `transcript_model._realize_outcomes()`, short-circuit empty-axis plans in `enumerate_splice_plans()`, and tighten the non-selenocysteine loop in `codon_tables.translate_sequence()`.
+
 ## v14.8.0
 
 - Harmonize shared germline and mixed SNV/SV VCF CLI inputs across the OpenVax stack (#877):

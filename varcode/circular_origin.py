@@ -102,6 +102,9 @@ def in_transcript_order(blocks, backward):
     return tuple(sorted(blocks, reverse=backward))
 
 
+_TRANSCRIPT_FRAME_CACHE: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()
+
+
 class TranscriptFrame:
     """A transcript's exons and coordinates in its own frame.
 
@@ -123,38 +126,82 @@ class TranscriptFrame:
         The transcript's span in the frame.
     """
 
+    def __new__(cls, transcript):
+        if cls is TranscriptFrame:
+            raw_intervals = getattr(transcript, "exon_intervals", None)
+            if isinstance(raw_intervals, (list, tuple)):
+                backward = bool(transcript.on_backward_strand)
+                try:
+                    cached = _TRANSCRIPT_FRAME_CACHE.get(transcript)
+                except TypeError:
+                    cached = None
+                if (cached is not None
+                        and cached[0] is raw_intervals
+                        and cached[1] == len(raw_intervals)
+                        and cached[2] == backward):
+                    return cached[3]
+        return super().__new__(cls)
+
     def __init__(self, transcript):
-        exons = tuple(transcript.exons)
-        backward = transcript.on_backward_strand
+        if getattr(self, "_initialized", False):
+            return
+        backward = bool(transcript.on_backward_strand)
+        raw_intervals = getattr(transcript, "exon_intervals", None)
+        if isinstance(raw_intervals, (list, tuple)):
+            blocks = tuple((int(start), int(end)) for start, end in raw_intervals)
+            exons = None
+        else:
+            exons = tuple(transcript.exons)
+            blocks = tuple((exon.start, exon.end) for exon in exons)
         # An origin join always reaches base 1, so other transcripts need
         # no scan.
         join = None
-        if exons and min(exon.start for exon in exons) == 1:
-            join = _origin_join(
-                [(exon.start, exon.end) for exon in exons], backward)
+        if blocks and min(start for start, _ in blocks) == 1:
+            join = _origin_join(blocks, backward)
         if join is None:
-            exons = tuple(sorted(
-                exons, key=lambda exon: exon.start, reverse=backward))
-            intervals = tuple((exon.start, exon.end) for exon in exons)
+            if exons is not None:
+                exons = tuple(sorted(
+                    exons, key=lambda exon: exon.start, reverse=backward))
+                intervals = tuple((exon.start, exon.end) for exon in exons)
+            else:
+                intervals = tuple(sorted(blocks, key=lambda b: b[0], reverse=backward))
         else:
             low = (range(join.exon_index + 1) if backward
-                   else range(join.exon_index + 1, len(exons)))
+                   else range(join.exon_index + 1, len(blocks)))
             shift = join.contig_length
             intervals = tuple(
-                (exon.start + shift, exon.end + shift) if index in low
-                else (exon.start, exon.end)
-                for index, exon in enumerate(exons))
+                (start + shift, end + shift) if index in low
+                else (start, end)
+                for index, (start, end) in enumerate(blocks))
         self.transcript = transcript
         self.contig = transcript.contig
         self.backward = backward
         self.join = join
-        self.exons = exons
+        self._exons = exons
         self.exon_intervals = intervals
         if intervals:
             self.start = min(start for start, _ in intervals)
             self.end = max(end for _, end in intervals)
         else:
             self.start, self.end = transcript.start, transcript.end
+        self._initialized = True
+        if type(self) is TranscriptFrame and isinstance(raw_intervals, (list, tuple)):
+            try:
+                _TRANSCRIPT_FRAME_CACHE[transcript] = (
+                    raw_intervals, len(raw_intervals), backward, self)
+            except TypeError:
+                pass
+
+    @property
+    def exons(self):
+        """The transcript's exon objects in transcript order."""
+        if self._exons is None:
+            exons = tuple(self.transcript.exons)
+            if self.join is None:
+                exons = tuple(sorted(
+                    exons, key=lambda exon: exon.start, reverse=self.backward))
+            self._exons = exons
+        return self._exons
 
     @property
     def contig_length(self):
@@ -344,6 +391,45 @@ def transcripts_at_locus(genome, contig, start, end):
     return [
         transcript for transcript in transcripts
         if TranscriptFrame(transcript).overlaps(start, end)]
+
+
+def transcripts_for_gene_ids_at_locus(genome, contig, start, end, gene_ids):
+    """Transcripts belonging to ``gene_ids`` that overlap ``contig:start..end``.
+
+    For native PyEnsembl genomes on linear contigs, resolves transcripts via
+    the indexed and memoized ``transcript_ids_of_gene_id`` lookup instead of
+    scanning the full chromosome transcript table. Falls back to
+    :func:`transcripts_at_locus` for circular contigs, custom adapters, or
+    monkeypatched genome instances.
+    """
+    if not gene_ids:
+        return []
+    from pyensembl import Genome as PyEnsemblGenome
+    from .genome import Genome as VarcodeGenome
+
+    native = genome._ensembl if isinstance(genome, VarcodeGenome) else genome
+    if (
+        isinstance(native, PyEnsemblGenome)
+        and type(native).transcripts_at_locus is PyEnsemblGenome.transcripts_at_locus
+        and "transcripts_at_locus" not in getattr(genome, "__dict__", {})
+        and "transcripts_at_locus" not in getattr(native, "__dict__", {})
+        and "transcript_ids_of_gene_id" not in getattr(native, "__dict__", {})
+        and "transcript_by_id" not in getattr(native, "__dict__", {})
+        and not _circular_genes(genome, contig)
+    ):
+        transcripts = []
+        seen: set[str] = set()
+        for gene_id in gene_ids:
+            for tid in native.transcript_ids_of_gene_id(gene_id):
+                if tid in seen:
+                    continue
+                seen.add(tid)
+                tx = native.transcript_by_id(tid)
+                if tx.contig == contig and tx.start <= end and tx.end >= start:
+                    transcripts.append(tx)
+        transcripts.sort(key=lambda tx: (tx.start, tx.end, tx.id))
+        return transcripts
+    return transcripts_at_locus(genome, contig, start, end)
 
 
 def _genes_off_circle(genome, contig, start, end):

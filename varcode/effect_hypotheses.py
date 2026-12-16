@@ -123,6 +123,8 @@ def enumerate_splice_plans(axes, run_keys, max_plans=64):
     """
     axes = tuple(sorted(axes, key=lambda axis: axis.key))
     run_keys = tuple(run_keys)
+    if not axes:
+        return (SplicePlan((), run_keys),)
     plans = []
     # Put real choices before the inactive sentinel so enumeration order
     # follows each axis's declared biological preference.

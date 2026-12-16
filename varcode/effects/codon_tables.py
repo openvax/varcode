@@ -218,25 +218,52 @@ def translate_sequence(
             "Expected nucleotide sequence length to be a multiple of 3, "
             "got %d (sequence=%r...)" % (len(seq), seq[:30]))
     forward = codon_table.forward_table
+    forward_get = forward.get
     stops = codon_table.stop_codons
     result = []
+    append = result.append
+    if not selenocysteine:
+        for i in range(0, len(seq), 3):
+            codon = seq[i:i + 3]
+            aa = forward_get(codon)
+            if aa is not None:
+                append(aa)
+                continue
+            if codon in stops:
+                if to_stop:
+                    break
+                append("*")
+                continue
+            if any(base not in _IUPAC_BASES for base in codon):
+                raise ValueError(
+                    "Unknown codon %r at position %d of sequence" % (codon, i))
+            alternatives = {forward_get("".join(bases), "*")
+                            for bases in product(*(_IUPAC_BASES[base] for base in codon))}
+            aa = next(iter(alternatives)) if len(alternatives) == 1 else "X"
+            if aa == "*":
+                if to_stop:
+                    break
+                append("*")
+                continue
+            append(aa)
+        return "".join(result)
     for i in range(0, len(seq), 3):
         codon = seq[i:i + 3]
         if codon == "TGA" and i in selenocysteine:
-            result.append("U")
+            append("U")
             continue
-        aa = "*" if codon in stops else forward.get(codon)
+        aa = "*" if codon in stops else forward_get(codon)
         if aa is None:
             if any(base not in _IUPAC_BASES for base in codon):
                 raise ValueError(
                     "Unknown codon %r at position %d of sequence" % (codon, i))
-            alternatives = {forward.get("".join(bases), "*")
+            alternatives = {forward_get("".join(bases), "*")
                             for bases in product(*(_IUPAC_BASES[base] for base in codon))}
             aa = next(iter(alternatives)) if len(alternatives) == 1 else "X"
         if aa == "*":
             if to_stop:
                 break
-            result.append("*")
+            append("*")
             continue
-        result.append(aa)
+        append(aa)
     return "".join(result)

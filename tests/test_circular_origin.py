@@ -525,3 +525,74 @@ def test_hbv_polymerase_and_surface_on_the_real_genome(hbv, annotator, gene, pos
         if not ok:
             wrong.append((position, ref, alt, name, effect.short_description))
     assert not wrong
+
+
+def test_transcript_frame_caches_exon_intervals_and_loads_exons_lazily():
+    class LazyExonTranscript:
+        contig = "1"
+        on_backward_strand = False
+        start = 100
+        end = 350
+
+        def __init__(self, intervals):
+            self.exon_intervals = intervals
+            self.exons_accessed = 0
+
+        @property
+        def exons(self):
+            self.exons_accessed += 1
+            return [SimpleNamespace(start=s, end=e) for s, e in self.exon_intervals]
+
+    tx = LazyExonTranscript([(100, 150), (300, 350)])
+    f1 = TranscriptFrame(tx)
+    f2 = TranscriptFrame(tx)
+    assert f1 is f2
+    assert f1.exon_intervals == ((100, 150), (300, 350))
+    assert tx.exons_accessed == 0
+    assert [(e.start, e.end) for e in f1.exons] == [(100, 150), (300, 350)]
+    assert tx.exons_accessed == 1
+    assert len(f1.exons) == 2
+    assert tx.exons_accessed == 1
+
+    # Replacing exon_intervals invalidates the cache immediately.
+    tx.exon_intervals = [(100, 150), (200, 250), (300, 350)]
+    f3 = TranscriptFrame(tx)
+    assert f3 is not f1
+    assert f3.exon_intervals == ((100, 150), (200, 250), (300, 350))
+
+
+def test_intergenic_and_gene_indexed_transcript_lookup(monkeypatch):
+    from pyensembl import cached_release
+    from varcode.circular_origin import transcripts_at_locus, transcripts_for_gene_ids_at_locus
+
+    genome = cached_release(81)
+    # Warm the one-time per-contig circular-origin probe, then verify an
+    # intergenic variant on chr7 does not scan the transcript table.
+    genome.gene_ids_at_locus("7", 1, 1)
+    Variant("7", 1, "A", "G", genome=genome).gene_ids
+    intergenic = Variant("7", 5000, "A", "G", genome=genome)
+    calls = []
+
+    def fail_transcripts(*args, **kwargs):
+        calls.append(args)
+        raise AssertionError("transcripts_at_locus should not be called for intergenic variants")
+
+    monkeypatch.setattr(genome, "transcripts_at_locus", fail_transcripts)
+    effects = intergenic.effects()
+    assert [type(e).__name__ for e in effects] == ["Intergenic"]
+    assert calls == []
+
+    # Gene-indexed lookup matches transcripts_at_locus on real coding locus and honors monkeypatching.
+    monkeypatch.undo()
+    braf_pos = 140753336
+    gids = genome.gene_ids_at_locus("7", braf_pos, braf_pos)
+    via_genes = transcripts_for_gene_ids_at_locus(genome, "7", braf_pos, braf_pos, gids)
+    via_locus = transcripts_at_locus(genome, "7", braf_pos, braf_pos)
+    assert sorted(t.id for t in via_genes) == sorted(t.id for t in via_locus)
+    assert [t.id for t in via_genes] == [
+        t.id for t in sorted(via_genes, key=lambda t: (t.start, t.end, t.id))
+    ]
+
+    sentinel = [via_locus[0]]
+    monkeypatch.setattr(genome, "transcripts_at_locus", lambda *args: sentinel)
+    assert transcripts_for_gene_ids_at_locus(genome, "7", braf_pos, braf_pos, gids) == sentinel

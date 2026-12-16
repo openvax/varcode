@@ -315,3 +315,66 @@ def test_apply_variants_still_fails_closed_on_conflicting_or_indel_overlapping_e
             point("a", 3, "AA", "TT"),
             point("a", 4, "A", "T"),
         ])
+
+
+@pytest.mark.parametrize("strand", ["+", "-"])
+def test_layout_indexed_slice_origin_base_and_reference_window(strand):
+    """O(1)/bisect layout indexing matches exhaustive materialization on multi-segment layouts."""
+    base_layout = GenomicLayout.from_interval("a", 1, 12, strand=strand, sequence_provider=provider)
+    # Multi-segment layout: SNV at 3, insertion after 6, deletion at 9..10
+    layout = base_layout.apply_variants([
+        point("a", 3, "C", "T"),
+        point("a", 6, "", "GG"),
+        point("a", 9, "AA", ""),
+    ])
+    full_seq = layout.materialize()
+    full_origins = layout.origins()
+    assert layout.length == len(full_seq) == len(full_origins)
+
+    for offset in range(layout.length):
+        assert layout.origin(offset) == full_origins[offset]
+        b, c, p, kind = layout.base(offset)
+        assert b == full_seq[offset]
+        assert (c, p, kind) == full_origins[offset]
+
+    with pytest.raises(IndexError):
+        layout.origin(-1)
+    with pytest.raises(IndexError):
+        layout.origin(layout.length)
+    with pytest.raises(IndexError):
+        layout.base(layout.length)
+
+    for s in range(layout.length + 1):
+        for e in range(s, layout.length + 1):
+            sliced = layout.slice(s, e)
+            assert sliced.length == e - s
+            assert sliced.materialize() == full_seq[s:e]
+            assert sliced.origins() == full_origins[s:e]
+
+    # Single-segment reference window passes for aligned reference spans and fails on mismatches.
+    pos_at_4 = base_layout.origin(4)[1]
+    assert base_layout.is_contiguous_reference_window(2, 8, "a", strand, 4, pos_at_4)
+    assert not base_layout.is_contiguous_reference_window(2, 8, "a", strand, 4, pos_at_4 + 1)
+    assert not base_layout.is_contiguous_reference_window(2, 8, "b", strand, 4, pos_at_4)
+    assert not base_layout.is_contiguous_reference_window(-1, 8, "a", strand, 4, pos_at_4)
+    assert not base_layout.is_contiguous_reference_window(2, 12, "a", strand, 4, pos_at_4)
+
+    # Multi-segment layout rejects windows spanning an alternate or inserted edit.
+    alt_offset = next(i for i, (_, _, k) in enumerate(full_origins) if k == "alternate")
+    ins_offset = next(i for i, (_, _, k) in enumerate(full_origins) if k == "inserted")
+    assert not layout.is_contiguous_reference_window(
+        max(0, alt_offset - 1), min(layout.length - 1, alt_offset + 1),
+        "a", strand, alt_offset, full_origins[alt_offset][1],
+    )
+    assert not layout.is_contiguous_reference_window(
+        max(0, ins_offset - 1), min(layout.length - 1, ins_offset + 1),
+        "a", strand, ins_offset - 1, full_origins[ins_offset - 1][1],
+    )
+
+    # Inverted segments are never treated as contiguous intact reference windows.
+    inverted = base_layout.apply_structural_variant(structural("INV", 2, 5))
+    inv_origins = inverted.origins()
+    inv_offset = next(i for i, (_, _, k) in enumerate(inv_origins) if k == "inverted")
+    assert not inverted.is_contiguous_reference_window(
+        inv_offset, inv_offset + 2, "a", strand, inv_offset, inv_origins[inv_offset][1]
+    )
