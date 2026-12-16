@@ -48,7 +48,38 @@ def write_cli_dataframe(df, *, stream=None, drop_display_columns=()):
         df.to_csv(out, index=False)
 
 
-def add_variant_args(arg_parser):
+def add_germline_args(arg_parser):
+    """Attach the shared matched-normal ``--germline-vcf`` option to ``arg_parser``.
+
+    Parameters
+    ----------
+    arg_parser : argparse.ArgumentParser
+        Parser to extend with a ``Matched germline`` argument group.
+
+    Returns
+    -------
+    argparse._ArgumentGroup
+        The created argument group.
+    """
+    germline_group = arg_parser.add_argument_group(
+        title="Matched germline",
+        description="Matched-normal germline variant files for patient-baseline annotation",
+    )
+    germline_group.add_argument(
+        "--germline-vcf",
+        default=[],
+        action="append",
+        metavar="VCF",
+        help=(
+            "Matched-normal germline VCF file(s) for varcode.GermlineContext so "
+            "somatic effect prediction and phasing use the patient's germline "
+            "baseline (repeatable)."
+        ),
+    )
+    return germline_group
+
+
+def add_variant_args(arg_parser, *, include_germline=False):
     """
     Extends an ArgumentParser instance with the following commandline arguments:
         --vcf
@@ -56,6 +87,16 @@ def add_variant_args(arg_parser):
         --maf
         --variant
         --json-variants
+
+    Parameters
+    ----------
+    arg_parser : argparse.ArgumentParser
+        Parser to extend.
+    include_germline : bool, default False
+        When ``True``, also attach ``--germline-vcf`` via
+        :func:`add_germline_args`. Defaults to ``False`` so existing downstream
+        CLIs that still define their own ``--germline-vcf`` option do not hit
+        an ``argparse`` conflict until they migrate.
     """
     variant_arg_group = arg_parser.add_argument_group(
         title="Variants",
@@ -126,10 +167,13 @@ def add_variant_args(arg_parser):
         action="append",
         help="Path to a VariantCollection JSON file (repeatable).")
 
+    if include_germline:
+        add_germline_args(arg_parser)
+
     return variant_arg_group
 
 
-def make_variants_parser(*, add_version=False, **kwargs):
+def make_variants_parser(*, add_version=False, include_germline=False, **kwargs):
     """
     Parameters
     ----------
@@ -138,6 +182,11 @@ def make_variants_parser(*, add_version=False, **kwargs):
         Defaults to ``False`` so downstream CLIs (e.g. ``isovar``, ``vaxrank``)
         building parsers with ``parents=[...]`` or defining their own
         ``--version`` option do not conflict with Varcode's.
+    include_germline : bool, default False
+        When ``True``, also attach ``--germline-vcf`` via
+        :func:`add_germline_args`. Defaults to ``False`` for backwards
+        compatibility with downstream CLIs that still declare ``--germline-vcf``
+        independently.
     **kwargs : dict
         Passed directly to HelpArgumentParser
 
@@ -151,7 +200,7 @@ def make_variants_parser(*, add_version=False, **kwargs):
             action="version",
             version="varcode %s" % __version__,
         )
-    add_variant_args(parser)
+    add_variant_args(parser, include_germline=include_germline)
     return parser
 
 
@@ -306,3 +355,102 @@ def variant_collection_from_args(args, required=True):
 
     # pylint: disable=no-value-for-parameter
     return VariantCollection.union(*variant_collections)
+
+
+def germline_context_from_args(
+    args,
+    *,
+    genome=None,
+    only_passing=None,
+    completeness=None,
+):
+    """Build a :class:`~varcode.GermlineContext` from parsed ``--germline-vcf`` CLI args.
+
+    Parameters
+    ----------
+    args : argparse.Namespace
+        Parsed CLI namespace produced by a parser configured with
+        :func:`add_germline_args` (or an equivalent ``--germline-vcf`` option
+        yielding a single path or a sequence of paths).
+    genome : pyensembl.Genome, str, int, or None, optional
+        Reference genome override passed to :func:`varcode.load_vcf`. When
+        ``None``, falls back to ``getattr(args, "genome", None)``.
+    only_passing : bool or None, optional
+        Whether to drop filtered VCF records. When ``None``, defaults to
+        ``not getattr(args, "include_filtered", False)``.
+    completeness : Completeness or None, optional
+        Completeness declaration for the resulting context. Defaults to
+        :attr:`~varcode.Completeness.COMPLETE`.
+
+    Returns
+    -------
+    GermlineContext or None
+        Combined germline context across all supplied ``--germline-vcf`` files,
+        or ``None`` if no germline VCF paths were provided.
+
+    Raises
+    ------
+    ValueError
+        If multiple ``--germline-vcf`` files resolve to different reference
+        assemblies.
+    """
+    import warnings
+    from ..germline import Completeness, GermlineContext
+    from ..variant_collection import VariantCollection
+    from ..vcf import load_vcf
+
+    raw = getattr(args, "germline_vcf", None)
+    if not raw:
+        return None
+    if isinstance(raw, (str, os.PathLike)):
+        paths = [os.fspath(raw)]
+    else:
+        paths = [os.fspath(p) for p in raw if p]
+    if not paths:
+        return None
+
+    resolved_genome = genome if genome is not None else getattr(args, "genome", None)
+    resolved_only_passing = (
+        not getattr(args, "include_filtered", False)
+        if only_passing is None
+        else only_passing
+    )
+    resolved_completeness = (
+        Completeness.COMPLETE if completeness is None else completeness
+    )
+
+    collections = [
+        load_vcf(
+            path,
+            genome=resolved_genome,
+            only_passing=resolved_only_passing,
+            warn_on_filtered=True,
+        )
+        for path in paths
+    ]
+    assemblies = {
+        ref for vc in collections for ref in vc.reference_names() if ref
+    }
+    if len(assemblies) > 1:
+        ordered = sorted(assemblies)
+        raise ValueError(
+            f"--germline-vcf inputs span multiple reference assemblies: {', '.join(ordered)}"
+        )
+
+    combined = (
+        collections[0]
+        if len(collections) == 1
+        else VariantCollection.union(*collections)
+    )
+    if len(combined) == 0:
+        warnings.warn(
+            "Loaded --germline-vcf %r contains zero variants. Effect "
+            "prediction will fall through to reference-relative on every "
+            "somatic variant." % (paths[0] if len(paths) == 1 else paths)
+        )
+    return GermlineContext.from_variants(
+        combined,
+        completeness=resolved_completeness,
+        reference_name=next(iter(assemblies), None),
+        metadata={"source_paths": tuple(paths)},
+    )

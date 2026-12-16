@@ -186,9 +186,13 @@ def _integer_value(value: object, key: str) -> int:
     raise ValueError('INFO/%s requires integer values' % key)
 
 
+def _int_info(info: Optional[Mapping[str, Any]], key: str) -> Optional[int]:
+    value = _extract_info_scalar(info, key)
+    return None if value is None or value == '.' else _integer_value(value, key)
+
+
 def _end_info(info: Optional[Mapping[str, Any]]) -> Optional[int]:
-    value = _extract_info_scalar(info, 'END')
-    return None if value is None or value == '.' else _integer_value(value, 'END')
+    return _int_info(info, 'END')
 
 
 def _confidence_interval(info: Optional[Mapping[str, Any]], key: str) -> Optional[tuple[int, int]]:
@@ -307,9 +311,7 @@ def parse_symbolic_alt(
             subtype = token
             top = "BND"
 
-        end = _end_info(info)
-        if end is None:
-            end = start
+        raw_end = _end_info(info)
         svtype_from_info = _string_info(info, "SVTYPE")
         ci_start = _confidence_interval(info, "CIPOS")
         ci_end = _confidence_interval(info, "CIEND")
@@ -317,6 +319,23 @@ def parse_symbolic_alt(
         # INFO/SVTYPE overrides when present and recognized.
         if svtype_from_info and svtype_from_info.upper() in SV_TYPES:
             top = svtype_from_info.upper()
+
+        # Symbolic inter-chromosomal / breakend calls (e.g. Sniffles2/Delly
+        # <TRA> with INFO/CHR2 + POS2 or END) place the mate coordinate in
+        # POS2/END rather than a span end on the local contig (#877).
+        mate_contig = None
+        mate_start = None
+        if top == "BND":
+            chr2 = _string_info(info, "CHR2")
+            if chr2 is not None:
+                mate_contig = chr2
+                pos2 = _int_info(info, "POS2")
+                mate_start = pos2 if pos2 is not None else raw_end
+                end = int(start)
+            else:
+                end = raw_end if raw_end is not None else int(start)
+        else:
+            end = raw_end if raw_end is not None else int(start)
 
         # Inserted-sequence hint for INS rows. Long-read callers ship
         # the assembled inserted sequence as INSSEQ (Manta) or
@@ -335,6 +354,10 @@ def parse_symbolic_alt(
             sv_info["symbolic_subtype"] = subtype
         if copy_number is not None:
             sv_info["copy_number"] = copy_number
+        if mate_contig is not None:
+            ct = _string_info(info, "CT")
+            if ct is not None:
+                sv_info["connection_type"] = ct
 
         # VCF symbolic POS is the retained padding base before the event.
         # Keep record/junction coordinates unchanged; span consumers already
@@ -353,6 +376,8 @@ def parse_symbolic_alt(
             sv_type=top,
             alt=alt,
             ref=ref or "N",
+            mate_contig=mate_contig,
+            mate_start=mate_start,
             alt_assembly=alt_assembly,
             ci_start=ci_start,
             ci_end=ci_end,

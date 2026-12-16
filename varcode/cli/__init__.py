@@ -13,13 +13,17 @@
 """Command-line interface package for Varcode."""
 
 from .variant_args import (
+    add_germline_args,
     add_variant_args,
+    germline_context_from_args,
     make_variants_parser,
     variant_collection_from_args,
 )
 
 __all__ = [
+    "add_germline_args",
     "add_variant_args",
+    "germline_context_from_args",
     "make_variants_parser",
     "variant_collection_from_args",
 ]

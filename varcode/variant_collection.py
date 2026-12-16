@@ -383,6 +383,29 @@ class VariantCollection(Collection[Variant]):
             source_to_metadata_dict=self.source_to_metadata_dict,
             spanning_deletion_records=self.spanning_deletion_records)
 
+    def partition_structural_variants(self) -> tuple[Self, Self]:
+        """Partition this collection into ``(small_variants, structural_variants)``.
+
+        Preserves original ordering, ``distinct``, ``sort_key``, ``sources``,
+        and per-record metadata on both returned collections.
+
+        Returns
+        -------
+        tuple[Self, Self]
+            ``(small_variants, structural_variants)`` where
+            ``structural_variants`` holds every :class:`~varcode.StructuralVariant`
+            and ``small_variants`` holds all remaining :class:`~varcode.Variant`
+            entries.
+        """
+        from .structural_variant import StructuralVariant
+
+        small = [v for v in self.elements if not isinstance(v, StructuralVariant)]
+        structural = [v for v in self.elements if isinstance(v, StructuralVariant)]
+        return (
+            self.clone_with_new_elements(small),
+            self.clone_with_new_elements(structural),
+        )
+
     def effects(
             self, raise_on_error: bool | None = None,
             annotator: str | EffectAnnotator | None = None,
