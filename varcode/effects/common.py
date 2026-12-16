@@ -10,34 +10,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""Shared deprecation warning and deletion-notation validation helpers for effects."""
-
-
-import contextlib
-import os
-import sys
-import warnings
-
-_PACKAGE_ROOT = os.path.realpath(os.path.dirname(os.path.dirname(__file__))) + os.sep
-_CONTEXTLIB_FILE = os.path.realpath(contextlib.__file__)
-
-
-def warn_deprecated(message: str) -> None:
-    """Emit a ``DeprecationWarning`` attributed to the first caller outside varcode."""
-    stacklevel = 2
-    try:
-        frame = sys._getframe(1)
-        level = 2
-        while frame is not None:
-            filename = os.path.realpath(frame.f_code.co_filename)
-            if not filename.startswith(_PACKAGE_ROOT) and filename != _CONTEXTLIB_FILE:
-                stacklevel = level
-                break
-            frame = frame.f_back
-            level += 1
-    except ValueError:
-        pass
-    warnings.warn(message, DeprecationWarning, stacklevel=stacklevel)
+"""Shared deletion-notation validation helper for effects."""
 
 
 def validate_deletion_notation(deletion_notation):

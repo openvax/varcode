@@ -31,6 +31,7 @@ contig's length, so genomic positions are located through their images in
 the frame.
 """
 
+from bisect import bisect_right
 from dataclasses import dataclass, field
 from typing import Callable, Mapping, Optional, Tuple
 
@@ -68,6 +69,7 @@ class LayoutSegment:
     origin_kind: str = "reference"
     source_variant: Optional[object] = field(
         default=None, compare=False, repr=False)
+    _length: int = field(init=False, compare=False, repr=False)
 
     def __post_init__(self):
         has_coordinates = self.contig is not None
@@ -82,23 +84,24 @@ class LayoutSegment:
                 raise ValueError(
                     "invalid one-based interval %r:%r-%r" % (
                         self.contig, self.start, self.end))
-            if self.sequence is not None and len(self.sequence) != self.length:
+            seg_len = self.end - self.start + 1
+            if self.sequence is not None and len(self.sequence) != seg_len:
                 raise ValueError(
                     "segment sequence has length %d, expected %d" % (
-                        len(self.sequence), self.length))
+                        len(self.sequence), seg_len))
         elif not self.sequence:
             raise ValueError("inserted segments require non-empty sequence")
+        else:
+            seg_len = len(self.sequence)
+        object.__setattr__(self, "_length", seg_len)
 
     @property
     def length(self) -> int:
-        if self.start is None or self.end is None:
-            assert self.sequence is not None
-            return len(self.sequence)
-        return self.end - self.start + 1
+        return self._length
 
     def genomic_position(self, offset):
         """Reference position of a base offset, or ``None`` if inserted."""
-        if offset < 0 or offset >= self.length:
+        if offset < 0 or offset >= self._length:
             raise IndexError(offset)
         if self.start is None or self.end is None:
             return None
@@ -108,7 +111,7 @@ class LayoutSegment:
 
     def slice(self, start, end):
         """Return the half-open molecule-order slice ``[start:end]``."""
-        if start < 0 or end < start or end > self.length:
+        if start < 0 or end < start or end > self._length:
             raise IndexError((start, end))
         if start == end:
             return None
@@ -188,7 +191,7 @@ def _coalesce(segments):
     """Merge adjacent compatible lazy reference segments."""
     result = []
     for segment in segments:
-        if segment is None or segment.length == 0:
+        if segment is None or segment._length == 0:
             continue
         if result:
             previous = result[-1]
@@ -227,9 +230,19 @@ class GenomicLayout:
         default=None, compare=False, repr=False)
     circular_contigs: Mapping[str, int] = field(
         default_factory=dict, compare=False, repr=False)
+    _offsets: Tuple[int, ...] = field(init=False, compare=False, repr=False)
+    _length: int = field(init=False, compare=False, repr=False)
 
     def __post_init__(self):
-        object.__setattr__(self, "segments", _coalesce(tuple(self.segments)))
+        coalesced = _coalesce(tuple(self.segments))
+        object.__setattr__(self, "segments", coalesced)
+        offsets = [0]
+        total = 0
+        for segment in coalesced:
+            total += segment._length
+            offsets.append(total)
+        object.__setattr__(self, "_offsets", tuple(offsets))
+        object.__setattr__(self, "_length", total)
 
     def _derive(self, segments):
         """A layout of ``segments`` sharing this layout's sequence and frame."""
@@ -272,8 +285,8 @@ class GenomicLayout:
             circular_contigs={transcript.contig: length})
 
     @property
-    def length(self):
-        return sum(segment.length for segment in self.segments)
+    def length(self) -> int:
+        return self._length
 
     def materialize(self):
         """Render the complete molecule in layout order."""
@@ -302,35 +315,96 @@ class GenomicLayout:
 
     def base(self, offset):
         """Return ``(base, contig, position, origin_kind)`` at an offset."""
-        contig, position, origin_kind = self.origin(offset)
-        consumed = 0
-        for segment in self.segments:
-            if offset < consumed + segment.length:
-                within = offset - consumed
-                return (
-                    segment.base(within, self.sequence_provider),
-                    contig,
-                    position,
-                    origin_kind,
-                )
-            consumed += segment.length
-        raise IndexError(offset)
+        if offset < 0 or offset >= self._length:
+            raise IndexError(offset)
+        segments = self.segments
+        if len(segments) == 1:
+            segment = segments[0]
+            within = offset
+        else:
+            idx = bisect_right(self._offsets, offset) - 1
+            segment = segments[idx]
+            within = offset - self._offsets[idx]
+        if segment.start is None or segment.end is None:
+            position = None
+        elif segment.strand == "+":
+            position = segment.start + within
+        else:
+            position = segment.end - within
+        return (
+            segment.base(within, self.sequence_provider),
+            segment.contig,
+            position,
+            segment.origin_kind,
+        )
 
     def origin(self, offset):
         """Return ``(contig, position, origin_kind)`` without fetching bases."""
-        if offset < 0:
+        if offset < 0 or offset >= self._length:
             raise IndexError(offset)
-        consumed = 0
-        for segment in self.segments:
-            if offset < consumed + segment.length:
-                within = offset - consumed
-                return (
-                    segment.contig,
-                    segment.genomic_position(within),
-                    segment.origin_kind,
-                )
-            consumed += segment.length
-        raise IndexError(offset)
+        segments = self.segments
+        if len(segments) == 1:
+            segment = segments[0]
+            within = offset
+        else:
+            idx = bisect_right(self._offsets, offset) - 1
+            segment = segments[idx]
+            within = offset - self._offsets[idx]
+        if segment.start is None or segment.end is None:
+            position = None
+        elif segment.strand == "+":
+            position = segment.start + within
+        else:
+            position = segment.end - within
+        return (segment.contig, position, segment.origin_kind)
+
+    def is_contiguous_reference_window(
+            self, start: int, end: int, contig: str, strand: str,
+            anchor_offset: int, expected_position: int) -> bool:
+        """True when inclusive ``[start, end]`` sits in one unedited reference segment.
+
+        Parameters
+        ----------
+        start, end : int
+            Inclusive 0-based layout offsets defining the window to verify.
+        contig : str
+            Expected reference contig name.
+        strand : {"+", "-"}
+            Expected traversal strand.
+        anchor_offset : int
+            Layout offset within ``[start, end]`` checked against ``expected_position``.
+        expected_position : int
+            Expected 1-based frame/genomic position at ``anchor_offset``.
+
+        Returns
+        -------
+        bool
+            True if every base in ``[start, end]`` belongs to one contiguous
+            ``"reference"`` or ``"duplicated"`` segment on ``(contig, strand)``
+            aligned with ``expected_position`` at ``anchor_offset``.
+        """
+        if start < 0 or end >= self._length or not (start <= anchor_offset <= end):
+            return False
+        segments = self.segments
+        if len(segments) == 1:
+            segment = segments[0]
+            seg_start = 0
+        else:
+            offsets = self._offsets
+            idx = bisect_right(offsets, start) - 1
+            if end >= offsets[idx + 1]:
+                return False
+            segment = segments[idx]
+            seg_start = offsets[idx]
+        if (segment.contig != contig
+                or segment.strand != strand
+                or segment.start is None
+                or segment.end is None
+                or segment.origin_kind not in ("reference", "duplicated")):
+            return False
+        within = anchor_offset - seg_start
+        actual = segment.start + within if strand == "+" else segment.end - within
+        return actual == expected_position
 
     def reversed(self):
         """Reverse-complement the molecule while preserving base origins."""
@@ -339,55 +413,61 @@ class GenomicLayout:
 
     def _locate(self, contig, position, allowed_origin_kinds=None):
         """Locate the first matching reference base in molecule order."""
-        offset = 0
+        offsets = self._offsets
         for index, segment in enumerate(self.segments):
             allowed = (
                 allowed_origin_kinds is None
                 or segment.origin_kind in allowed_origin_kinds)
             if (allowed and segment.contig == contig
+                    and segment.start is not None
+                    and segment.end is not None
                     and segment.start <= position <= segment.end):
                 within = (
                     position - segment.start
                     if segment.strand == "+"
                     else segment.end - position)
-                return offset + within, index, within, segment
-            offset += segment.length
+                return offsets[index] + within, index, within, segment
         raise KeyError((contig, position))
 
-    def _split_at(self, offset):
-        """Split into segment tuples before and after a molecule offset."""
-        if offset < 0 or offset > self.length:
-            raise IndexError(offset)
-        left = []
-        right = []
-        consumed = 0
-        for segment in self.segments:
-            segment_end = consumed + segment.length
-            if segment_end <= offset:
-                left.append(segment)
-            elif consumed >= offset:
-                right.append(segment)
+    def _slice_segments(self, start: int, end: int) -> Tuple[LayoutSegment, ...]:
+        """Return segments covering half-open molecule interval ``[start:end]``."""
+        if start < 0 or end < start or end > self._length:
+            raise IndexError((start, end))
+        if start == end:
+            return ()
+        segments = self.segments
+        offsets = self._offsets
+        if len(segments) == 1:
+            first_idx = 0
+            last_idx = 0
+        else:
+            first_idx = bisect_right(offsets, start) - 1
+            last_idx = bisect_right(offsets, end - 1) - 1
+        selected: list[LayoutSegment] = []
+        for idx in range(first_idx, last_idx + 1):
+            seg = segments[idx]
+            seg_start = offsets[idx]
+            seg_end = offsets[idx + 1]
+            cut_start = start - seg_start if start > seg_start else 0
+            cut_end = end - seg_start if end < seg_end else seg._length
+            if cut_start == 0 and cut_end == seg._length:
+                selected.append(seg)
             else:
-                cut = offset - consumed
-                left.append(segment.slice(0, cut))
-                right.append(segment.slice(cut, segment.length))
-            consumed = segment_end
-        return _coalesce(left), _coalesce(right)
+                sliced = seg.slice(cut_start, cut_end)
+                if sliced is not None:
+                    selected.append(sliced)
+        return tuple(selected)
 
     def slice(self, start, end):
         """Return the half-open molecule-order interval ``[start:end]``."""
-        if start < 0 or end < start or end > self.length:
-            raise IndexError((start, end))
-        _, from_start = self._split_at(start)
-        middle = self._derive(from_start)
-        selected, _ = middle._split_at(end - start)
-        return self._derive(selected)
+        return self._derive(self._slice_segments(start, end))
 
     def replace(self, start, end, replacement=()):
         """Replace a half-open molecule interval with segments."""
-        before, remainder = self._split_at(start)
-        after_layout = self._derive(remainder)
-        _, after = after_layout._split_at(end - start)
+        if start < 0 or end < start or end > self._length:
+            raise IndexError((start, end))
+        before = self._slice_segments(0, start)
+        after = self._slice_segments(end, self._length)
         return self._derive(before + tuple(replacement) + after)
 
     def genomic(self, contig, position):

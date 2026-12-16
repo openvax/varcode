@@ -413,13 +413,13 @@ class VariantCollection(Collection[Variant]):
             germline=None, validate_reference: bool = True, extra_orfs=None,
             transcript_filter=None, *, collapse_cis: bool = False,
     ) -> EffectCollection:
-        """
-        Splice-disrupting effects are always wrapped in a
-        :class:`varcode.splice_outcomes.SpliceOutcomeSet` carrying the
-        candidate mechanisms (always-on as of varcode 6.0). Mechanism
-        candidates are computed lazily — only the cheap
-        ``NormalSplicing`` candidate is built eagerly. See
-        openvax/varcode#262, #391.
+        """Predict effects for every variant in the collection.
+
+        The default ``"dna"`` annotator returns standard ``MutationEffect``
+        objects with flat :class:`~varcode.EffectCandidate` alternatives in
+        ``.candidates``. Explicitly selecting ``annotator="fast"`` retains
+        legacy :class:`~varcode.splice_outcomes.SpliceOutcomeSet` wrappers for
+        splice-disrupting effects.
 
         Parameters
         ----------

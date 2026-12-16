@@ -151,9 +151,6 @@ def attach_candidate_set(ordered):
     return top_effect
 
 
-_attach_candidate_set = attach_candidate_set
-
-
 def _unique_alleles(variants):
     """Keep the first occurrence of each normalized allele, in input order."""
     unique = []
@@ -358,7 +355,7 @@ def predict_transcript_model_effect(
         return result
     candidates = merge_classified_outcomes(outcomes)
     ordered = order_realized_candidates(candidates, classification_priority)
-    result = _attach_candidate_set(ordered)
+    result = attach_candidate_set(ordered)
     if germline_variants:
         phase_states = {h.phase_state for h in phase_hypotheses}
         result.germline_phase_state = (
@@ -506,15 +503,29 @@ def _realize_outcomes(
         except HypothesisLimitError as error:
             raise HypothesisLimitError(max_hypotheses) from error
 
+        baseline_status_tuple = tuple(baseline_statuses.values())
+        mutant_status_tuple = tuple(mutant_statuses.values())
+        baseline_products_by_plan = {}
+        mutant_products_by_plan = {}
         for baseline_plan, plan in plans:
-            baseline_product, _ = realize_splice_plan(
-                transcript, baseline_layout, baseline_plan,
-                tuple(baseline_statuses.values()),
-                cryptic_policy=cryptic_policy)
-            mutant_product, _ = realize_splice_plan(
-                transcript, mutant_layout, plan,
-                tuple(mutant_statuses.values()),
-                cryptic_policy=cryptic_policy)
+            baseline_key = id(baseline_plan)
+            baseline_product = baseline_products_by_plan.get(baseline_key)
+            if baseline_product is None:
+                baseline_product, _ = realize_splice_plan(
+                    transcript, baseline_layout, baseline_plan,
+                    baseline_status_tuple,
+                    cryptic_policy=cryptic_policy,
+                    runs=baseline_runs)
+                baseline_products_by_plan[baseline_key] = baseline_product
+            mutant_key = id(plan)
+            mutant_product = mutant_products_by_plan.get(mutant_key)
+            if mutant_product is None:
+                mutant_product, _ = realize_splice_plan(
+                    transcript, mutant_layout, plan,
+                    mutant_status_tuple,
+                    cryptic_policy=cryptic_policy,
+                    runs=mutant_runs)
+                mutant_products_by_plan[mutant_key] = mutant_product
             hypothesis = EffectHypothesis(
                 phase=_phase_items(phase_hypothesis),
                 splice_plan=plan,

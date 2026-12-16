@@ -37,6 +37,7 @@ from .effect_classes import (
     FivePrimeUTR,
     ThreePrimeUTR,
     Intronic,
+    SpliceSite,
     IntronicSpliceSite,
     SpliceAcceptor,
     SpliceDonor,
@@ -117,7 +118,7 @@ def predict_variant_effects(
         Which registered :class:`EffectAnnotator` to use per-transcript.
         ``None`` (default) picks up whatever is currently set via
         :func:`set_default_annotator` / :func:`use_annotator` — today
-        that's ``"transcript_model"``. A string is looked up in the registry;
+        that's ``"dna"``. A string is looked up in the registry;
         an instance is used directly. See openvax/varcode#271.
 
     germline : GermlineContext or None
@@ -152,7 +153,21 @@ def predict_variant_effects(
     # than Upstream/Downstream of nearby genes.
     try:
         gene_ids = variant.gene_ids
-        transcripts = variant.transcripts
+        if not gene_ids:
+            transcripts = ()
+        elif getattr(variant, "_transcripts", None) is not None:
+            transcripts = variant.transcripts
+        else:
+            from ..circular_origin import transcripts_for_gene_ids_at_locus
+            from ..variant import Variant
+
+            if (isinstance(variant, Variant)
+                    and type(variant).transcripts is Variant.transcripts):
+                transcripts = transcripts_for_gene_ids_at_locus(
+                    variant.genome, variant.contig, variant.start, variant.end,
+                    gene_ids)
+            else:
+                transcripts = variant.transcripts
     except Exception as error:
         if raise_on_error:
             raise
@@ -198,18 +213,18 @@ def predict_variant_effects(
                             variant, transcript, error)
                         effect = Failure(variant, transcript, error=str(error))
                     effects.append(effect)
+    # Preserve the wrapper contract for legacy splice-signal effects before
+    # constructing and sorting the EffectCollection once.
+    if any(isinstance(effect, SpliceSite) for effect in effects):
+        from ..splice_outcomes import enumerate_splice_outcomes
+        effects = [enumerate_splice_outcomes(effect) for effect in effects]
     annotated_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
-    collection = EffectCollection(
+    return EffectCollection(
         effects,
         annotator=annotator_name,
         annotator_version=annotator_version,
         annotated_at=annotated_at,
     )
-    # Preserve the wrapper contract for legacy splice-signal effects.
-    # splice_outcomes lives at the package root and consumes effect_classes.
-    from ..splice_outcomes import wrap_splice_effects_in_collection
-    collection = wrap_splice_effects_in_collection(collection)
-    return collection
 
 
 def predict_variant_effect_on_transcript_or_failure(variant, transcript):

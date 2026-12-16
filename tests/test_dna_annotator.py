@@ -808,3 +808,68 @@ def test_dna_deep_intronic_fast_path_parity_and_boundaries(monkeypatch):
     )
     with pytest.raises(ReferenceMismatchError):
         v_met.effect_on_transcript(met, annotator="dna")
+
+
+def test_dna_deep_intronic_indel_fast_path_and_exon_spanning_guard(monkeypatch):
+    """Deep-intronic deletions and <50bp insertions use fast-path; >=50bp insertions and exon-spanning deletions fall through."""
+    from varcode.effects.effect_classes import Intronic
+    from varcode.transcript_model import TranscriptModelEffectAnnotator
+
+    met = GENOME.transcript_by_id("ENST00000397752")   # + strand
+    tp53 = GENOME.transcript_by_id("ENST00000269305")  # - strand
+    met_pos = met.exons[13].end + 400
+    tp53_pos = tp53.exons[2].start - 400
+
+    del_30_plus = Variant(met.contig, met_pos, "A" * 31, "A", genome=GENOME)
+    ins_30_plus = Variant(met.contig, met_pos, "A", "A" + "GCT" * 10, genome=GENOME)
+    del_30_minus = Variant(tp53.contig, tp53_pos - 30, "C" * 31, "C", genome=GENOME)
+    ins_60_open = Variant(met.contig, met_pos, "A", "A" + "GCTAGC" * 10, genome=GENOME)
+
+    ex14 = met.exons[13]
+    exon_spanning_del = Variant(
+        met.contig,
+        ex14.start - 20,
+        "A" * (ex14.end - ex14.start + 41),
+        "A",
+        genome=GENOME,
+    )
+
+    tm_expected = [
+        v.effect_on_transcript(tx, annotator="transcript_model")
+        for v, tx in (
+            (del_30_plus, met),
+            (ins_30_plus, met),
+            (del_30_minus, tp53),
+        )
+    ]
+
+    full_calls = []
+    orig_full = TranscriptModelEffectAnnotator.annotate_on_transcript
+
+    def spy_full(self, variant, transcript):
+        full_calls.append((variant, transcript.id))
+        return orig_full(self, variant, transcript)
+
+    monkeypatch.setattr(TranscriptModelEffectAnnotator, "annotate_on_transcript", spy_full)
+
+    for (v, tx), tm_eff in zip(
+        ((del_30_plus, met), (ins_30_plus, met), (del_30_minus, tp53)),
+        tm_expected,
+    ):
+        u_eff = v.effect_on_transcript(tx, annotator="dna")
+        assert isinstance(u_eff, Intronic)
+        assert type(u_eff) is type(tm_eff)
+        assert u_eff.short_description == tm_eff.short_description
+        assert u_eff.mutant_protein_sequence == tm_eff.mutant_protein_sequence
+    assert full_calls == []
+
+    # >=50bp net insertion still falls through to attach open MutantTranscript template.
+    u_open = ins_60_open.effect_on_transcript(met, annotator="dna")
+    assert len(full_calls) == 1
+    assert u_open.mutant_transcript is not None
+    assert u_open.mutant_transcript.evidence.get("inserted_sequence") == "GCTAGC" * 10
+
+    # Deletion spanning an entire exon must never hit the deep-intronic fast path.
+    u_span = exon_spanning_del.effect_on_transcript(met, annotator="dna")
+    assert len(full_calls) == 2
+    assert not isinstance(u_span, Intronic)

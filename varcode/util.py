@@ -13,6 +13,7 @@
 """Utility helpers for generating synthetic random coding variants."""
 
 import random
+import weakref
 
 from pyensembl import genome_for_reference_name
 
@@ -21,8 +22,9 @@ from .variant import Variant
 from .variant_collection import VariantCollection
 from .effects.transcript_helpers import has_complete_coding_sequence
 
-# cache lists of all transcript IDs for difference Ensembl releases
-_transcript_ids_cache = {}
+# Weakly cached transcript ID lists per Genome instance so temporary/test
+# genomes are garbage-collected instead of pinned process-wide.
+_transcript_ids_cache: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()
 
 def random_variants(
         count,
@@ -50,11 +52,16 @@ def random_variants(
     if genome is None:
         genome = genome_for_reference_name(genome_name)
 
-    if genome in _transcript_ids_cache:
-        transcript_ids = _transcript_ids_cache[genome]
-    else:
+    try:
+        transcript_ids = _transcript_ids_cache.get(genome)
+    except TypeError:
+        transcript_ids = None
+    if transcript_ids is None:
         transcript_ids = genome.transcript_ids()
-        _transcript_ids_cache[genome] = transcript_ids
+        try:
+            _transcript_ids_cache[genome] = transcript_ids
+        except TypeError:
+            pass
 
     variants = []
 

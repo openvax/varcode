@@ -236,6 +236,40 @@ def test_root_api_surface_is_strictly_reduced_and_compat_preserved():
         # Runtime lazy compatibility remains intact during 14.x.
         assert getattr(varcode, name) is not None
 
+    # Public submodules resolve consistently via varcode.<submodule>.
+    for submod in (
+        "cli",
+        "collection",
+        "dna_annotator",
+        "effect_summary",
+        "genomic_layout",
+        "prediction_refinement",
+        "protein_completeness",
+        "provenance",
+        "splice_events",
+        "transcript_layout",
+    ):
+        assert getattr(varcode, submod).__name__ == f"varcode.{submod}"
+
+    # Utility transcript-ID cache uses weak references so temporary genomes can be freed.
+    import gc
+    import weakref
+    import varcode.util as varcode_util
+
+    assert isinstance(varcode_util._transcript_ids_cache, weakref.WeakKeyDictionary)
+
+    class _TempGenome:
+        def transcript_ids(self):
+            return []
+
+    temp_genome = _TempGenome()
+    varcode_util._transcript_ids_cache[temp_genome] = []
+    assert temp_genome in varcode_util._transcript_ids_cache
+    ref = weakref.ref(temp_genome)
+    del temp_genome
+    gc.collect()
+    assert ref() is None
+
 
 # =====================================================================
 # 1. Stage 4: Disjoint altered protein intervals for distant cis edits

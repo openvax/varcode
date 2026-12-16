@@ -115,9 +115,17 @@ def _exon_join_to_junction(
 def _reference_exon_joins(transcript: Any) -> set[Tuple[str, int, int]]:
     """Canonical ``(contig, donor_base, acceptor_base)`` pairs for ``transcript``."""
     strand = "-" if getattr(transcript, "on_backward_strand", False) else "+"
-    exons = getattr(transcript, "exons", ())
     contig = str(getattr(transcript, "contig", ""))
-    joins: set[Tuple[str, int, int]] = set()
+    raw_intervals = getattr(transcript, "exon_intervals", None)
+    if isinstance(raw_intervals, (list, tuple)):
+        joins: set[Tuple[str, int, int]] = set()
+        for (l_start, l_end), (r_start, r_end) in zip(raw_intervals, raw_intervals[1:]):
+            donor = int(l_end) if strand == "+" else int(l_start)
+            acceptor = int(r_start) if strand == "+" else int(r_end)
+            joins.add((contig, donor, acceptor))
+        return joins
+    exons = getattr(transcript, "exons", ())
+    joins = set()
     for left, right in zip(exons, exons[1:]):
         _, donor = _exon_donor_and_acceptor(left, strand)
         acceptor, _ = _exon_donor_and_acceptor(right, strand)
@@ -747,6 +755,8 @@ def _try_dna_fast_path(
     """Safe fast-path for noncoding, incomplete, and interior coding small variants."""
     if getattr(variant, "is_structural", False) or getattr(variant, "alt_assembly", None):
         return None
+    if _needs_open_template(variant):
+        return None
     if cryptic_policy is not None and cryptic_policy.splice_scorer is not None:
         return None
     if variant_has_ml_splice_info(variant):
@@ -761,8 +771,6 @@ def _try_dna_fast_path(
     ref = getattr(variant, "trimmed_ref", "")
     alt = getattr(variant, "trimmed_alt", "")
     if not ref and not alt:
-        return None
-    if len(ref) >= _FAST_PATH_MAX_ALLELE_BP or len(alt) >= _FAST_PATH_MAX_ALLELE_BP:
         return None
     if alt and not (_ACGT.issuperset(alt.upper())):
         return None
@@ -821,6 +829,9 @@ def _try_dna_fast_path(
         effect = Intronic(variant, transcript, nearest_exon=None, distance_to_exon=0)
         effect.mutant_protein_sequence = ref_protein
         return _wrap_simple_dna_effect(effect, variant)
+
+    if len(ref) >= _FAST_PATH_MAX_ALLELE_BP or len(alt) >= _FAST_PATH_MAX_ALLELE_BP:
+        return None
 
     ex_start, ex_end, ex_cdna_off = matched_exon
     orig_ref = getattr(variant, "ref", "")

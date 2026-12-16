@@ -169,17 +169,30 @@ def effect_priority(effect):
     Shared transcript comparisons rank by their most severe retained
     candidate. Selecting an effect never drops its other hypotheses.
     """
+    # Inspect already-attached candidates in __dict__ so we never trigger lazy
+    # SpliceOutcomeSet.candidates materialization during priority ranking.
+    effect_dict = getattr(effect, "__dict__", None)
+    if effect_dict is None:
+        return classification_priority(effect)
+    attached_candidates = (
+        effect_dict.get("candidates")
+        or effect_dict.get("_candidates")
+        or ()
+    )
+    has_realized = bool(effect_dict.get("realized_candidates"))
+    if not has_realized:
+        if not attached_candidates:
+            return classification_priority(effect)
+        # Single self-referencing candidate (e.g. deterministic dna fast-path
+        # effects) always terminates on effect itself.
+        if (len(attached_candidates) == 1
+                and getattr(attached_candidates[0], "effect", None) is effect):
+            return classification_priority(effect)
+
     from ..effect_candidates import EffectCandidate
     from ..effect_traversal import iter_candidate_effects
 
-    # Inspect already-attached candidates in __dict__ so we never trigger lazy
-    # SpliceOutcomeSet.candidates materialization during priority ranking.
-    attached_candidates = (
-        effect.__dict__.get("candidates")
-        or effect.__dict__.get("_candidates")
-        or ()
-    )
-    if getattr(effect, "realized_candidates", None) or any(
+    if has_realized or any(
         isinstance(c, EffectCandidate)
         and (c.source == "varcode.dna" or c.uncertainty or c.outcomes)
         for c in attached_candidates

@@ -17,7 +17,7 @@ from contextvars import ContextVar
 from dataclasses import dataclass
 from typing import Any, Mapping, Optional
 
-from .circular_origin import exon_number_before_origin, origin_partners
+from .circular_origin import TranscriptFrame, exon_number_before_origin, origin_partners
 from .effect_hypotheses import (
     SpliceAxis,
     SpliceOption,
@@ -316,9 +316,15 @@ def _site_context(layout, run, side):
 
 def donor_status(transcript, layout, run):
     """Return ``(strength, reason)`` for an exon occurrence's donor."""
-    direction = -1 if transcript.on_backward_strand else 1
-    expected = run.reference_start if direction == -1 else run.reference_end
+    backward = transcript.on_backward_strand
+    direction = -1 if backward else 1
+    expected = run.reference_start if backward else run.reference_end
     last_offset = run.layout_end - 1
+    if layout.is_contiguous_reference_window(
+            last_offset - 2, last_offset + 6,
+            transcript.contig, "-" if backward else "+",
+            last_offset, expected):
+        return "intact", ""
     contig, position, _ = layout.origin(last_offset)
     if contig != transcript.contig or position != expected:
         return "lost", "exon end removed"
@@ -355,9 +361,15 @@ def donor_status(transcript, layout, run):
 
 def acceptor_status(transcript, layout, run):
     """Return ``(strength, reason)`` for an exon occurrence's acceptor."""
-    direction = -1 if transcript.on_backward_strand else 1
-    expected = run.reference_end if direction == -1 else run.reference_start
+    backward = transcript.on_backward_strand
+    direction = -1 if backward else 1
+    expected = run.reference_end if backward else run.reference_start
     first_offset = run.layout_start
+    if layout.is_contiguous_reference_window(
+            first_offset - 3, first_offset,
+            transcript.contig, "-" if backward else "+",
+            first_offset, expected):
+        return "intact", ""
     contig, position, _ = layout.origin(first_offset)
     if contig != transcript.contig or position != expected:
         return "lost", "exon start removed"
@@ -401,7 +413,7 @@ def disrupted_splice_sites(
     """Return every non-intact or ML-flagged donor/acceptor in the realized layout."""
     if runs is None:
         runs = build_exon_runs(transcript, layout)
-    n_exons = len(transcript.exons)
+    n_exons = len(TranscriptFrame(transcript).exon_intervals)
     # The exons on either side of a circular origin meet without an intron.
     exon_before_origin = exon_number_before_origin(transcript)
     statuses_by_key: dict[SpliceSiteKey, SpliceSiteStatus] = {}

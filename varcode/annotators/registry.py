@@ -39,20 +39,10 @@ _AnnotatorT = TypeVar("_AnnotatorT", bound="EffectAnnotator")
 _REGISTRY: dict[str, EffectAnnotator] = {}
 _DEFAULT_NAME = "dna"
 _DEPRECATED_NAMES: frozenset[str] = frozenset({"protein_diff"})
-_DEPRECATED_ALIASES: dict[str, str] = {}
 
 
 def _resolve_registered_name(name: str) -> str:
-    """Map deprecated aliases to canonical names and warn on deprecated choices."""
-    if name in _DEPRECATED_ALIASES:
-        target = _DEPRECATED_ALIASES[name]
-        warnings.warn(
-            "Annotator name %r is a deprecated alias for %r; use %r instead."
-            % (name, target, target),
-            DeprecationWarning,
-            stacklevel=3,
-        )
-        return target
+    """Warn on deprecated registered annotator choices."""
     if name in _DEPRECATED_NAMES and name in _REGISTRY:
         warnings.warn(
             "Annotator %r is deprecated and will be removed in a future release; "
@@ -117,8 +107,8 @@ def registered_annotators(*, include_deprecated: bool = False) -> tuple[str, ...
     Parameters
     ----------
     include_deprecated : bool, default False
-        When True, also include deprecated annotator names and aliases
-        (such as ``"protein_diff"`` and ``"unified"``).
+        When True, also include deprecated annotator names
+        (such as ``"protein_diff"``).
 
     Returns
     -------
@@ -128,13 +118,7 @@ def registered_annotators(*, include_deprecated: bool = False) -> tuple[str, ...
         registered).
     """
     names = set(_REGISTRY)
-    if include_deprecated:
-        names.update(
-            alias
-            for alias, target in _DEPRECATED_ALIASES.items()
-            if target in _REGISTRY
-        )
-    else:
+    if not include_deprecated:
         names -= _DEPRECATED_NAMES
     return tuple(sorted(names))
 
@@ -186,7 +170,7 @@ def use_annotator(name_or_instance: str | EffectAnnotator) -> Generator[None, No
 
     Useful for sequential comparisons and scoped overrides::
 
-        with varcode.use_annotator("protein_diff"):
+        with varcode.use_annotator("transcript_model"):
             effects = variant_collection.effects()
 
     Accepts the same argument shape as the ``annotator=`` kwarg:

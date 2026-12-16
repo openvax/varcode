@@ -511,7 +511,8 @@ def _junctions_for_bounds(transcript, layout, selected, bounds):
 
 
 def realize_splice_plan(
-        transcript, layout, plan, statuses, scan_flank=50, cryptic_policy=None):
+        transcript, layout, plan, statuses, scan_flank=50, cryptic_policy=None,
+        runs=None):
     """Realize exon-skip, retention and cryptic choices on one layout.
 
     Returns ``(product, unresolved_mechanisms)``. Sequence-free tier 0 can
@@ -523,7 +524,8 @@ def realize_splice_plan(
         if cryptic_policy is not None
         else CrypticSplicePolicy(scan_flank=scan_flank)
     )
-    runs = build_exon_runs(transcript, layout)
+    if runs is None:
+        runs = build_exon_runs(transcript, layout)
     run_by_key = {run.key: run for run in runs}
     selected = [run_by_key[key] for key in plan.kept_runs if key in run_by_key]
     bounds = {run.key: [run.layout_start, run.layout_end] for run in selected}
@@ -657,11 +659,16 @@ def _variant_interval(variant):
 def _unchanged_product_effect(variant, transcript, mutant):
     """Classify by genomic location when the translated protein is unchanged."""
     start, end = _variant_interval(variant)
-    exons = tuple(transcript.exons)
+    raw_intervals = getattr(transcript, "exon_intervals", None)
+    exon_bounds = (
+        raw_intervals
+        if isinstance(raw_intervals, (list, tuple))
+        else tuple((exon.start, exon.end) for exon in transcript.exons)
+    )
     overlapping_positions = []
-    for exon in exons:
-        overlap_start = max(start, exon.start)
-        overlap_end = min(end, exon.end)
+    for exon_start, exon_end in exon_bounds:
+        overlap_start = max(start, exon_start)
+        overlap_end = min(end, exon_end)
         if overlap_start <= overlap_end:
             overlapping_positions.extend((overlap_start, overlap_end))
     if not overlapping_positions:
