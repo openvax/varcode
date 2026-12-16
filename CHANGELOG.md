@@ -1,5 +1,16 @@
 # Change Log
 
+## v14.8.0
+
+- Harmonize shared germline and mixed SNV/SV VCF CLI inputs across the OpenVax stack (#877):
+  - Add `add_germline_args()` and `germline_context_from_args()` to `varcode.cli` (with opt-in `include_germline=False` on `add_variant_args()` and `make_variants_parser()` to avoid conflicts with existing downstream CLIs) and wire repeatable `--germline-vcf` into `varcode effects`.
+  - Add `VariantCollection.partition_structural_variants()` returning `(small_variants, structural_variants)` with metadata and source provenance preserved so downstream callers can route mixed `--vcf` inputs without separate `--sv-vcf` / `--sv-variants` flags.
+  - Parse `INFO/CHR2` (with `INFO/POS2` or `INFO/END`, plus optional Delly `INFO/CT`) onto `mate_contig` / `mate_start` for symbolic `<TRA>` / `<BND>` alleles in `sv_allele_parser.parse_symbolic_alt()`, preventing cross-contig `END < start` errors on Sniffles2/Delly translocation VCFs.
+
+## v14.7.14
+
+- Support `datacache 2.x` (#876).
+
 ## v14.7.13
 
 - Remove unused single-result private wrappers (`_haplotype_slot`, `_best_cryptic_boundary`, `_in_splice_window`) superseded by multi-result helpers (#872).

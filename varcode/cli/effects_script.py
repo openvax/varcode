@@ -22,6 +22,7 @@ from .variant_args import (
     check_output_directory,
     configure_cli_logging,
     exit_on_user_error,
+    germline_context_from_args,
     make_variants_parser,
     variant_collection_from_args,
     write_cli_dataframe,
@@ -60,7 +61,7 @@ def add_effects_args(parser):
 
 def attach_effects_parser(parser):
     """Attach both shared variant options and ``effects`` options onto a subparser."""
-    add_variant_args(parser)
+    add_variant_args(parser, include_germline=True)
     return add_effects_args(parser)
 
 
@@ -69,6 +70,7 @@ arg_parser = make_variants_parser(
     description="Annotate variants with overlapping gene names and predicted coding effects",
     epilog="Other subcommands: varcode genes (see `varcode --help`)",
     add_version=True,
+    include_germline=True,
 )
 add_effects_args(arg_parser)
 
@@ -100,6 +102,7 @@ def main(args_list=None):
         if args.output_csv:
             check_output_directory(args.output_csv)
         variants = variant_collection_from_args(args)
+        germline_context = germline_context_from_args(args)
         from ..extra_orfs import prepare_extra_orfs
         selection = args.extra_orfs
         if selection and "all" in selection:
@@ -111,8 +114,13 @@ def main(args_list=None):
             for genome in {id(v.genome): v.genome for v in variants}.values():
                 extra_orfs.for_genome(genome)
     try:
-        effects = variants.effects(
-            raise_on_error=False if args.skip_errors else None, extra_orfs=extra_orfs)
+        effects_kwargs = dict(
+            raise_on_error=False if args.skip_errors else None,
+            extra_orfs=extra_orfs,
+        )
+        if germline_context is not None:
+            effects_kwargs["germline"] = germline_context
+        effects = variants.effects(**effects_kwargs)
     except ReferenceMismatchError as error:
         arg_parser.exit(1, "%s: error: %s Use --skip-errors to retain failed annotations.\n" % (
             arg_parser.prog, error))
