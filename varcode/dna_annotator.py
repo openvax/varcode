@@ -40,12 +40,15 @@ from .effect_candidates import EffectCandidate
 from .effects.classify import classify_from_protein_diff
 from .effects.codon_tables import STANDARD, codon_table_for_transcript
 from .effects.effect_classes import (
+    FivePrimeUTR,
     IncompleteTranscript,
     Intronic,
     NoncodingTranscript,
+    PrematureStop,
     Silent,
+    Substitution,
+    ThreePrimeUTR,
 )
-from .effects.fast_path import try_fast_path_snv
 from .effects.selenocysteine import reference_selenocysteine
 from .effects.transcript_helpers import (
     has_complete_coding_sequence,
@@ -644,8 +647,14 @@ def _flatten_to_candidates(effect: Any, transcript: Any) -> Tuple[EffectCandidat
 # ---------------------------------------------------------------------------
 
 
-_TRANSCRIPT_FAST_PATH_CACHE: WeakKeyDictionary[
-    Any, Optional[Tuple[str, Tuple[Tuple[int, int, int], ...], int, int, int, str, str]]
+_TRANSCRIPT_GEOMETRY_CACHE: WeakKeyDictionary[
+    Any, Optional[Tuple[str, Tuple[Tuple[int, int, int], ...], int, int]]
+] = WeakKeyDictionary()
+_TRANSCRIPT_INTRONIC_PROTEIN_CACHE: WeakKeyDictionary[Any, Optional[str]] = (
+    WeakKeyDictionary()
+)
+_TRANSCRIPT_CODING_CACHE: WeakKeyDictionary[
+    Any, Optional[Tuple[int, int, str, str]]
 ] = WeakKeyDictionary()
 _STANDARD_FORWARD = STANDARD.forward_table
 _STANDARD_STOPS = STANDARD.stop_codons
@@ -653,18 +662,16 @@ _ACGT = frozenset("ACGT")
 _INTRONIC_SPLICE_MARGIN_BP = 7
 
 
-def _transcript_fast_path_info(
+def _transcript_geometry_info(
     transcript: Any,
-) -> Optional[Tuple[str, Tuple[Tuple[int, int, int], ...], int, int, int, str, str]]:
-    """Cached per-transcript geometry & sequence for the guarded DNA fast-path."""
+) -> Optional[Tuple[str, Tuple[Tuple[int, int, int], ...], int, int]]:
+    """Cached per-transcript exon geometry without loading cDNA or protein FASTAs."""
     try:
-        return _TRANSCRIPT_FAST_PATH_CACHE[transcript]
+        return _TRANSCRIPT_GEOMETRY_CACHE[transcript]
     except (KeyError, TypeError):
         pass
 
-    result: Optional[
-        Tuple[str, Tuple[Tuple[int, int, int], ...], int, int, int, str, str]
-    ] = None
+    result: Optional[Tuple[str, Tuple[Tuple[int, int, int], ...], int, int]] = None
     strand = "-" if transcript.on_backward_strand else "+"
     raw_intervals = getattr(transcript, "exon_intervals", None)
     if raw_intervals:
@@ -683,38 +690,91 @@ def _transcript_fast_path_info(
                 raw_bounds[i + 1][1] >= raw_bounds[i][0]
                 for i in range(len(raw_bounds) - 1)
             )
+    if not wraps_origin:
+        exon_spans_list = []
+        cdna_off = 0
+        for lo, hi in raw_bounds:
+            exon_spans_list.append((lo, hi, cdna_off))
+            cdna_off += hi - lo + 1
+        tx_min = min(raw_bounds[0][0], raw_bounds[-1][0])
+        tx_max = max(raw_bounds[0][1], raw_bounds[-1][1])
+        result = (strand, tuple(exon_spans_list), tx_min, tx_max)
+
+    try:
+        _TRANSCRIPT_GEOMETRY_CACHE[transcript] = result
+    except TypeError:
+        pass
+    return result
+
+
+def _transcript_intronic_protein(transcript: Any) -> Optional[str]:
+    """Cached reference protein for deep-intronic fast-path without loading cDNA."""
+    try:
+        return _TRANSCRIPT_INTRONIC_PROTEIN_CACHE[transcript]
+    except (KeyError, TypeError):
+        pass
+
+    result: Optional[str] = None
+    if codon_table_for_transcript(transcript) is STANDARD:
+        raw_protein = transcript.protein_sequence
+        if raw_protein is not None:
+            ref_protein = str(raw_protein)
+            if ref_protein.startswith("M") and "X" not in ref_protein:
+                result = ref_protein
+
+    try:
+        _TRANSCRIPT_INTRONIC_PROTEIN_CACHE[transcript] = result
+    except TypeError:
+        pass
+    return result
+
+
+def _transcript_coding_info(
+    transcript: Any,
+    exon_spans: Tuple[Tuple[int, int, int], ...],
+) -> Optional[Tuple[int, int, str, str]]:
+    """Cached per-transcript cDNA/CDS geometry for exonic UTR and coding fast-paths."""
+    try:
+        return _TRANSCRIPT_CODING_CACHE[transcript]
+    except (KeyError, TypeError):
+        pass
+
+    result: Optional[Tuple[int, int, str, str]] = None
     if (
-        not wraps_origin
-        and not reference_selenocysteine(transcript)
+        not reference_selenocysteine(transcript)
         and codon_table_for_transcript(transcript) is STANDARD
     ):
         cds_start = min(transcript.start_codon_spliced_offsets)
         seq = str(transcript.sequence)
-        if seq[cds_start : cds_start + 3].upper() == "ATG":
+        expected_cdna_len = (
+            exon_spans[-1][2] + (exon_spans[-1][1] - exon_spans[-1][0] + 1)
+            if exon_spans
+            else 0
+        )
+        if expected_cdna_len == len(seq) and seq[cds_start : cds_start + 3].upper() == "ATG":
             raw_protein = transcript.protein_sequence
             if raw_protein is not None:
                 ref_protein = str(raw_protein)
                 if "X" not in ref_protein:
-                    exon_spans_list = []
-                    cdna_off = 0
-                    for lo, hi in raw_bounds:
-                        exon_spans_list.append((lo, hi, cdna_off))
-                        cdna_off += hi - lo + 1
-                    if cdna_off == len(seq):
-                        tx_min = min(raw_bounds[0][0], raw_bounds[-1][0])
-                        tx_max = max(raw_bounds[0][1], raw_bounds[-1][1])
-                        result = (
-                            strand,
-                            tuple(exon_spans_list),
-                            tx_min,
-                            tx_max,
-                            cds_start,
-                            seq,
-                            ref_protein,
-                        )
+                    cds_len = len(ref_protein) * 3
+                    cds_stop_end = -1
+                    stop_codon = seq[
+                        cds_start + cds_len : cds_start + cds_len + 3
+                    ].upper()
+                    if len(stop_codon) == 3 and stop_codon in _STANDARD_STOPS:
+                        try:
+                            stop_offsets = tuple(transcript.stop_codon_spliced_offsets)
+                        except (AttributeError, ValueError):
+                            stop_offsets = ()
+                        if (
+                            stop_offsets
+                            and max(stop_offsets) + 1 == cds_start + cds_len + 3
+                        ):
+                            cds_stop_end = cds_len + 3
+                    result = (cds_start, cds_stop_end, seq, ref_protein)
 
     try:
-        _TRANSCRIPT_FAST_PATH_CACHE[transcript] = result
+        _TRANSCRIPT_CODING_CACHE[transcript] = result
     except TypeError:
         pass
     return result
@@ -781,18 +841,10 @@ def _try_dna_fast_path(
     if getattr(variant, "contig", None) != getattr(transcript, "contig", None):
         return None
 
-    info = _transcript_fast_path_info(transcript)
-    if info is None:
+    geometry = _transcript_geometry_info(transcript)
+    if geometry is None:
         return None
-    (
-        strand,
-        exon_spans,
-        tx_min,
-        tx_max,
-        cds_start,
-        seq,
-        ref_protein,
-    ) = info
+    strand, exon_spans, tx_min, tx_max = geometry
 
     v_start = variant.trimmed_base1_start
     v_end = variant.trimmed_base1_end
@@ -824,6 +876,9 @@ def _try_dna_fast_path(
     if matched_exon is None:
         if near_any_exon or g_start < tx_min or g_end > tx_max:
             return None
+        ref_protein = _transcript_intronic_protein(transcript)
+        if ref_protein is None:
+            return None
         if ref:
             genome = getattr(variant, "genome", None)
             if genome is not None:
@@ -834,8 +889,10 @@ def _try_dna_fast_path(
         effect.mutant_protein_sequence = ref_protein
         return _wrap_simple_dna_effect(effect, variant)
 
-    if len(ref) >= _FAST_PATH_MAX_ALLELE_BP or len(alt) >= _FAST_PATH_MAX_ALLELE_BP:
+    coding_info = _transcript_coding_info(transcript, exon_spans)
+    if coding_info is None:
         return None
+    cds_start, cds_stop_end, seq, ref_protein = coding_info
 
     ex_start, ex_end, ex_cdna_off = matched_exon
     orig_ref = getattr(variant, "ref", "")
@@ -878,6 +935,20 @@ def _try_dna_fast_path(
 
     cds_edit_start = cdna_start - cds_start
     cds_edit_end = cdna_end - cds_start
+    if cds_edit_end < 0 or (ref and cds_edit_end == 0):
+        effect = FivePrimeUTR(variant, transcript)
+        effect.mutant_protein_sequence = ref_protein
+        return _wrap_simple_dna_effect(effect, variant)
+    if cds_stop_end >= 0 and (
+        cds_edit_start > cds_stop_end or (ref and cds_edit_start == cds_stop_end)
+    ):
+        effect = ThreePrimeUTR(variant, transcript)
+        effect.mutant_protein_sequence = ref_protein
+        return _wrap_simple_dna_effect(effect, variant)
+
+    if len(ref) >= _FAST_PATH_MAX_ALLELE_BP or len(alt) >= _FAST_PATH_MAX_ALLELE_BP:
+        return None
+
     cds_len = len(ref_protein) * 3
     if cds_edit_start < 3 or cds_edit_end >= cds_len:
         return None
@@ -886,18 +957,46 @@ def _try_dna_fast_path(
     cdna_alt = (reverse_complement(alt) if strand == "-" else alt).upper()
 
     if len(cdna_ref) == 1 and len(cdna_alt) == 1:
-        effect = try_fast_path_snv(
+        aa_pos = cds_edit_start // 3
+        codon_cdna_start = cds_start + aa_pos * 3
+        ref_codon = seq[codon_cdna_start : codon_cdna_start + 3].upper()
+        if len(ref_codon) != 3:
+            return None
+        offset_in_codon = cds_edit_start % 3
+        mutant_codon = (
+            ref_codon[:offset_in_codon]
+            + cdna_alt
+            + ref_codon[offset_in_codon + 1 :]
+        )
+        aa_ref = ref_protein[aa_pos]
+        if mutant_codon in _STANDARD_STOPS:
+            effect = PrematureStop(
+                variant=variant,
+                transcript=transcript,
+                aa_mutation_start_offset=aa_pos,
+                aa_ref=aa_ref,
+                aa_alt="",
+            )
+            return _wrap_simple_dna_effect(effect, variant)
+        aa_alt = _STANDARD_FORWARD.get(mutant_codon)
+        if aa_alt is None:
+            return None
+        if aa_ref == aa_alt:
+            effect = Silent(
+                variant=variant,
+                transcript=transcript,
+                aa_pos=aa_pos,
+                aa_ref=aa_ref,
+            )
+            effect.mutant_protein_sequence = ref_protein
+            return _wrap_simple_dna_effect(effect, variant)
+        effect = Substitution(
             variant=variant,
             transcript=transcript,
-            trimmed_cdna_ref=cdna_ref,
-            trimmed_cdna_alt=cdna_alt,
-            sequence_from_start_codon=seq[cds_start:],
-            cds_offset=cds_edit_start,
+            aa_mutation_start_offset=aa_pos,
+            aa_ref=aa_ref,
+            aa_alt=aa_alt,
         )
-        if effect is None:
-            return None
-        if isinstance(effect, Silent):
-            effect.mutant_protein_sequence = ref_protein
         return _wrap_simple_dna_effect(effect, variant)
 
     first_codon = cds_edit_start // 3

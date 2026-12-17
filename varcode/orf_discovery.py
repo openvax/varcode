@@ -306,7 +306,28 @@ def discover_created_orfs(effect, *, policy=None):
             context.update(transcript_id=node.transcript_id,
                            reference=reference_metadata(getattr(node.reference_transcript, "genome", None)))
         if isinstance(candidate, EffectCandidate):
-            outcomes = candidate.outcomes or (None,)
+            outcomes = candidate.outcomes
+            if (
+                not outcomes
+                and candidate.source == "varcode.dna"
+                and not candidate.uncertainty
+                and node is not None
+                and node.variant is not None
+                and node.reference_transcript is not None
+                and not getattr(node.variant, "is_structural", False)
+            ):
+                from .transcript_model import TranscriptModelEffectAnnotator
+
+                realized = TranscriptModelEffectAnnotator().annotate_on_transcript(
+                    node.variant, node.reference_transcript
+                )
+                realized_cands = getattr(realized, "realized_candidates", None) or ()
+                outcomes = tuple(
+                    item
+                    for rc in realized_cands
+                    for item in getattr(rc, "outcomes", ())
+                )
+            outcomes = outcomes or (None,)
             phase_mass = (
                 candidate.phase_mass
                 if candidate.phase_mass is not None

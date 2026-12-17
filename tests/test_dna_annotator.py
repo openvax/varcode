@@ -878,3 +878,122 @@ def test_dna_deep_intronic_indel_fast_path_and_exon_spanning_guard(monkeypatch):
     u_span = exon_spanning_del.effect_on_transcript(met, annotator="dna")
     assert len(full_calls) == 2
     assert not isinstance(u_span, Intronic)
+
+
+def test_dna_utr_fast_path_parity_and_boundary_guards(monkeypatch):
+    """Interior 5' and 3' UTR variants use the fast path while codon-adjacent boundaries fall through."""
+    from varcode.effects.effect_classes import FivePrimeUTR, ThreePrimeUTR
+    from varcode.transcript_model import TranscriptModelEffectAnnotator
+
+    met = GENOME.transcript_by_id("ENST00000397752")   # + strand
+    tp53 = GENOME.transcript_by_id("ENST00000269305")  # - strand
+
+    def genomic_pos_for_offset(tx, offset):
+        cdna_off = 0
+        for lo, hi in tx.exon_intervals:
+            length = hi - lo + 1
+            if cdna_off <= offset < cdna_off + length:
+                delta = offset - cdna_off
+                return hi - delta if tx.on_backward_strand else lo + delta
+            cdna_off += length
+        raise AssertionError(f"offset {offset} outside {tx.id}")
+
+    def ref_base_at_offset(tx, offset):
+        base = str(tx.sequence[offset]).upper()
+        if tx.on_backward_strand:
+            return {"A": "T", "T": "A", "C": "G", "G": "C"}[base]
+        return base
+
+    def alt_base(base):
+        return "A" if base != "A" else "G"
+
+    def interior_utr_offset(tx, lo_off, hi_off):
+        """Pick an interior cDNA offset in [lo_off, hi_off) away from splice windows."""
+        cdna_off = 0
+        last_idx = len(tx.exon_intervals) - 1
+        for idx, (ex_start, ex_end) in enumerate(tx.exon_intervals):
+            ex_len = ex_end - ex_start + 1
+            safe_lo = cdna_off + (2 if idx > 0 else 0)
+            safe_hi = cdna_off + ex_len - (4 if idx < last_idx else 0)
+            start = max(lo_off, safe_lo)
+            end = min(hi_off, safe_hi)
+            if start < end:
+                return (start + end) // 2
+            cdna_off += ex_len
+        raise AssertionError(f"no interior UTR offset in [{lo_off}, {hi_off}) for {tx.id}")
+
+    utr_cases = []
+    for tx in (met, tp53):
+        cds_start = min(tx.start_codon_spliced_offsets)
+        cds_end = max(tx.stop_codon_spliced_offsets) + 1
+        five_off = interior_utr_offset(tx, 0, cds_start)
+        three_off = interior_utr_offset(tx, cds_end, len(tx.sequence))
+        five_pos = genomic_pos_for_offset(tx, five_off)
+        three_pos = genomic_pos_for_offset(tx, three_off)
+        five_ref = ref_base_at_offset(tx, five_off)
+        three_ref = ref_base_at_offset(tx, three_off)
+        utr_cases.append((Variant(tx.contig, five_pos, five_ref, alt_base(five_ref), genome=GENOME), tx, FivePrimeUTR))
+        utr_cases.append((Variant(tx.contig, three_pos, three_ref, alt_base(three_ref), genome=GENOME), tx, ThreePrimeUTR))
+
+    tm_expected = [
+        v.effect_on_transcript(tx, annotator="transcript_model")
+        for v, tx, _ in utr_cases
+    ]
+
+    full_calls = []
+    orig_full = TranscriptModelEffectAnnotator.annotate_on_transcript
+
+    def spy_full(self, variant, transcript):
+        full_calls.append((variant, transcript.id))
+        return orig_full(self, variant, transcript)
+
+    monkeypatch.setattr(TranscriptModelEffectAnnotator, "annotate_on_transcript", spy_full)
+
+    for (v, tx, expected_cls), tm_eff in zip(utr_cases, tm_expected):
+        u_eff = v.effect_on_transcript(tx, annotator="dna")
+        assert isinstance(u_eff, expected_cls)
+        assert type(u_eff) is type(tm_eff)
+        assert u_eff.short_description == tm_eff.short_description
+        assert u_eff.mutant_protein_sequence == tm_eff.mutant_protein_sequence
+        assert len(u_eff.candidates) == 1
+    assert full_calls == []
+
+    # Reference mismatch in UTR still raises ReferenceMismatchError on fast path.
+    bad_v, bad_tx, _ = utr_cases[0]
+    wrong_ref = next(b for b in "ACGT" if b not in (bad_v.ref, bad_v.alt))
+    with pytest.raises(ReferenceMismatchError):
+        Variant(bad_v.contig, bad_v.start, wrong_ref, bad_v.alt, genome=GENOME).effect_on_transcript(
+            bad_tx, annotator="dna"
+        )
+
+    # Start-codon hit must still fall through to full model.
+    met_start_pos = genomic_pos_for_offset(met, min(met.start_codon_spliced_offsets))
+    met_start_ref = ref_base_at_offset(met, min(met.start_codon_spliced_offsets))
+    v_start = Variant(met.contig, met_start_pos, met_start_ref, alt_base(met_start_ref), genome=GENOME)
+    u_start = v_start.effect_on_transcript(met, annotator="dna")
+    assert len(full_calls) == 1
+    assert not isinstance(u_start, FivePrimeUTR)
+
+
+def test_dna_deep_intronic_fast_path_skips_cdna_sequence_load():
+    """Deep-intronic fast path uses exon geometry + protein sequence without loading cDNA."""
+    from varcode.effects.effect_classes import Intronic
+
+    met = GENOME.transcript_by_id("ENST00000397752")
+
+    class NoSequenceTranscriptProxy:
+        def __init__(self, wrapped):
+            self._wrapped = wrapped
+
+        @property
+        def sequence(self):
+            raise AssertionError("deep-intronic fast path must not load transcript.sequence")
+
+        def __getattr__(self, name):
+            return getattr(self._wrapped, name)
+
+    proxy = NoSequenceTranscriptProxy(met)
+    v_intronic = Variant(met.contig, met.exons[13].end + 400, "A", "G", genome=GENOME)
+    eff = v_intronic.effect_on_transcript(proxy, annotator="dna")
+    assert isinstance(eff, Intronic)
+    assert eff.mutant_protein_sequence == str(met.protein_sequence)
