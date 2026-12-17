@@ -521,8 +521,13 @@ def test_dna_interoperates_with_priority_proteome_orf_discovery_and_mt_polya():
     weak_donor = Variant("7", 117531117, "A", "C", genome=GENOME)
     u_splice = weak_donor.effect_on_transcript(cftr, annotator="dna")
     del_alt = next(c.effect for c in u_splice.candidates if isinstance(c.effect, Deletion))
-    assert effect_priority(u_splice) >= classification_priority(del_alt)
-    assert list(EffectCollection([u_splice]).filter_by_effect_priority(Deletion)) == [u_splice]
+    assert effect_priority(u_splice) == classification_priority(u_splice)
+    assert list(EffectCollection([u_splice]).drop_silent_and_noncoding()) == [u_splice]
+    strong_donor = Variant("7", 117531115, "G", "A", genome=GENOME).effect_on_transcript(
+        cftr, annotator="dna"
+    )
+    assert effect_priority(strong_donor) >= classification_priority(del_alt)
+    assert list(EffectCollection([strong_donor]).filter_by_effect_priority(Deletion)) == [strong_donor]
 
     braf = GENOME.transcript_by_id("ENST00000288602")
     u_v600e = Variant("7", 140753336, "A", "T", genome=GENOME).effect_on_transcript(

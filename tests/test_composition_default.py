@@ -116,7 +116,7 @@ def test_default_deletion_crossing_splice_window_keeps_mechanisms(transcript, st
 
 
 def test_default_filtering_and_priority_preserve_alternatives_to_normal_splicing(transcript):
-    from varcode import effect_priority
+    from varcode import classification_priority, effect_priority
     from varcode.effects import Deletion, Intronic
 
     variant = Variant("7", 117531117, "A", "C", transcript.genome)
@@ -128,11 +128,19 @@ def test_default_filtering_and_priority_preserve_alternatives_to_normal_splicing
     collection = EffectCollection([effect])
     assert list(collection.drop_silent_and_noncoding()) == [effect]
     assert list(collection.drop_silent_and_noncoding(keep_unresolved=False)) == [effect]
-    assert list(collection.filter_by_effect_priority(Deletion)) == [effect]
     assert effect.highest_priority_candidate in changing
+    # Speculative weak_intronic alternatives do not inflate effect_priority() above
+    # a primary coding consequence (#882).
+    assert effect_priority(effect) == classification_priority(effect)
+    assert list(collection.filter_by_effect_priority(Deletion)) == []
     missense = Variant("7", 117531100, "T", "A", transcript.genome).effect_on_transcript(transcript)
-    assert effect_priority(effect) > effect_priority(missense)
-    assert EffectCollection([missense, effect]).top_priority_effect() is effect
+    assert effect_priority(missense) > effect_priority(effect)
+    assert EffectCollection([missense, effect]).top_priority_effect() is missense
+    # Canonical dinucleotide donor loss ('lost') retains full splice-loss priority.
+    strong_donor = Variant("7", 117531115, "G", "A", transcript.genome).effect_on_transcript(transcript)
+    assert list(EffectCollection([strong_donor]).filter_by_effect_priority(Deletion)) == [strong_donor]
+    assert effect_priority(strong_donor) > effect_priority(missense)
+    assert EffectCollection([missense, strong_donor]).top_priority_effect() is strong_donor
 
 
 def test_original_donor_case_keeps_germline_in_last_codon(transcript):
