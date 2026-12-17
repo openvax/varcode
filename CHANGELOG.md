@@ -1,5 +1,13 @@
 # Change Log
 
+## v14.9.0
+
+- Decode breakend orientation from `INFO/CT` and `INFO/STRANDS` and classify sequence-resolved `INS` structural variants (#879):
+  - Add `decode_connection_type()`, `decode_strands()`, and `decode_breakend_info_sides()` to `varcode.sv_allele_parser`, supporting Delly `CT` (`3to5`, `5to3`, `3to3`, `5to5`) and BEDPE-style `STRANDS` (`+-`, `-+`, `++`, `--`, optional `:count` suffixes, and `Number=.` string lists from Sniffles2, LUMPY, CuteSV, and SURVIVOR), while rejecting conflicting orientation fields.
+  - Preserve `INFO/STRANDS` under `sv.info["strands"]` (and `INFO/CT` under `sv.info["connection_type"]`) in `parse_symbolic_alt()`, and decode them onto `Breakend.keeps` in `StructuralVariant.junctions` for symbolic `<TRA>`/`<BND>` and single-junction `<INV>` records.
+  - Propagate junction-resolved orientations to `annotate_breakend()`, `build_translocation_mutant_transcript()`, and `DNAEffectAnnotator` mate-search regions so oriented symbolic translocations drive fusion polarity without emitting false unknown-orientation warnings.
+  - Add `insertion_cdna_offsets()` and `build_insertion_mutant_transcript()` in `varcode.effects.structural` and classify sequence-resolved `INS` structural variants (`alt_assembly` from `INSSEQ`/`SVINSSEQ`) on both strands into coding, UTR, start-loss, and frameshift consequences matching `dna` and `transcript_model` annotators, while preserving unmapped `alt_assembly` semantics for `DEL`/`DUP`/`INV`/`BND`.
+
 ## v14.8.1
 
 - API cleanup and hygiene:

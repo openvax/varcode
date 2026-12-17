@@ -370,8 +370,12 @@ def _build_open_template_evidence(
         mate_strand = "+"
         sym_alt = getattr(variant, "symbolic_alt", "") or ""
         sides = breakend_sides(sym_alt) if sym_alt else None
-        if sides is not None:
-            _, mate_side = sides
+        mate_side = sides[1] if sides is not None else None
+        if mate_side is None:
+            junctions = getattr(variant, "junctions", ())
+            if junctions:
+                mate_side = junctions[0][1].keeps
+        if mate_side is not None:
             mate_strand = "+" if mate_side == "right" else "-"
         if mate_strand == "+":
             m_start = mate_pos
