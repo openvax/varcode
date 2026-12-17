@@ -55,7 +55,7 @@ def variant_info_scope(info_by_variant: Optional[Mapping[Any, Mapping[str, Any]]
 def variant_info_for(variant: Any) -> Optional[Mapping[str, Any]]:
     """Return INFO metadata attached to ``variant`` or the active collection."""
     direct = getattr(variant, "info", None)
-    if isinstance(direct, Mapping) and direct:
+    if direct is not None and isinstance(direct, Mapping) and direct:
         return direct
     active = _ACTIVE_VARIANT_INFO.get()
     if active is not None:

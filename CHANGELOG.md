@@ -1,5 +1,14 @@
 # Change Log
 
+## v14.11.0
+
+- Extend `DNAEffectAnnotator`'s guarded fast path to interior 5' UTR and 3' UTR variants, avoid loading cDNA sequences on deep-intronic variants, and eliminate whole-transcript string slicing on coding SNVs:
+  - Split `_transcript_geometry_info()`, `_transcript_intronic_protein()`, and `_transcript_coding_info()` in `varcode.dna_annotator` so deep-intronic variants never load `transcript.sequence` or `start_codon_spliced_offsets`.
+  - Handle interior 5' UTR and 3' UTR small edits directly on the guarded fast path (preserving `ReferenceMismatchError` validation and keeping start/stop-codon-adjacent and splice-window edits on the full `GenomicLayout` model), cutting slow-path fallbacks by ~73% on COLO829 WGS (`67 → 18` across 2,000 variants; ~1.5x faster on WGS and coding workloads with 0 semantic diffs against `transcript_model`).
+  - Classify interior standard-code coding SNVs directly from the 3-base codon slice without copying `seq[cds_start:]` or re-querying `transcript.protein_sequence` / `codon_table_for_transcript()`.
+  - Lazily materialize paired baseline/mutant products inside `discover_created_orfs()` when given a fast-pathed `varcode.dna` effect, so created-ORF discovery works seamlessly on fast-pathed UTR and coding effects alike.
+- Raise minimum dependency to `pyensembl>=2.47.0` so `MANE_Select`, `MANE_Plus_Clinical`, `Ensembl_canonical`, and `ccds_id` canonical transcript ranking (openvax/pyensembl#591) is active out of the box.
+
 ## v14.10.0
 
 - Prevent speculative weak splice-region candidates from inflating `effect_priority()` across transcripts and adopt canonical/support-aware transcript selection (#882):
