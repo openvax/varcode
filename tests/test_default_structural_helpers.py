@@ -74,7 +74,12 @@ def test_default_uses_structural_helpers(kind, expected, assembly, transcript, m
         for c in direct.candidates
     ]
     if assembly:
-        assert actual_mt.cdna_sequence == assembly
+        if kind == "INS":
+            assert len(actual_mt.cdna_sequence) == len(transcript.sequence) + len(assembly)
+            assert assembly in actual_mt.cdna_sequence
+            assert actual_mt.mutant_protein_sequence is not None
+        else:
+            assert actual_mt.cdna_sequence == assembly
 
 
 @pytest.mark.parametrize("name", ["StructuralVariantAnnotator", "UnsupportedVariantError"])

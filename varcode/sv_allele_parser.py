@@ -116,6 +116,140 @@ def breakend_local_side(alt):
     return None
 
 
+# Delly INFO/CT and BEDPE/LUMPY/Sniffles2 INFO/STRANDS kept-side mappings.
+# Verified against VCF 4.2 §5.4 and LUMPY SV_VcfVariant.cpp / SURVIVOR Merge_VCF.cpp:
+# '+' / '3' keeps the left (3'-terminated) segment; '-' / '5' keeps the right
+# (5'-terminated) segment.
+_CONNECTION_TYPE_SIDES: dict[str, tuple[str, str]] = {
+    "3to5": ("left", "right"),
+    "5to3": ("right", "left"),
+    "3to3": ("left", "left"),
+    "5to5": ("right", "right"),
+}
+
+_STRANDS_SIDES: dict[str, tuple[str, str]] = {
+    "+-": ("left", "right"),
+    "-+": ("right", "left"),
+    "++": ("left", "left"),
+    "--": ("right", "right"),
+}
+
+_STRANDS_TOKEN_RE = re.compile(r"^([+-]{2})(?::\d+)?$")
+
+
+def decode_connection_type(value: Optional[str]) -> Optional[tuple[str, str]]:
+    """Decode Delly ``INFO/CT`` into ``(this_side, mate_side)``.
+
+    Parameters
+    ----------
+    value : str or None
+        Connection-type token such as ``"3to5"``, ``"5to3"``, ``"3to3"``, or
+        ``"5to5"`` (case-insensitive).
+
+    Returns
+    -------
+    tuple of (str, str) or None
+        ``(this_side, mate_side)`` each in ``{"left", "right"}``, or ``None``
+        when ``value`` is missing, ``"NtoN"``, or unrecognized.
+    """
+    if not isinstance(value, str):
+        return None
+    return _CONNECTION_TYPE_SIDES.get(value.strip().lower())
+
+
+def decode_strands(value: Any) -> Optional[tuple[str, str]]:
+    """Decode BEDPE-style ``INFO/STRANDS`` into ``(this_side, mate_side)``.
+
+    Follows the LUMPY / Sniffles2 / CuteSV / SURVIVOR convention where ``+-``
+    is deletion-like (``3to5``), ``-+`` is duplication-like (``5to3``), ``++``
+    is tail-to-tail (``3to3``), and ``--`` is head-to-head (``5to5``). Optional
+    ``:count`` suffixes (e.g. ``"+-:5"``) and multi-entry values are supported;
+    when entries disagree (such as a balanced inversion ``"++:3,--:4"``),
+    returns ``None``.
+
+    Parameters
+    ----------
+    value : str, sequence of str, or None
+        Raw ``STRANDS`` value from a VCF INFO mapping or ``sv.info``.
+
+    Returns
+    -------
+    tuple of (str, str) or None
+        ``(this_side, mate_side)`` each in ``{"left", "right"}``, or ``None``
+        when missing, unrecognized, or ambiguous across multiple orientations.
+    """
+    if value is None:
+        return None
+    if isinstance(value, str):
+        raw_items = [value]
+    elif isinstance(value, (list, tuple)):
+        raw_items = list(value)
+    else:
+        return None
+
+    resolved: set[tuple[str, str]] = set()
+    for item in raw_items:
+        if item is None:
+            continue
+        if not isinstance(item, str):
+            return None
+        for part in item.split(","):
+            token = part.strip()
+            if not token or token == ".":
+                continue
+            match = _STRANDS_TOKEN_RE.match(token)
+            if match is None:
+                return None
+            resolved.add(_STRANDS_SIDES[match.group(1)])
+    return next(iter(resolved)) if len(resolved) == 1 else None
+
+
+def decode_breakend_info_sides(
+        info: Optional[Mapping[str, Any]],
+) -> Optional[tuple[str, str]]:
+    """Decode ``(this_side, mate_side)`` from ``CT`` and/or ``STRANDS`` in ``info``.
+
+    Parameters
+    ----------
+    info : Mapping[str, Any] or None
+        Structural-variant ``info`` mapping. Recognizes normalized keys
+        (``"connection_type"``, ``"strands"``) and raw VCF INFO keys
+        (``"CT"``, ``"STRANDS"``).
+
+    Returns
+    -------
+    tuple of (str, str) or None
+        ``(this_side, mate_side)`` each in ``{"left", "right"}``, or ``None``
+        when neither field provides an unambiguous orientation.
+
+    Raises
+    ------
+    ValueError
+        If multiple orientation fields in ``info`` resolve to conflicting
+        kept sides.
+    """
+    if not isinstance(info, Mapping):
+        return None
+    resolved: list[tuple[str, tuple[str, str]]] = []
+    for key in ("connection_type", "CT"):
+        sides = decode_connection_type(info.get(key))
+        if sides is not None:
+            resolved.append((key, sides))
+    for key in ("strands", "STRANDS"):
+        sides = decode_strands(info.get(key))
+        if sides is not None:
+            resolved.append((key, sides))
+    if not resolved:
+        return None
+    unique = {sides for _, sides in resolved}
+    if len(unique) > 1:
+        detail = ", ".join(
+            "%s=%r->%r" % (key, info.get(key), sides) for key, sides in resolved
+        )
+        raise ValueError("Conflicting breakend orientations in info: %s" % detail)
+    return resolved[0][1]
+
+
 def breakend_inserted_sequence(ref, alt):
     """Inserted bases in the local forward strand, or ``None`` if unknown.
 
@@ -175,6 +309,30 @@ def _string_info(info: Optional[Mapping[str, Any]], key: str) -> Optional[str]:
     if not isinstance(value, str) or not value:
         raise ValueError('INFO/%s requires a nonempty string' % key)
     return value
+
+
+def _strands_info(info: Optional[Mapping[str, Any]]) -> Optional[str]:
+    """Read optional ``INFO/STRANDS``, accepting scalar or ``Number=.`` lists."""
+    value = _extract_info(info, "STRANDS")
+    if value is None or value == ".":
+        return None
+    if isinstance(value, str):
+        if not value:
+            raise ValueError("INFO/STRANDS requires a nonempty string")
+        return value
+    if isinstance(value, (list, tuple)):
+        if not value:
+            raise ValueError("INFO/STRANDS requires a nonempty string")
+        if len(value) == 1 and value[0] in (None, "."):
+            return None
+        tokens = []
+        for item in value:
+            if not isinstance(item, str) or not item:
+                raise ValueError("INFO/STRANDS requires nonempty string values")
+            if item != ".":
+                tokens.append(item)
+        return ",".join(tokens) if tokens else None
+    raise ValueError("INFO/STRANDS requires string values")
 
 
 def _integer_value(value: object, key: str) -> int:
@@ -354,10 +512,12 @@ def parse_symbolic_alt(
             sv_info["symbolic_subtype"] = subtype
         if copy_number is not None:
             sv_info["copy_number"] = copy_number
-        if mate_contig is not None:
-            ct = _string_info(info, "CT")
-            if ct is not None:
-                sv_info["connection_type"] = ct
+        ct = _string_info(info, "CT")
+        if ct is not None:
+            sv_info["connection_type"] = ct
+        strands = _strands_info(info)
+        if strands is not None:
+            sv_info["strands"] = strands
 
         # VCF symbolic POS is the retained padding base before the event.
         # Keep record/junction coordinates unchanged; span consumers already
@@ -406,6 +566,18 @@ def parse_symbolic_alt(
         # halves make together, which
         # :func:`~varcode.transforms.pair_breakends` builds from the
         # pair. The label rides along in ``info`` for it to read.
+        bnd_info = {
+            "mateid": (_string_info(info, "MATEID")
+                       or _string_info(info, "PARID")),
+            "bnd_anchor": prefix or suffix,
+            "svtype": _string_info(info, "SVTYPE"),
+        }
+        ct = _string_info(info, "CT")
+        if ct is not None:
+            bnd_info["connection_type"] = ct
+        strands = _strands_info(info)
+        if strands is not None:
+            bnd_info["strands"] = strands
         return StructuralVariant(
             contig=contig,
             start=int(start),
@@ -418,10 +590,7 @@ def parse_symbolic_alt(
             mate_orientation=orientation,
             ci_start=_confidence_interval(info, "CIPOS"),
             ci_end=_confidence_interval(info, "CIEND"),
-            info={"mateid": (_string_info(info, "MATEID")
-                             or _string_info(info, "PARID")),
-                  "bnd_anchor": prefix or suffix,
-                  "svtype": _string_info(info, "SVTYPE")},
+            info=bnd_info,
             genome=genome,
             normalize_contig_names=normalize_contig_names,
             convert_ucsc_contig_names=convert_ucsc_contig_names,

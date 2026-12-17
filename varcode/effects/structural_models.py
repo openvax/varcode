@@ -503,6 +503,10 @@ def build_fusion_mutant_transcript(
 def build_translocation_mutant_transcript(variant, transcript):
     """Build a retained-reference-fragment :class:`MutantTranscript` for a BND."""
     side = breakend_local_side(variant.symbolic_alt)
+    if side is None:
+        junctions = getattr(variant, "junctions", ())
+        if junctions:
+            side = junctions[0][0].keeps
     if (side is None or str(variant.contig) != str(transcript.contig)
             or not TranscriptFrame(transcript).overlaps(variant.start, variant.start)):
         return None

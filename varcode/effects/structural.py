@@ -18,12 +18,19 @@ candidate attachment in :mod:`varcode.effects.structural_candidates`.
 """
 
 from dataclasses import replace
+from typing import Any, cast
 
 from ..circular_origin import TranscriptFrame
 from ..protein_completeness import ProteinCompleteness, translated_completeness
-from ..mutant_transcript import TranscriptEdit, retained_cds_start
+from ..mutant_transcript import (
+    AssembledAllele,
+    MutantTranscript,
+    ReferenceSegment,
+    TranscriptEdit,
+    retained_cds_start,
+)
+from ..nucleotides import reverse_complement
 from ..structural_variant import affected_span
-from ..sv_allele_parser import breakend_sides
 from .classify import classify_from_protein_diff
 from .codon_tables import codon_table_for_transcript, translate_sequence
 from .effect_classes import (
@@ -72,6 +79,7 @@ from .structural_models import (
     deleted_cdna_ranges,
     event_evidence,
     feature_contains_breakend,
+    frame_bases_before,
     local_event,
     retains_five_prime_end,
     translate_fused_cdna,
@@ -128,8 +136,87 @@ def intronic_or_intergenic(event, transcript):
     return Intergenic(variant=event.variant)
 
 
+def insertion_cdna_offsets(variant, transcript):
+    """Return sorted cDNA insertion offsets for an exonic ``INS`` variant.
+
+    Parameters
+    ----------
+    variant : StructuralVariant or LocalEvent
+        Insertion structural variant with 1-based genomic anchor ``start``.
+    transcript : Transcript-like
+        Reference transcript.
+
+    Returns
+    -------
+    tuple of int
+        Sorted zero-based cDNA slice offsets where the inserted sequence lies
+        inside exonic sequence (after ``variant.start`` on ``+`` strand,
+        before ``variant.start`` in transcript order on ``-`` strand).
+    """
+    frame = TranscriptFrame(transcript)
+    offsets = []
+    for low, _ in frame.images(variant.start, variant.start):
+        offset, exonic = frame_bases_before(frame, low)
+        if exonic:
+            offsets.append(offset if frame.backward else offset + 1)
+    return tuple(sorted(offsets))
+
+
+def build_insertion_mutant_transcript(variant, transcript):
+    """Build a mapped :class:`MutantTranscript` for a sequence-resolved ``INS`` SV.
+
+    Parameters
+    ----------
+    variant : StructuralVariant or LocalEvent
+        ``INS`` structural variant carrying ``alt_assembly`` (genomic
+        ``+``-strand bases inserted immediately after ``variant.start``).
+    transcript : Transcript-like
+        Reference transcript.
+
+    Returns
+    -------
+    MutantTranscript or None
+        Spliced mutant transcript model with reference and inserted segments,
+        or ``None`` when ``alt_assembly`` is absent or ``variant.start`` is
+        not exonic on ``transcript``.
+    """
+    assembly = getattr(variant, "alt_assembly", None)
+    if not assembly:
+        return None
+    cuts = insertion_cdna_offsets(variant, transcript)
+    if not cuts:
+        return None
+    inserted = assembly.upper()
+    if transcript.on_backward_strand:
+        inserted = reverse_complement(inserted)
+    full_len = len(str(transcript.sequence))
+    segments = []
+    kept_from = 0
+    for cut in cuts:
+        if cut > kept_from:
+            segments.append(
+                ReferenceSegment(transcript, kept_from, cut, label="ins_kept"))
+        segments.append(
+            ReferenceSegment(
+                source=AssembledAllele(inserted), start=0,
+                end=len(inserted), label="ins_sequence"))
+        kept_from = cut
+    if kept_from < full_len:
+        segments.append(
+            ReferenceSegment(transcript, kept_from, full_len, label="ins_kept"))
+    segments = tuple(segments)
+    joined = "".join(cast(Any, s.source).sequence[s.start:s.end] for s in segments)
+    return MutantTranscript(
+        reference_transcript=transcript,
+        reference_segments=segments,
+        cdna_sequence=joined,
+        evidence={"source": "alt_assembly", "inserted_sequence": inserted},
+        annotator_name="structural_variant",
+    )
+
+
 def classify_structural_transcript(event, transcript, model, affected):
-    """Translate a mapped local DEL/DUP model and classify its protein consequence."""
+    """Translate a mapped local DEL/DUP/INS model and classify its protein consequence."""
     variant = event.variant
 
     def unresolved(reason):
@@ -143,14 +230,27 @@ def classify_structural_transcript(event, transcript, model, affected):
         if event.sv_type in ("DEL", "CN0") and not event.alt_assembly:
             return ExonLoss(variant, transcript, exons=tuple(affected)), model
         return unresolved("Reference transcript has no complete annotated CDS")
-    if event.alt_assembly or model.reference_segments is None or model.edits:
+    is_unmapped_assembly = (
+        bool(event.alt_assembly)
+        and (event.sv_type != "INS"
+             or all(s.label == "alt_assembly" for s in (model.reference_segments or ())))
+    )
+    if is_unmapped_assembly or model.reference_segments is None or model.edits:
         return unresolved("The assembled sequence has no mapped annotated CDS")
 
     cds_start = retained_cds_start(model, transcript)
-    if cds_start is None:
-        return StartLoss(variant, transcript, mutant_transcript=model), model
     reference_start = min(transcript.start_codon_spliced_offsets)
     sequence = model.cdna_sequence
+    if cds_start is None:
+        if event.sv_type == "INS":
+            mut_start = sequence[reference_start:reference_start + 3].upper()
+            if set(mut_start) - set("ACGT"):
+                return unresolved("The coding sequence contains ambiguous bases")
+            ref_start = str(transcript.sequence)[reference_start:reference_start + 3].upper()
+            if mut_start == ref_start:
+                cds_start = reference_start
+        if cds_start is None:
+            return StartLoss(variant, transcript, mutant_transcript=model), model
     mapped_sec = segment_selenocysteine(model)
     if mapped_sec is None:
         return unresolved("Transcript segments do not map the spliced sequence")
@@ -193,6 +293,18 @@ def classify_structural_transcript(event, transcript, model, affected):
         start = inside[-1][1]
         edits = (TranscriptEdit(
             start, start, inserted + "".join(reference[s:e] for s, e in inside), variant),)
+    elif event.sv_type == "INS":
+        cuts = insertion_cdna_offsets(event, transcript)
+        if not cuts:
+            return unresolved("No mapped coding edit is available")
+        ins_seq = (model.evidence or {}).get("inserted_sequence")
+        if ins_seq is None:
+            ins_seq = "".join(
+                s.source.sequence[s.start:s.end]
+                for s in model.reference_segments
+                if s.label == "ins_sequence"
+            )
+        edits = tuple(TranscriptEdit(cut, cut, ins_seq, variant) for cut in cuts)
     else:
         return unresolved("No mapped coding edit is available")
 
@@ -292,13 +404,18 @@ def annotate_insertion(event, transcript, assembly=None):
     affected = overlapping_exons(event, transcript)
     if not affected:
         return intronic_or_intergenic(event, transcript)
+    if event.sv_type == "INS" and assembly is None and event.alt_assembly:
+        assembly = build_insertion_mutant_transcript(event, transcript)
     return local_consequence(event, transcript, affected, assembly)
 
 
 def annotate_breakend(variant, transcript, assembly=None):
     """Classify a breakend whose junction leaves ``transcript``'s gene."""
     if variant.junctions:
-        if assembly is None and breakend_sides(variant.symbolic_alt) is None:
+        if assembly is None and any(
+                end.keeps is None
+                for junction in variant.junctions
+                for end in junction):
             warn_on_unknown_breakend_orientation(variant)
         fusion = fusion_across_junction(variant, transcript, assembly)
         if fusion is not None:
@@ -343,7 +460,10 @@ def predict_structural_variant_effect(
     if not is_coding_eligible(transcript, annotate_noncanonical_coding):
         return NoncodingTranscript(variant, transcript)
 
-    assembly = build_alt_assembly_mutant_transcript(variant, transcript)
+    assembly = (
+        None if sv_type == "INS"
+        else build_alt_assembly_mutant_transcript(variant, transcript)
+    )
     event = local_event(variant, transcript)
     if event is None:
         effect = annotate_breakend(variant, transcript, assembly)
@@ -383,6 +503,7 @@ __all__ = [
     "build_deletion_mutant_transcript",
     "build_duplication_mutant_transcript",
     "build_fusion_mutant_transcript",
+    "build_insertion_mutant_transcript",
     "build_inversion_mutant_transcript",
     "build_translocation_mutant_transcript",
     "cdna_cut",
@@ -398,6 +519,7 @@ __all__ = [
     "feature_contains_breakend",
     "fusion_across_junction",
     "fusion_partners",
+    "insertion_cdna_offsets",
     "intronic_or_intergenic",
     "junction_ends",
     "local_consequence",

@@ -125,7 +125,7 @@ def typed_event_details_from_breakends(a, b):
         ``None`` unless both halves agree on a same-contig label, point at each
         other, and keep compatible sides.
     """
-    from .sv_allele_parser import breakend_sides
+    from .sv_allele_parser import breakend_sides, decode_breakend_info_sides
 
     def event_label(variant):
         info = variant.info or {}
@@ -148,7 +148,10 @@ def typed_event_details_from_breakends(a, b):
         return None
     sides = {}
     for variant in (a, b):
-        variant_sides = breakend_sides(variant.symbolic_alt)
+        variant_sides = (
+            breakend_sides(variant.symbolic_alt)
+            or decode_breakend_info_sides(variant.info)
+        )
         if variant_sides is None:
             return None
         sides[variant.start] = variant_sides[0]
@@ -473,7 +476,7 @@ class StructuralVariant(Variant):
 
     def _compute_junctions(self):
         # Local import: sv_allele_parser imports this module.
-        from .sv_allele_parser import breakend_sides
+        from .sv_allele_parser import breakend_sides, decode_breakend_info_sides
         sides = breakend_sides(self._sv_alt)
         contig, start, end = self.contig, self.start, self.end
         if self.sv_type == "BND":
@@ -482,15 +485,24 @@ class StructuralVariant(Variant):
             if sides:
                 this_side, mate_side = sides
             else:
-                # Without a breakend ALT this record's side is unknown,
-                # but ``mate_orientation``'s bracket still gives the
-                # mate's: ``[`` keeps the right side, ``]`` the left.
-                this_side = None
-                mate_side = (
+                orient_mate = (
                     {"[[": "right", "]]": "left"}.get(self.mate_orientation)
                     if self.mate_orientation is not None
                     else None
                 )
+                info_sides = decode_breakend_info_sides(self.info)
+                if info_sides is not None:
+                    this_side, mate_side = info_sides
+                    if orient_mate is not None and mate_side != orient_mate:
+                        raise ValueError(
+                            "mate_orientation=%r contradicts breakend INFO orientation %r"
+                            % (self.mate_orientation, info_sides))
+                else:
+                    # Without a breakend ALT or INFO orientation this record's
+                    # side is unknown, but ``mate_orientation``'s bracket still
+                    # gives the mate's: ``[`` keeps right, ``]`` keeps left.
+                    this_side = None
+                    mate_side = orient_mate
             return ((
                 Breakend(contig, start, this_side),
                 Breakend(self.mate_contig, self.mate_start, mate_side)),)
@@ -509,9 +521,13 @@ class StructuralVariant(Variant):
             keeping_right = (
                 Breakend(contig, start + 1, "right"),
                 Breakend(contig, end + 1, "right"))
-            if sides == ("left", "left"):
+            inv_sides = (
+                sides if sides is not None
+                else decode_breakend_info_sides(self.info)
+            )
+            if inv_sides == ("left", "left"):
                 return (keeping_left,)
-            if sides == ("right", "right"):
+            if inv_sides == ("right", "right"):
                 return (keeping_right,)
             return (keeping_left, keeping_right)
         return ()
