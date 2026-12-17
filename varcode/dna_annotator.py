@@ -951,6 +951,8 @@ def _try_dna_fast_path(
         effect.mutant_protein_sequence = ref_protein
         return _wrap_simple_dna_effect(effect, variant)
 
+    if cds_stop_end < 0:
+        return None
     if len(ref) >= _FAST_PATH_MAX_ALLELE_BP or len(alt) >= _FAST_PATH_MAX_ALLELE_BP:
         return None
 
@@ -1020,15 +1022,12 @@ def _try_dna_fast_path(
             return None
         window_aa, hit_stop = translated
         if hit_stop:
-            if not cdna_ref:
-                return None
-            mut_protein = ref_protein[:first_codon] + window_aa
-        else:
-            mut_protein = (
-                ref_protein[:first_codon]
-                + window_aa
-                + ref_protein[window_cds_end // 3 :]
-            )
+            return None
+        mut_protein = (
+            ref_protein[:first_codon]
+            + window_aa
+            + ref_protein[window_cds_end // 3 :]
+        )
         if mut_protein == ref_protein:
             return None
         effect = classify_from_protein_diff(
@@ -1039,6 +1038,7 @@ def _try_dna_fast_path(
             length_delta=0,
             frame_change_aa_offset=first_codon,
             stop_observed=True,
+            same_mapped_stop=True,
         )
     else:
         tail_dna = (

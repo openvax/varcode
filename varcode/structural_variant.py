@@ -58,6 +58,7 @@ downstream integrations without forcing them into the core class:
 
 from typing import Any, Mapping, NamedTuple, Optional, Tuple
 
+from . import circular_origin
 from .contigs import annotation_contig_name, normalize_contig_name
 
 from .variant import Variant
@@ -581,6 +582,101 @@ class StructuralVariant(Variant):
                 if locus not in loci:
                     loci.append(locus)
         return tuple(loci) or ((self.contig, self.start),)
+
+    @property
+    def includes_mate_locus(self) -> bool:
+        """Whether this breakend represents a complete two-ended event rather
+        than one half-record of an unpaired VCF breakend pair.
+
+        Paired breakends produced by :func:`varcode.transforms.pair_breakends`
+        and single-row symbolic translocations (``<BND>``/``<TRA>`` without VCF
+        breakend brackets or ``MATEID``/``PARID``) own both endpoints, so
+        :attr:`gene_ids`, :attr:`genes`, and :attr:`transcripts` include the
+        mate locus alongside the primary locus. Unpaired VCF breakend
+        half-records stay anchored to their own record locus.
+        """
+        if (self.sv_type != "BND"
+                or self.mate_contig is None
+                or self.mate_start is None):
+            return False
+        if (str(self.mate_contig) == str(self.contig)
+                and self.start <= self.mate_start <= self.end):
+            return False
+        if len(getattr(self, "source_variants", ())) > 1:
+            return True
+        if any(bracket in self.symbolic_alt for bracket in "[]"):
+            return False
+        info_keys = {str(key).lower() for key in (self.info or ())}
+        return "mateid" not in info_keys and "parid" not in info_keys
+
+    @property
+    def gene_ids(self) -> list[str]:
+        """Return IDs of all genes overlapping this structural variant (including
+        the mate locus when :attr:`includes_mate_locus` is True)."""
+        if self._gene_ids is None:
+            self._check_that_genome_has_contig()
+            ids = list(circular_origin.gene_ids_at_locus(
+                self.genome, self.contig, self.start, self.end))
+            if self.includes_mate_locus and self.mate_start is not None:
+                mate_contig = str(self.mate_contig)
+                try:
+                    mate_ids = circular_origin.gene_ids_at_locus(
+                        self.genome, mate_contig, self.mate_start, self.mate_start)
+                except ValueError:
+                    mate_ids = ()
+                seen = set(ids)
+                for gid in mate_ids:
+                    if gid not in seen:
+                        ids.append(gid)
+                        seen.add(gid)
+            self._gene_ids = ids
+        return self._gene_ids
+
+    @property
+    def genes(self) -> list[Any]:
+        """Return Gene objects overlapping this structural variant (including
+        the mate locus when :attr:`includes_mate_locus` is True)."""
+        if self._genes is None:
+            self._check_that_genome_has_contig()
+            found = list(circular_origin.genes_at_locus(
+                self.genome, self.contig, self.start, self.end))
+            if self.includes_mate_locus and self.mate_start is not None:
+                mate_contig = str(self.mate_contig)
+                try:
+                    mate_genes = circular_origin.genes_at_locus(
+                        self.genome, mate_contig, self.mate_start, self.mate_start)
+                except ValueError:
+                    mate_genes = ()
+                seen = {g.id for g in found}
+                for gene in mate_genes:
+                    if gene.id not in seen:
+                        found.append(gene)
+                        seen.add(gene.id)
+            self._genes = found
+        return self._genes
+
+    @property
+    def transcripts(self) -> list[Any]:
+        """Return Transcript objects overlapping this structural variant (including
+        the mate locus when :attr:`includes_mate_locus` is True)."""
+        if self._transcripts is None:
+            self._check_that_genome_has_contig()
+            found = list(circular_origin.transcripts_at_locus(
+                self.genome, self.contig, self.start, self.end))
+            if self.includes_mate_locus and self.mate_start is not None:
+                mate_contig = str(self.mate_contig)
+                try:
+                    mate_transcripts = circular_origin.transcripts_at_locus(
+                        self.genome, mate_contig, self.mate_start, self.mate_start)
+                except ValueError:
+                    mate_transcripts = ()
+                seen = {t.id for t in found}
+                for tx in mate_transcripts:
+                    if tx.id not in seen:
+                        found.append(tx)
+                        seen.add(tx.id)
+            self._transcripts = found
+        return self._transcripts
 
     @property
     def length(self) -> Optional[int]:

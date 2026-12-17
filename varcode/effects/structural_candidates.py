@@ -84,16 +84,32 @@ def enumerate_and_attach_splice_outcomes(event, transcript, effect):
     from ..transcript_layout import build_exon_runs, classify_products, realize_splice_plan
     from ..transcript_model import provider_for_genome
     from .effect_classes import StructuralVariantEffect
+    from .transcript_helpers import has_complete_coding_sequence
 
     if not isinstance(effect, StructuralVariantEffect):
         return
-    if not getattr(transcript, "is_protein_coding", False):
+    if (
+        not getattr(transcript, "is_protein_coding", False)
+        or not has_complete_coding_sequence(transcript)
+    ):
         return
     affected_start, affected_end = affected_span(event)
-    if (affected_start, affected_end) != (event.start, event.end):
-        bp_positions = {position for _, position in event.breakpoints}
+    tx_contig = str(transcript.contig)
+    if (
+        event.sv_type == "BND"
+        or (affected_start, affected_end) != (event.start, event.end)
+    ):
+        bp_positions = {
+            position
+            for contig, position in event.breakpoints
+            if str(contig) == tx_contig and position is not None
+        }
+    elif str(event.contig) == tx_contig:
+        bp_positions = {
+            position for position in (event.start, event.end) if position is not None
+        }
     else:
-        bp_positions = {event.start, event.end}
+        bp_positions = set()
     sv_evidence = event_evidence(event)
     attached = []
     seen_exons = set()

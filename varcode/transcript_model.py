@@ -255,7 +255,17 @@ def predict_transcript_model_effect(
         v_nonlocal = v_sv_type in ("DEL", "DUP", "INV") and not TranscriptFrame(
             transcript).contains(v.affected_start, v.affected_end)
         v_junction = any(bracket in getattr(v, "symbolic_alt", "") for bracket in "[]")
-        return v_sv_type in ("BND", "CNV", "INV") or v_assembled or v_nonlocal or v_junction
+        v_symbolic_intronic_ins = False
+        if v_sv_type == "INS" and not v.alt_assembly:
+            from .effects.structural import overlapping_exons
+            v_symbolic_intronic_ins = not overlapping_exons(v, transcript)
+        return (
+            v_sv_type in ("BND", "CNV", "INV")
+            or v_assembled
+            or v_nonlocal
+            or v_junction
+            or v_symbolic_intronic_ins
+        )
 
     structural_somatic = tuple(
         v for v in somatic_variants if getattr(v, "is_structural", False))

@@ -249,7 +249,8 @@ def _classify_in_frame_diff(
         baseline_transcript,
         stop_complete,
         coding_start,
-        stop_observed):
+        stop_observed,
+        same_mapped_stop=None):
     """Classify an in-frame protein diff into PrematureStop, StopLoss, Silent, or indel/sub."""
     ref_delta, alt_delta, prefix, suffix = trim_shared_flanking_strings(
         ref_protein, mut_protein)
@@ -267,15 +268,21 @@ def _classify_in_frame_diff(
         coding_start=coding_start,
         stop_observed=stop_observed,
     )
+    is_same_stop = (
+        bool(same_mapped_stop)
+        if same_mapped_stop is not None
+        else _same_mapped_stop(
+            baseline=baseline_transcript,
+            mutant=mutant_transcript,
+            ref_protein=ref_protein,
+            mut_protein=mut_protein,
+        )
+    )
 
     if (len(mut_protein) < len(ref_protein)
             and aa_offset + n_alt == len(mut_protein)
             and not mutant_translation_ran_off_end
-            and not _same_mapped_stop(
-                baseline=baseline_transcript,
-                mutant=mutant_transcript,
-                ref_protein=ref_protein,
-                mut_protein=mut_protein)):
+            and not is_same_stop):
         return _classify_premature_stop(
             variant=variant,
             transcript=transcript,
@@ -289,13 +296,15 @@ def _classify_in_frame_diff(
         )
 
     # Stop loss: mutant protein longer than reference, extending past the
-    # original stop. Distinguish stop-codon mutation (StopLoss) from a pure
-    # in-frame insertion before the stop (Insertion) via cDNA provenance (#319).
+    # original stop. Distinguish stop-codon mutation (StopLoss) from an
+    # in-frame insertion or last-codon delins that keeps the reference stop
+    # intact (#319).
     is_cdna_pure_insertion = _pure_insertion_offset(
         mutant_transcript=mutant_transcript,
         baseline_transcript=baseline_transcript,
     ) is not None
-    if (stop_complete and len(mut_protein) > len(ref_protein)
+    if (stop_complete and not is_same_stop
+            and len(mut_protein) > len(ref_protein)
             and aa_offset + n_ref >= len(ref_protein)
             and (n_ref > 0 or not is_cdna_pure_insertion)):
         return StopLoss(
@@ -356,7 +365,8 @@ def classify_from_protein_diff(
         start_complete=True,
         stop_complete=True,
         coding_start=None,
-        stop_observed=None):
+        stop_observed=None,
+        same_mapped_stop=None):
     """Classify a :class:`MutationEffect` by diffing translated
     proteins.
 
@@ -403,6 +413,12 @@ def classify_from_protein_diff(
     stop_observed : bool or None
         Whether translation found a stop within the supplied coding interval.
         None preserves the established complete-transcript inference.
+    same_mapped_stop : bool or None
+        Optional explicit assertion that baseline and mutant terminate at the
+        exact same retained reference stop codon (used when the caller proves
+        the reference stop codon is untouched without materializing full
+        ``MutantTranscript`` models). When ``None``, inferred from
+        ``baseline_transcript`` and ``mutant_transcript``.
 
     Returns
     -------
@@ -449,4 +465,5 @@ def classify_from_protein_diff(
         stop_complete=stop_complete,
         coding_start=coding_start,
         stop_observed=stop_observed,
+        same_mapped_stop=same_mapped_stop,
     ))

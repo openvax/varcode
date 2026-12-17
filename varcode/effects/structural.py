@@ -38,6 +38,8 @@ from .effect_classes import (
     FivePrimeUTR,
     Intergenic,
     Intronic,
+    Inversion,
+    LargeDuplication,
     NoncodingTranscript,
     StartLoss,
     StructuralVariantEffect,
@@ -358,9 +360,21 @@ def local_consequence(event, transcript, affected, model):
         model = replace(model, evidence={**dict(model.evidence or {}), **evidence})
     effect.mutant_transcript = model
     effect.affected_exons = tuple(affected)
-    result = StructuralVariantEffect(
-        event.variant, transcript, primary_effects=(effect,), mutant_transcript=model)
-    result.affected_exons = tuple(affected)
+    typed_unresolved = (
+        isinstance(effect, Unresolved) and has_complete_coding_sequence(transcript))
+    result: StructuralVariantEffect
+    if typed_unresolved and event.sv_type == "DUP":
+        result = LargeDuplication(
+            event.variant, transcript, affected_exons=affected,
+            primary_effects=(effect,), mutant_transcript=model)
+    elif typed_unresolved and event.sv_type == "INV":
+        result = Inversion(
+            event.variant, transcript, primary_effects=(effect,), mutant_transcript=model)
+        result.affected_exons = tuple(affected)
+    else:
+        result = StructuralVariantEffect(
+            event.variant, transcript, primary_effects=(effect,), mutant_transcript=model)
+        result.affected_exons = tuple(affected)
     result.candidate_evidence = evidence
     return result
 

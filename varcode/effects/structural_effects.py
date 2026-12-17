@@ -79,7 +79,11 @@ class StructuralVariantEffect(TranscriptMutationEffect):
         own = type(self) if type(self) is not StructuralVariantEffect else Unresolved
         if not self.primary_effects or self.primary_effects[0] is self:
             return own
-        from .effect_ordering import effect_priority, transcript_effect_priority_dict
+        from .effect_ordering import (
+            effect_priority,
+            is_speculative_splice_candidate,
+            transcript_effect_priority_dict,
+        )
 
         def rank(candidate):
             # A candidate that is this set stands for its own class; ranking
@@ -88,8 +92,13 @@ class StructuralVariantEffect(TranscriptMutationEffect):
                 return transcript_effect_priority_dict.get(own, -1)
             return effect_priority(candidate.effect)
 
-        highest = max(self.candidates, key=rank).effect
-        if highest is self:
+        ranked_candidates = tuple(
+            candidate
+            for candidate in self.candidates
+            if not is_speculative_splice_candidate(candidate)
+        ) or self.candidates
+        highest = max(ranked_candidates, key=rank).effect
+        if highest is self or (isinstance(highest, Unresolved) and own is not Unresolved):
             return own
         return getattr(highest, "priority_class", None) or type(highest)
 

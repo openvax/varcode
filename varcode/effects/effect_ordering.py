@@ -149,19 +149,27 @@ def is_speculative_splice_candidate(candidate) -> bool:
     bool
         ``True`` if every enumerated outcome in ``candidate.outcomes`` uses at
         least one non-``normal`` splice choice whose strength is in
+        :data:`SPECULATIVE_SPLICE_STRENGTHS` and lacks RNA support, or (for
+        direct splice candidates without enumerated outcomes, such as
+        ``varcode_splice`` structural-variant splice-window hypotheses) if the
+        candidate carries a non-``normal`` mechanism with a strength in
         :data:`SPECULATIVE_SPLICE_STRENGTHS` and lacks RNA support. Returns
         ``False`` for primary normal-splicing candidates, canonical dinucleotide
         losses (``"lost"``), high-confidence predicted splice disruptions
         (``"predicted_loss_high"``, ``"predicted_gain_high"``), RNA-supported
-        alternatives, phase-only candidate sets, and non-transcript-model
-        candidates without enumerated outcomes.
+        alternatives, phase-only candidate sets, and non-splice candidates.
     """
     evidence = getattr(candidate, "evidence", None) or {}
     if evidence.get("rna_support"):
         return False
     outcomes = getattr(candidate, "outcomes", None) or ()
     if not outcomes:
-        return False
+        strength = evidence.get("strength")
+        mechanisms = tuple(getattr(candidate, "mechanisms", ()) or ())
+        return (
+            strength in SPECULATIVE_SPLICE_STRENGTHS
+            and any(mechanism != "normal" for mechanism in mechanisms)
+        )
     for outcome in outcomes:
         mutant = getattr(outcome, "mutant", None)
         if mutant is not None and (getattr(mutant, "evidence", None) or {}).get("rna_support"):
