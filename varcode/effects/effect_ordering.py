@@ -156,6 +156,62 @@ transcript_effect_priority_dict: dict[type[MutationEffect], int] = {
     in enumerate(transcript_effect_priority_list)
 }
 
+# Splice-disruption strengths whose primary outcome is still normal splicing
+# (see ``varcode.splice_graph._MECHANISM_ORDER``). Unconfirmed non-normal
+# alternatives arising only from these weak/low-confidence signals remain
+# preserved in ``.candidates`` and ``drop_silent_and_noncoding()`` but must not
+# inflate ``effect_priority()`` above the primary consequence across transcripts.
+SPECULATIVE_SPLICE_STRENGTHS: frozenset[str] = frozenset({
+    "weak_exonic",
+    "weak_intronic",
+    "predicted_loss",
+    "predicted_gain",
+})
+
+
+def is_speculative_splice_candidate(candidate) -> bool:
+    """Return True when ``candidate`` relies solely on unconfirmed weak splice disruption.
+
+    Parameters
+    ----------
+    candidate : EffectCandidate
+        Candidate wrapper produced by transcript-model or splice annotation.
+
+    Returns
+    -------
+    bool
+        ``True`` if every enumerated outcome in ``candidate.outcomes`` uses at
+        least one non-``normal`` splice choice whose strength is in
+        :data:`SPECULATIVE_SPLICE_STRENGTHS` and lacks RNA support. Returns
+        ``False`` for primary normal-splicing candidates, canonical dinucleotide
+        losses (``"lost"``), high-confidence predicted splice disruptions
+        (``"predicted_loss_high"``, ``"predicted_gain_high"``), RNA-supported
+        alternatives, phase-only candidate sets, and non-transcript-model
+        candidates without enumerated outcomes.
+    """
+    evidence = getattr(candidate, "evidence", None) or {}
+    if evidence.get("rna_support"):
+        return False
+    outcomes = getattr(candidate, "outcomes", None) or ()
+    if not outcomes:
+        return False
+    for outcome in outcomes:
+        mutant = getattr(outcome, "mutant", None)
+        if mutant is not None and (getattr(mutant, "evidence", None) or {}).get("rna_support"):
+            return False
+        hypothesis = getattr(outcome, "hypothesis", None)
+        splice_plan = getattr(hypothesis, "splice_plan", None) if hypothesis is not None else None
+        choices = getattr(splice_plan, "choices", ()) if splice_plan is not None else ()
+        outcome_is_speculative = any(
+            option.mechanism != "normal"
+            and (getattr(option, "evidence", None) or {}).get("strength")
+            in SPECULATIVE_SPLICE_STRENGTHS
+            for _, option in choices
+        )
+        if not outcome_is_speculative:
+            return False
+    return True
+
 
 def effect_priority(effect):
     """
@@ -166,8 +222,14 @@ def effect_priority(effect):
     :class:`varcode.splice_outcomes.SpliceOutcomeSet` to delegate to
     the wrapped effect's class.
 
-    Shared transcript comparisons rank by their most severe retained
-    candidate. Selecting an effect never drops its other hypotheses.
+    Shared transcript comparisons rank by their most severe non-speculative
+    retained candidate (the primary consequence plus canonical/high-confidence
+    splice disruptions, RNA-supported alternatives, and phase hypotheses).
+    Unconfirmed weak splice-region hypotheses (``weak_exonic``,
+    ``weak_intronic``, low-confidence ``predicted_loss`` / ``predicted_gain``)
+    remain attached in ``.candidates`` and are preserved by
+    :meth:`~varcode.EffectCollection.drop_silent_and_noncoding`, but do not
+    inflate cross-transcript priority above a primary coding consequence.
     """
     # Inspect already-attached candidates in __dict__ so we never trigger lazy
     # SpliceOutcomeSet.candidates materialization during priority ranking.
@@ -190,7 +252,7 @@ def effect_priority(effect):
             return classification_priority(effect)
 
     from ..effect_candidates import EffectCandidate
-    from ..effect_traversal import iter_candidate_effects
+    from ..effect_traversal import iter_candidate_paths
 
     if has_realized or any(
         isinstance(c, EffectCandidate)
@@ -198,8 +260,19 @@ def effect_priority(effect):
         for c in attached_candidates
     ):
         return max(
-            (classification_priority(candidate) for candidate in iter_candidate_effects(effect)
-             if candidate is not None), default=classification_priority(effect))
+            (
+                classification_priority(terminal)
+                for terminal, path in iter_candidate_paths(effect)
+                if terminal is not None
+                and (
+                    terminal is effect
+                    or not any(
+                        is_speculative_splice_candidate(step) for step in path
+                    )
+                )
+            ),
+            default=classification_priority(effect),
+        )
     return classification_priority(effect)
 
 
@@ -254,7 +327,7 @@ def number_exons_in_associated_transcript(effect):
     """
     return apply_to_transcript_if_exists(
         effect=effect,
-        fn=lambda t: len(t.exons),
+        fn=lambda t: len(t.exons) if getattr(t, "exons", None) is not None else 0,
         default=0)
 
 
@@ -267,7 +340,8 @@ def cds_length_of_associated_transcript(effect):
         effect=effect,
         fn=lambda t: (
             len(t.coding_sequence)
-            if (has_complete_coding_sequence(t) and t.coding_sequence) else 0),
+            if (has_complete_coding_sequence(t) and getattr(t, "coding_sequence", None))
+            else 0),
         default=0)
 
 
@@ -278,7 +352,7 @@ def length_of_associated_transcript(effect):
     """
     return apply_to_transcript_if_exists(
         effect=effect,
-        fn=lambda t: len(t.sequence) if t.sequence is not None else 0,
+        fn=lambda t: len(t.sequence) if getattr(t, "sequence", None) is not None else 0,
         default=0)
 
 
@@ -344,8 +418,113 @@ def effect_associated_with_protein_coding_transcript(effect):
     """
     return apply_to_transcript_if_exists(
         effect=effect,
-        fn=lambda t: t.biotype == "protein_coding",
+        fn=lambda t: getattr(t, "biotype", None) == "protein_coding",
         default=False)
+
+
+def transcript_tags(transcript) -> frozenset[str]:
+    """Return normalized annotation tags exposed on ``transcript``, if any.
+
+    Parameters
+    ----------
+    transcript : TranscriptLike
+        Reference transcript or duck-typed transcript view.
+
+    Returns
+    -------
+    frozenset of str
+        Tag names such as ``"MANE_Select"``, ``"MANE_Plus_Clinical"``,
+        ``"Ensembl_canonical"``, or ``"CCDS"``; empty when the transcript
+        exposes no ``tags`` attribute.
+    """
+    raw_tags = getattr(transcript, "tags", None)
+    if not raw_tags:
+        return frozenset()
+    if isinstance(raw_tags, str):
+        return frozenset({raw_tags})
+    return frozenset(str(tag) for tag in raw_tags if tag)
+
+
+def effect_associated_with_mane_select_transcript(effect) -> bool:
+    """Return True if the associated transcript is marked MANE Select."""
+    return apply_to_transcript_if_exists(
+        effect=effect,
+        fn=lambda t: (
+            bool(getattr(t, "is_mane_select", False))
+            or "MANE_Select" in transcript_tags(t)
+        ),
+        default=False,
+    )
+
+
+def effect_associated_with_mane_plus_clinical_transcript(effect) -> bool:
+    """Return True if the associated transcript is marked MANE Plus Clinical."""
+    return apply_to_transcript_if_exists(
+        effect=effect,
+        fn=lambda t: (
+            bool(getattr(t, "is_mane_plus_clinical", False))
+            or "MANE_Plus_Clinical" in transcript_tags(t)
+        ),
+        default=False,
+    )
+
+
+def effect_associated_with_ensembl_canonical_transcript(effect) -> bool:
+    """Return True if the associated transcript is marked Ensembl canonical."""
+    return apply_to_transcript_if_exists(
+        effect=effect,
+        fn=lambda t: (
+            bool(getattr(t, "is_ensembl_canonical", False))
+            or bool(getattr(t, "is_canonical", False))
+            or "Ensembl_canonical" in transcript_tags(t)
+        ),
+        default=False,
+    )
+
+
+def effect_associated_with_ccds_transcript(effect) -> bool:
+    """Return True if the associated transcript carries a CCDS annotation."""
+    return apply_to_transcript_if_exists(
+        effect=effect,
+        fn=lambda t: (
+            bool(getattr(t, "ccds_id", None))
+            or "CCDS" in transcript_tags(t)
+        ),
+        default=False,
+    )
+
+
+def transcript_support_level_priority(effect) -> int:
+    """Return a higher-is-better priority derived from GENCODE/Ensembl TSL.
+
+    Parameters
+    ----------
+    effect : MutationEffect
+        Effect whose associated transcript may expose ``support_level``.
+
+    Returns
+    -------
+    int
+        ``5`` for TSL 1 (highest evidence), down to ``1`` for TSL 5, and ``0``
+        when ``support_level`` is ``None``, ``"NA"``, or absent.
+    """
+    def parse_tsl(transcript) -> int:
+        raw = getattr(transcript, "support_level", None)
+        if raw is None or isinstance(raw, bool):
+            return 0
+        if isinstance(raw, int):
+            return (6 - raw) if 1 <= raw <= 5 else 0
+        head = str(raw).strip().split()[0] if str(raw).strip() else ""
+        if head.isdigit():
+            tsl_value = int(head)
+            return (6 - tsl_value) if 1 <= tsl_value <= 5 else 0
+        return 0
+
+    return apply_to_transcript_if_exists(
+        effect=effect,
+        fn=parse_tsl,
+        default=0,
+    )
 
 
 def transcript_name_ends_with_01(effect):
@@ -401,33 +580,21 @@ def multi_gene_effect_sort_key(effect):
             False if no transcript is associated with effect.
         4) Is the associated transcript complete?
             False if no transcript is associated with effect.
-        5) CDS length
-             This value will be 0 if the effect has no associated transcript
-             or if the transcript is noncoding or incomplete
-        6) Total length of the transcript
-             This value will be 0 intra/intergenic variants effects without
-             an associated transcript.
-        7) Number of exons
-             This value will be 0 intra/intergenic variants effects without
-             an associated transcript.
-        8) If everything is the same up this point then let's use the very
-           sloppy heuristic of preferring transcripts like "TP53-201" over
-           "TP53-206", so anything ending with "01" is considered better.
-        9) Lastly, if we end up with two transcripts like "TP53-202" and
-           "TP53-203", prefer the one with the lowest number in the name.
+        5) Canonical / transcript-support / length tie-breakers from
+           :func:`tie_breaking_sort_key_for_single_gene_effects`:
+           ``MANE_Select`` -> ``MANE_Plus_Clinical`` -> ``Ensembl_canonical`` ->
+           ``CCDS`` -> ``TSL`` (1 best to 5, ``None`` last) -> CDS length ->
+           total transcript length -> exon count -> name ends with ``"01"`` ->
+           lowest numeric transcript suffix.
     """
 
-    return tuple([
+    return (
         effect_priority(effect),
         effect_associated_with_protein_coding_gene(effect),
         effect_associated_with_protein_coding_transcript(effect),
         effect_has_complete_transcript(effect),
-        cds_length_of_associated_transcript(effect),
-        length_of_associated_transcript(effect),
-        number_exons_in_associated_transcript(effect),
-        transcript_name_ends_with_01(effect),
-        -parse_transcript_number(effect)
-    ])
+        *tie_breaking_sort_key_for_single_gene_effects(effect),
+    )
 
 
 def select_between_exonic_splice_site_and_alternate_effect(effect):
@@ -539,39 +706,61 @@ def filter_pipeline(effects, filters):
 
 def tie_breaking_sort_key_for_single_gene_effects(effect):
     """
-    This function assumes that effects have already been filtered
-    by effect priority and we now have a collision where multiple effects
-    arising from different transcripts. Use this sort key to pick transcripts
-    for the following features:
+    Canonical and support-aware tie-breaking sort key for effects that have
+    already been filtered by consequence priority, protein-coding biotype,
+    and CDS completeness.
 
-        1) Highest number of exons
-        2) Transcript name ending with "01"
-        3) Lowest number in transcript name (e.g. TP53-002 over TP53-003)
+    Returns a tuple ordered highest-to-lowest priority:
+        1) ``MANE_Select`` transcript tag/flag
+        2) ``MANE_Plus_Clinical`` transcript tag/flag
+        3) ``Ensembl_canonical`` transcript tag/flag
+        4) ``CCDS`` annotation (``ccds_id`` or ``"CCDS"`` tag)
+        5) Transcript support level (TSL 1 best down to 5; ``None``/NA last)
+        6) Coding sequence (CDS) length
+        7) Total spliced transcript length
+        8) Number of exons
+        9) Transcript name ending with ``"01"``
+        10) Lowest number in transcript name (e.g. ``TP53-202`` over ``TP53-203``)
 
-    Returns tuple.
+    Returns
+    -------
+    tuple
+        Lexicographic sort key (higher is preferred).
     """
 
-    return tuple([
+    return (
+        effect_associated_with_mane_select_transcript(effect),
+        effect_associated_with_mane_plus_clinical_transcript(effect),
+        effect_associated_with_ensembl_canonical_transcript(effect),
+        effect_associated_with_ccds_transcript(effect),
+        transcript_support_level_priority(effect),
+        cds_length_of_associated_transcript(effect),
+        length_of_associated_transcript(effect),
         number_exons_in_associated_transcript(effect),
         transcript_name_ends_with_01(effect),
         -parse_transcript_number(effect),
-    ])
+    )
 
 
 def top_priority_effect_for_single_gene(effects):
     """
-    For effects which are from the same gene, check to see if there
-    is a canonical transcript with both the maximum length CDS
-    and maximum length full transcript sequence.
+    Select the representative effect among effects from the same gene.
 
-    If not, then use number of exons and transcript name as tie-breaking
-    features.
+    Filters sequentially by maximum effect priority, protein-coding gene,
+    protein-coding transcript, and complete CDS, then ranks remaining
+    candidates via :func:`tie_breaking_sort_key_for_single_gene_effects`
+    (``MANE_Select`` -> ``MANE_Plus_Clinical`` -> ``Ensembl_canonical`` ->
+    ``CCDS`` -> ``TSL`` -> CDS length -> transcript length -> exon count ->
+    transcript name).
 
     Parameters
     ----------
     effects : list of MutationEffect subclass instances
 
-    Returns single effect object
+    Returns
+    -------
+    MutationEffect
+        Single highest-priority effect for the gene.
     """
 
     # first filter effects to keep those on
@@ -580,8 +769,8 @@ def top_priority_effect_for_single_gene(effects):
     # 3) protein coding transcripts
     # 4) complete transcripts
     #
-    # If any of these filters drop all the effects then we move on to the next
-    # filtering step.
+    # If any of these filters drop all the effects then we keep the prior set
+    # and rank them by transcript quality and length tie-breakers.
     effects = filter_pipeline(
         effects=effects,
         filters=[
@@ -595,57 +784,10 @@ def top_priority_effect_for_single_gene(effects):
     if len(effects) == 1:
         return effects[0]
 
-    # compare CDS length and transcript lengths of remaining effects
-    # if one effect has the maximum of both categories then return it
-    cds_lengths = [cds_length_of_associated_transcript(e) for e in effects]
-    max_cds_length = max(cds_lengths)
-
-    # get set of indices of all effects with maximum CDS length
-    max_cds_length_indices = {
-        i
-        for (i, l) in enumerate(cds_lengths)
-        if l == max_cds_length
-    }
-
-    seq_lengths = [length_of_associated_transcript(e) for e in effects]
-    max_seq_length = max(seq_lengths)
-
-    # get set of indices for all effects whose associated transcript
-    # has maximum sequence length
-    max_seq_length_indices = {
-        i
-        for (i, l) in enumerate(seq_lengths)
-        if l == max_seq_length
-    }
-
-    # which effects have transcripts with both the longest CDS and
-    # longest full transcript sequence?
-    intersection_of_indices = \
-        max_cds_length_indices.intersection(max_seq_length_indices)
-
-    n_candidates = len(intersection_of_indices)
-    if n_candidates == 1:
-        best_index = intersection_of_indices.pop()
-        return effects[best_index]
-
-    elif n_candidates == 0:
-        # if set of max CDS effects and max sequence length effects is disjoint
-        # then let's try to do the tie-breaking sort over their union
-        union_of_indices = max_cds_length_indices.union(max_seq_length_indices)
-        candidate_effects = [effects[i] for i in union_of_indices]
-
-    else:
-        # if multiple effects have transcripts with the max CDS length and
-        # the max full sequence length then run the tie-breaking sort
-        # over all these candidates
-        candidate_effects = [effects[i] for i in intersection_of_indices]
-
-    # break ties by number of exons, whether name of transcript ends if "01",
-    # and all else being equal, prefer transcript names that end with lower
-    # numbers
     return max(
-        candidate_effects,
-        key=tie_breaking_sort_key_for_single_gene_effects)
+        effects,
+        key=tie_breaking_sort_key_for_single_gene_effects,
+    )
 
 
 def top_priority_effect(effects):

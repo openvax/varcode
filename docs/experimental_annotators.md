@@ -146,7 +146,11 @@ yields at most one `None`. It is appropriate for availability/filtering checks,
 not for exporting hypotheses: different paths to one effect can have different
 patient baselines or evidence. No helper fills unavailable sequence or changes
 the selected effect's flags. Use `classification_priority` to rank a concrete
-comparison; `effect_priority` considers alternatives on transcript-model results.
+comparison; `effect_priority` considers non-speculative alternatives on
+transcript-model results (canonical splice loss, high-confidence predicted
+splice disruption, RNA-supported alternatives, and phase hypotheses) while
+preventing unconfirmed weak splice-region hypotheses from overriding primary
+coding consequences across transcripts.
 
 ### Baseline splice uncertainty
 
@@ -168,9 +172,12 @@ this costs more CPU and memory than the legacy local classifier, especially
 across large call sets or many transcripts. For workflows requiring the older
 throughput and result contract, select `annotator="fast"` explicitly.
 
-Collection filtering and effect priority consider every candidate, so a
-preferred silent comparison cannot hide a protein-changing alternative. The
-selected effect's own sequence properties describe that comparison; use
+Collection filtering (such as `drop_silent_and_noncoding()`) considers every
+candidate, so a preferred silent or intronic comparison cannot hide a
+protein-changing splice alternative; `effect_priority()` ranks transcripts by
+non-speculative consequences so unconfirmed weak splice-region hypotheses do not
+outrank primary coding effects on canonical transcripts. The selected effect's
+own sequence properties describe that comparison; use
 `highest_priority_candidate.effect` when you need the most severe alternative.
 
 ## Known limitations

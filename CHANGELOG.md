@@ -1,5 +1,13 @@
 # Change Log
 
+## v14.10.0
+
+- Prevent speculative weak splice-region candidates from inflating `effect_priority()` across transcripts and adopt canonical/support-aware transcript selection (#882):
+  - Add `SPECULATIVE_SPLICE_STRENGTHS` and `is_speculative_splice_candidate()` in `varcode.effects.effect_ordering`. Unconfirmed non-normal splice hypotheses arising only from `weak_exonic`, `weak_intronic`, low-confidence `predicted_loss`, or `predicted_gain` signals remain preserved in `.candidates`, `.highest_priority_candidate`, and `EffectCollection.drop_silent_and_noncoding()`, but no longer inflate `effect_priority()` above primary coding consequences. Canonical dinucleotide splice loss (`"lost"`), high-confidence predicted disruption (`"predicted_loss_high"`, `"predicted_gain_high"`), RNA-supported alternatives, germline phase hypotheses, and SV candidates retain their full severity.
+  - Replace the disjoint `max_cds ∪ max_seq` + exon-count tie-breaker in `top_priority_effect_for_single_gene()` and `multi_gene_effect_sort_key()` with a unified canonical/support-aware lexicographic ordering: `MANE_Select` → `MANE_Plus_Clinical` → `Ensembl_canonical` → `CCDS` → `TSL` (`transcript.support_level`, 1 best down to 5, `None`/NA last) → CDS length → transcript length → exon count → `"01"` suffix → lowest transcript number.
+  - Add duck-typed transcript metadata accessors (`transcript_tags()`, `effect_associated_with_mane_select_transcript()`, `effect_associated_with_mane_plus_clinical_transcript()`, `effect_associated_with_ensembl_canonical_transcript()`, `effect_associated_with_ccds_transcript()`, and `transcript_support_level_priority()`) so `support_level` takes effect immediately with current `pyensembl` and full `MANE_Select`/`Ensembl_canonical`/`CCDS` support activates automatically once upstream `openvax/pyensembl#591` ships.
+  - Fixes DNA `top1` selection on HCC1395 `ADAR` (`chr1:154590263 T>A`), recovering canonical `ADAR-202` (`p.E806V`) and its MS-validated epitope `AERMGFTVVT` under both `dna` and `fast` annotators.
+
 ## v14.9.0
 
 - Decode breakend orientation from `INFO/CT` and `INFO/STRANDS` and classify sequence-resolved `INS` structural variants (#879):

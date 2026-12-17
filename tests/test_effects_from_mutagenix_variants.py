@@ -31,8 +31,12 @@ def test_substitution_Akt1_chr12_112657169_C_T_G286R():
         aa_alt="R")
 
 def test_substitution_Apof_chr10_128269477_A_G_I167V():
+    # Pin to GRCm38.95 (matching CI and test_effect_classes.py). In GRCm38.102,
+    # Ensembl split Apof into Apof-202 (I167V, CCDS24268, TSL=None) and Apof-201
+    # (I156V, no CCDS, stale TSL=1); selecting Apof-202 on release 102 depends on
+    # PyEnsembl exposing transcript.ccds_id (openvax/pyensembl#591).
     expect_effect(
-        variant=Variant("chr10", 128269477, "A", "G", "mm10"),
+        variant=Variant("chr10", 128269477, "A", "G", "mm10.95"),
         effect_class=Substitution,
         aa_mutation_start_offset=166,
         aa_ref="I",

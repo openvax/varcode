@@ -137,6 +137,6 @@ def test_real_cftr_preferred_intronic_keeps_coding_alternative_and_local_priorit
     assert all(path[0] is candidate for (_, path), candidate in zip(paths, effect.candidates))
     alternate = next(e for e in iter_candidate_effects(effect) if isinstance(e, Deletion))
     assert classification_priority(alternate) > classification_priority(effect)
-    assert effect_priority(effect) >= classification_priority(alternate)
+    assert effect_priority(effect) == classification_priority(effect)
     assert modification_status(effect, "modifies_coding_sequence") is True
     assert list(EffectCollection([effect]).drop_silent_and_noncoding()) == [effect]

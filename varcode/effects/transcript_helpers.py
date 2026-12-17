@@ -66,7 +66,7 @@ def has_complete_coding_sequence(transcript):
     PyEnsembl 2.34.1 and later.
     """
     return bool(
-        transcript.complete
+        getattr(transcript, "complete", False)
         or getattr(transcript, "stop_codon_completed_by_polyadenylation", False))
 
 
