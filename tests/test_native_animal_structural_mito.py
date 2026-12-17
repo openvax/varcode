@@ -78,15 +78,14 @@ def dog_mito(tmp_path_factory):
 
 
 @pytest.mark.parametrize("case", MITO["cases"], ids=lambda c: c["id"])
-@pytest.mark.parametrize("annotator", ["fast", "transcript_model"])
-def test_public_dog_mitochondrial_variants(dog_mito, case, annotator):
+def test_public_dog_mitochondrial_variants(dog_mito, case):
     assert dog_mito.reference_name == "NC_002008.4"  # never relabeled ROS_Cfam
     assert dog_mito.reference_metadata["translation_tables"]["mitochondrial"] == 2
     assert dog_mito.sequence("MT", case["position"], case["position"]) == case["ref"]
     transcript = dog_mito.transcript_by_id(case["transcript"])
     effect = Variant(
         "MT", case["position"], case["ref"], case["alt"], dog_mito
-    ).effect_on_transcript(transcript, annotator=annotator)
+    ).effect_on_transcript(transcript)
     assert effect.mutant_protein_sequence == case["expected_protein"]
     if case["id"] == "dog-mito-ND6":
         # The paper labels this I106V; NC_002008.4 places it at I107V.

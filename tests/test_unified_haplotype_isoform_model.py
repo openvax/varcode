@@ -12,7 +12,6 @@ from varcode import (
     GermlineContext,
     ReferenceSegment,
     StructuralVariant,
-    TranscriptModelEffectAnnotator,
     Variant,
     VariantCollection,
     effect_from_json,
@@ -195,22 +194,44 @@ def _make_synthetic_genome(tmp_path):
 # =====================================================================
 
 
-def test_root_api_surface_is_strictly_reduced_and_compat_preserved():
-    assert len(varcode.__all__) == 117
-    removed_from_root = (
+def test_root_api_surface_is_strictly_reduced_and_retired_symbols_removed():
+    assert len(varcode.__all__) == 96
+    retired_symbols = (
         "ProteinDiffEffectAnnotator",
+        "FastEffectAnnotator",
+        "TranscriptModelEffectAnnotator",
+        "MultiOutcomeEffect",
+        "SpliceSite",
+        "SpliceDonor",
+        "SpliceAcceptor",
+        "IntronicSpliceSite",
+        "ExonicSpliceSite",
+        "SpliceMechanismEffect",
+        "NormalSplicing",
+        "ExonSkipping",
+        "IntronRetention",
+        "CrypticDonor",
+        "CrypticAcceptor",
+        "predict_germline_aware_effect",
+        "summarize_phase",
+        "query_effect_outcomes",
+        "refine_effect",
+        "discover_splice_events",
+    )
+    dir_names = set(dir(varcode))
+    for name in retired_symbols:
+        assert name not in varcode.__all__
+        assert name not in dir_names
+        assert not hasattr(varcode, name)
+
+    removed_from_root_all = (
         "score_donor",
         "score_acceptor",
         "enumerate_cryptic_exon_candidates",
         "enumerate_from_structural_variant",
         "summarize_effect",
-        "summarize_phase",
-        "query_effect_outcomes",
-        "refine_effect",
-        "discover_splice_events",
         "reference_base",
         "reference_range",
-        "predict_germline_aware_effect",
         "apply_germline_to_transcript",
         "default_germline_window",
         "detect_germline_overlap",
@@ -229,11 +250,9 @@ def test_root_api_surface_is_strictly_reduced_and_compat_preserved():
         "effect_priority",
         "top_priority_effect",
     )
-    dir_names = set(dir(varcode))
-    for name in removed_from_root:
+    for name in removed_from_root_all:
         assert name not in varcode.__all__
         assert name not in dir_names
-        # Runtime lazy compatibility remains intact during 14.x.
         assert getattr(varcode, name) is not None
 
     # Public submodules resolve consistently via varcode.<submodule>.
@@ -243,10 +262,8 @@ def test_root_api_surface_is_strictly_reduced_and_compat_preserved():
         "dna_annotator",
         "effect_summary",
         "genomic_layout",
-        "prediction_refinement",
         "protein_completeness",
         "provenance",
-        "splice_events",
         "transcript_layout",
     ):
         assert getattr(varcode, submod).__name__ == f"varcode.{submod}"
@@ -510,19 +527,16 @@ def test_noncanonical_complete_cds_biotypes_opt_in_coding_annotation(
     default_eff = variant.effect_on_transcript(tx)
     assert isinstance(default_eff, NoncodingTranscript)
 
-    # Opt-in on DNAEffectAnnotator and TranscriptModelEffectAnnotator classifies coding consequences
+    # Opt-in on DNAEffectAnnotator classifies coding consequences
     # and preserves transcript biotype provenance.
-    for ann in (
-        DNAEffectAnnotator(annotate_noncanonical_coding=True),
-        TranscriptModelEffectAnnotator(annotate_noncanonical_coding=True),
-    ):
-        eff = variant.effect_on_transcript(tx, annotator=ann)
-        assert not isinstance(eff, NoncodingTranscript)
-        assert eff.transcript.id == transcript_id
-        assert eff.transcript.biotype == expected_biotype
-        assert eff.mutant_protein_sequence is not None
-        assert eff.mutant_transcript is not None
-        assert eff.mutant_transcript.evidence["transcript_biotype"] == expected_biotype
+    ann = DNAEffectAnnotator(annotate_noncanonical_coding=True)
+    eff = variant.effect_on_transcript(tx, annotator=ann)
+    assert not isinstance(eff, NoncodingTranscript)
+    assert eff.transcript.id == transcript_id
+    assert eff.transcript.biotype == expected_biotype
+    assert eff.mutant_protein_sequence is not None
+    assert eff.mutant_transcript is not None
+    assert eff.mutant_transcript.evidence["transcript_biotype"] == expected_biotype
 
 
 def test_noncanonical_without_complete_cds_remains_noncoding(tmp_path):

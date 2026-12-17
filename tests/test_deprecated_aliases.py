@@ -101,17 +101,18 @@ def test_stop_loss_extended_protein_sequence_removed():
 
 
 def test_realized_annotator_alias_removed_from_registry():
-    assert "realized" not in registered_annotators()
-    assert "realized" not in registered_annotators(include_deprecated=True)
-    with pytest.raises(KeyError):
-        get_annotator("realized")
-    with pytest.raises(KeyError):
-        resolve_annotator("realized")
-    with pytest.raises(KeyError):
-        set_default_annotator("realized")
-    with pytest.raises(KeyError):
-        with use_annotator("realized"):
-            pass
+    assert registered_annotators() == ("dna",)
+    for retired in ("realized", "fast", "protein_diff", "transcript_model"):
+        assert retired not in registered_annotators()
+        with pytest.raises(KeyError):
+            get_annotator(retired)
+        with pytest.raises(KeyError):
+            resolve_annotator(retired)
+        with pytest.raises(KeyError):
+            set_default_annotator(retired)
+        with pytest.raises(KeyError):
+            with use_annotator(retired):
+                pass
 
 
 def test_legacy_saved_json_and_provenance_still_load():

@@ -15,8 +15,9 @@
 Effect prediction against the reference genome is the wrong baseline
 for somatic-variant analysis in a real patient. The correct baseline
 is the patient's germline. This module defines the input contract —
-the :class:`GermlineContext` object — and the effect prediction that
-consumes it (:func:`predict_germline_aware_effect`).
+the :class:`GermlineContext` object — consumed by
+:func:`~varcode.annotate_transcript_with_context` and
+:class:`~varcode.DNAEffectAnnotator`.
 
 A :class:`GermlineContext` is the patient's germline plus enough
 metadata for the effect classifier to handle it correctly:
@@ -148,7 +149,7 @@ class Completeness(enum.Enum):
     -------------------------------
 
     When a somatic variant lands in a transcript window that has no
-    germline calls, :func:`predict_germline_aware_effect` reads this
+    germline calls, :func:`~varcode.annotate_transcript_with_context` reads this
     flag:
 
     * ``COMPLETE`` → patient is ref/ref in this window; emit the
@@ -619,8 +620,7 @@ def apply_germline_to_transcript(transcript, germline_ctx, somatic_variant=None)
 
     Lower-level entry point for callers that want the patient
     transcript directly without going through full effect prediction.
-    Used internally by :func:`predict_germline_aware_effect`; exposed
-    publicly for downstream tools (Isovar, Exacto) that want to
+    Exposed publicly for downstream tools (Isovar, Exacto) that want to
     compute a custom analysis on the patient haplotype.
 
     Behaviour:
@@ -677,9 +677,8 @@ def default_germline_window(somatic_variant, transcript) -> Tuple[str, int, int]
     for in-exon coding variants.
 
     Larger windows (splice signal region for splice-adjacent variants,
-    same exon for frameshift candidates) are useful refinements but
-    don't change the API. Callers that need them pass a custom
-    ``window_fn`` to :func:`predict_germline_aware_effect`.
+    same exon for frameshift candidates) are handled automatically by
+    :func:`~varcode.annotate_transcript_with_context`.
 
     Splice-adjacent: when the somatic is within 6bp of an exon-intron
     boundary, expand to a 12bp window centered on the boundary so
@@ -778,8 +777,9 @@ def check_max_hypotheses(value, name="max_hypotheses"):
 # its input types and default window from this module.
 if TYPE_CHECKING:
     from .germline_phasing import (
-        PhaseHypothesis, PhasePartition, classify_against_patient_baseline,
-        enumerate_phase_hypotheses, partition_germline_by_phase, predict_germline_aware_effect,
+        PhaseHypothesis, PhasePartition,
+        enumerate_phase_hypotheses, partition_germline_by_phase,
+        partition_local_phase_blocks,
     )
 
 
@@ -803,10 +803,9 @@ __all__ = [
     "PhasePartition",
     "apply_germline_to_transcript",
     "check_max_hypotheses",
-    "classify_against_patient_baseline",
     "default_germline_window",
     "detect_germline_overlap",
     "enumerate_phase_hypotheses",
     "partition_germline_by_phase",
-    "predict_germline_aware_effect",
+    "partition_local_phase_blocks",
 ]

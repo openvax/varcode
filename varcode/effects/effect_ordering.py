@@ -19,33 +19,24 @@ from .effect_classes import (
     CrypticExonCandidate,
     Deletion,
     ExonLoss,
-    ExonicSpliceSite,
     Failure,
     FivePrimeUTR,
     FrameShift,
     FrameShiftTruncation,
     GeneFusion,
     GermlineAlleleOverlap,
-    CrypticAcceptor,
-    CrypticDonor,
-    ExonSkipping,
     HaplotypeEffect,
     IncompleteTranscript,
     Insertion,
     Intergenic,
     Intragenic,
     Intronic,
-    IntronicSpliceSite,
-    IntronRetention,
     Inversion,
     LargeDeletion,
     LargeDuplication,
     NoncodingTranscript,
-    NormalSplicing,
     PrematureStop,
     Silent,
-    SpliceAcceptor,
-    SpliceDonor,
     StartLoss,
     StartGain,
     StopLoss,
@@ -67,39 +58,15 @@ transcript_effect_priority_list = [
     NoncodingTranscript,
     Intronic,
     Unresolved,
-    # speculative intron-retention / cryptic-splice / cryptic-exon
-    # candidates — surface above plain Intronic but below any
-    # characterized coding effect, since they're placeholder outcomes
-    # that downstream scoring (SpliceAI, RNA evidence) refines (#340).
+    # speculative cryptic-exon candidates — surface above plain Intronic but
+    # below characterized coding effects (#340).
     CrypticExonCandidate,
-    # Splice-mechanism mechanisms (#382). NormalSplicing sits below
-    # because it's the "no splice transformation" branch; the
-    # transformative mechanisms (skipping / retention / cryptic
-    # donor or acceptor) rank above plain Intronic but below
-    # characterized coding effects since their protein math is
-    # often unresolved without genomic flanking sequence.
-    NormalSplicing,
-    IntronRetention,
-    CrypticDonor,
-    CrypticAcceptor,
-    ExonSkipping,
     ThreePrimeUTR,
     # mutations to the upstream 5' UTR may change the ORF (reading frame),
-    # so give 5' UTR mutations higher prioriry
+    # so give 5' UTR mutations higher priority
     FivePrimeUTR,
     StartGain,
     Silent,
-    # intronic variants near the splice boundaries but which aren't
-    # the two nucleotides closest to the exon
-    IntronicSpliceSite,
-    # exonic variants near a splice boundary
-    ExonicSpliceSite,
-    # mutation in the two nucleotides immediately following an exon/intron
-    # boundary
-    SpliceDonor,
-    # mutation in the two nucleotides immediately preceding an intron/exon
-    # boundary
-    SpliceAcceptor,
     Substitution,
     Insertion,
     Deletion,
@@ -217,11 +184,6 @@ def effect_priority(effect):
     """
     Returns the integer priority for a given transcript effect.
 
-    Effects may opt out of class-based priority lookup by exposing a
-    ``priority_class`` attribute — used by wrapper classes like
-    :class:`varcode.splice_outcomes.SpliceOutcomeSet` to delegate to
-    the wrapped effect's class.
-
     Shared transcript comparisons rank by their most severe non-speculative
     retained candidate (the primary consequence plus canonical/high-confidence
     splice disruptions, RNA-supported alternatives, and phase hypotheses).
@@ -231,8 +193,6 @@ def effect_priority(effect):
     :meth:`~varcode.EffectCollection.drop_silent_and_noncoding`, but do not
     inflate cross-transcript priority above a primary coding consequence.
     """
-    # Inspect already-attached candidates in __dict__ so we never trigger lazy
-    # SpliceOutcomeSet.candidates materialization during priority ranking.
     effect_dict = getattr(effect, "__dict__", None)
     if effect_dict is None:
         return classification_priority(effect)
@@ -597,28 +557,6 @@ def multi_gene_effect_sort_key(effect):
     )
 
 
-def select_between_exonic_splice_site_and_alternate_effect(effect):
-    """
-    Select the higher-priority consequence of a bare ExonicSpliceSite.
-
-    ExonicSpliceSite objects with enumerated splice candidates remain intact
-    so their splice alternatives are preserved; their ``priority_class``
-    already accounts for the coding consequence conditional on normal splicing.
-    """
-    if effect.__class__ is not ExonicSpliceSite:
-        return effect
-    if effect._has_splice_candidates():
-        return effect
-    if effect.alternate_effect is None:
-        return effect
-    splice_priority = effect_priority(effect)
-    alternate_priority = effect_priority(effect.alternate_effect)
-    if splice_priority > alternate_priority:
-        return effect
-    else:
-        return effect.alternate_effect
-
-
 def keep_max_priority_effects(effects):
     """
     Given a list of effects, only keep the ones with the maximum priority
@@ -792,19 +730,11 @@ def top_priority_effect_for_single_gene(effects):
 
 def top_priority_effect(effects):
     """
-    Given a collection of variant transcript effects,
-    return the top priority object, retaining complete splice outcome sets.
-    Raw ExonicSpliceSite effects select their higher-priority consequence.
-    In cases where multiple transcripts give rise to multiple
-    effects, use a variety of filtering and sorting heuristics to pick
-    the canonical transcript.
+    Given a collection of variant transcript effects, return the top-priority
+    canonical consequence across transcripts and genes.
     """
     if len(effects) == 0:
         raise ValueError("List of effects cannot be empty")
-
-    effects = map(
-        select_between_exonic_splice_site_and_alternate_effect,
-        effects)
 
     effects_grouped_by_gene = apply_groupby(
         effects, fn=gene_id_of_associated_transcript, skip_none=False)

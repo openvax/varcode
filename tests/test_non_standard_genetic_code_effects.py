@@ -28,7 +28,7 @@ from varcode.effects import (
 from varcode.effects.effect_classes import HaplotypeEffect
 from varcode.phasing import MolecularPhaseResolver
 
-ANNOTATORS = ("transcript_model", "fast", "protein_diff")
+ANNOTATORS = ("dna",)
 
 NCBI_CODES = (1, 2, 3, 4, 5, 6, 9, 10, 11, 12, 13, 14, 15, 16,
               21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33)
@@ -447,13 +447,11 @@ def test_non_identity_mitochondrial_structural_variants_and_composed_haplotypes(
     resolver = MolecularPhaseResolver(_CisSource())
     expected_hap = biotite_translate_cds("ATGTGGTGGATAGGAAGG", 2)
     assert expected_hap == "MWWMG"
-    for hap_annotator, expected_cls in (("transcript_model", Substitution), ("fast", HaplotypeEffect)):
-        coll_effects = VariantCollection([v1, v2]).effects(
-            annotator=hap_annotator, phase_resolver=resolver)
-        joint = [e for e in coll_effects if getattr(e, "variants", None) == (v1, v2)]
-        assert len(joint) == 1
-        assert isinstance(joint[0], expected_cls)
-        assert joint[0].mutant_protein_sequence == expected_hap
+    coll_effects = VariantCollection([v1, v2]).effects(phase_resolver=resolver)
+    joint = [e for e in coll_effects if getattr(e, "variants", None) == (v1, v2)]
+    assert len(joint) == 1
+    assert isinstance(joint[0], Substitution)
+    assert joint[0].mutant_protein_sequence == expected_hap
 
 
 def test_human_mitochondrial_poly_a_and_att_initiator_structural_models():

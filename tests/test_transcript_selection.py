@@ -52,9 +52,8 @@ def variant(local_genome):
     return Variant("1", 150, "A", "G", genome=local_genome)
 
 
-@pytest.mark.parametrize("annotator", ["fast", "protein_diff", "transcript_model"])
-def test_default_preserves_all_biotypes_and_incomplete_transcripts(variant, annotator):
-    effects = variant.effects(annotator=annotator)
+def test_default_preserves_all_biotypes_and_incomplete_transcripts(variant):
+    effects = variant.effects()
     assert {e.transcript_id for e in effects if e.transcript} == {
         "coding", "lnc", "pseudo", "nmd", "ig"}
     assert type(next(e for e in effects if e.transcript_id == "coding")) is IncompleteTranscript
@@ -62,7 +61,7 @@ def test_default_preserves_all_biotypes_and_incomplete_transcripts(variant, anno
                if e.transcript_id in {"lnc", "pseudo", "nmd", "ig"})
     assert [(type(e), e.transcript_id) for e in effects] == [
         (type(e), e.transcript_id) for e in variant.effects(
-            annotator=annotator, transcript_filter=lambda t: True)]
+            transcript_filter=lambda t: True)]
 
 
 @pytest.mark.parametrize("entry", ["variant", "collection", "predict"])
@@ -129,8 +128,7 @@ def test_filter_errors_follow_annotation_error_policy(variant):
     assert failure.transcript_id == "lnc" and failure.error == "selection failed"
 
 
-@pytest.mark.parametrize("annotator", ["fast", "protein_diff", "transcript_model"])
-def test_pinned_coding_result_and_joint_phase_respect_selection(annotator):
+def test_pinned_coding_result_and_joint_phase_respect_selection():
     genome = cached_release(81)
     variants = VariantCollection([
         Variant("7", 117530914, "G", "T", genome),
@@ -138,15 +136,13 @@ def test_pinned_coding_result_and_joint_phase_respect_selection(annotator):
     ])
     keep = lambda t: t.id == "ENST00000003084"
     resolver = SimpleNamespace(in_cis=lambda *args, **kwargs: True)
-    expected = [e for e in variants.effects(annotator=annotator, phase_resolver=resolver)
+    expected = [e for e in variants.effects(phase_resolver=resolver)
                 if e.transcript and keep(e.transcript)]
-    result = variants.effects(annotator=annotator, phase_resolver=resolver,
-                              transcript_filter=keep)
+    result = variants.effects(phase_resolver=resolver, transcript_filter=keep)
     assert len(result) == len(expected) == 3
     assert [(e.transcript_id, e.short_description, e.mutant_protein_sequence) for e in result] == [
         (e.transcript_id, e.short_description, e.mutant_protein_sequence) for e in expected]
-    assert not variants.effects(annotator=annotator, phase_resolver=resolver,
-                                transcript_filter=lambda t: False)
+    assert not variants.effects(phase_resolver=resolver, transcript_filter=lambda t: False)
 
 
 def test_structural_variants_use_the_same_selection(variant):

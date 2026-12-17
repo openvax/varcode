@@ -48,6 +48,7 @@ from .effects.effect_classes import (
     Silent,
     Substitution,
     ThreePrimeUTR,
+    Unresolved,
 )
 from .effects.selenocysteine import reference_selenocysteine
 from .effects.transcript_helpers import (
@@ -56,13 +57,17 @@ from .effects.transcript_helpers import (
 )
 from .errors import ReferenceMismatchError
 from .genome_sequence import reference_range
+from .genomic_layout import SequenceUnavailable, UnsupportedLayoutEdit
 from .mutant_transcript import MutantTranscript
 from .nucleotides import reverse_complement
 from .splice_graph import variant_has_ml_splice_info
 from .structural_variant import affected_span
 from .sv_allele_parser import breakend_sides
 from .transcript_layout import CrypticSplicePolicy
-from .transcript_model import TranscriptModelEffectAnnotator
+from .transcript_model import (
+    annotate_transcript_with_context,
+    predict_transcript_model_effect,
+)
 from .version import __version__ as _varcode_version
 
 
@@ -1076,13 +1081,22 @@ def finalize_dna_effect(effect: Any, variant: Any, transcript: Any) -> Any:
 
 
 class DNAEffectAnnotator:
-    """Default DNA-only annotator combining a safe coding fast-path with flat candidates.
+    """Unified DNA-only annotator combining a guarded fast-path with the coordinate-aware transcript model.
 
-    Registered as ``"dna"`` (the default annotator). Returns standard
+    Registered as ``"dna"`` (the sole built-in annotator). Returns standard
     :class:`~varcode.MutationEffect`, :class:`~varcode.EffectCandidate`, and
     :class:`~varcode.MutantTranscript` objects across point, splice,
-    germline/phase, and structural variants. Keeps ``fast`` and
-    ``transcript_model`` intact as explicit opt-in annotators.
+    germline/phase, and structural variants.
+
+    Parameters
+    ----------
+    cryptic_policy : CrypticSplicePolicy, optional
+        Policy controlling heuristic DNA cryptic motif scans and ML splice
+        prediction thresholds / pluggable ``splice_scorer`` hooks.
+    annotate_noncanonical_coding : bool, default False
+        When True, annotate non-``protein_coding`` transcripts that carry a
+        complete annotated start-to-stop CDS through the coding pipeline while
+        preserving ``transcript.biotype`` provenance.
     """
 
     name = "dna"
@@ -1094,12 +1108,33 @@ class DNAEffectAnnotator:
         cryptic_policy: Optional[CrypticSplicePolicy] = None,
         annotate_noncanonical_coding: bool = False,
     ) -> None:
+        if cryptic_policy is not None and not isinstance(
+            cryptic_policy, CrypticSplicePolicy
+        ):
+            raise TypeError(
+                "cryptic_policy must be a CrypticSplicePolicy or None, got %s"
+                % type(cryptic_policy).__name__
+            )
         self.cryptic_policy = cryptic_policy
         self.annotate_noncanonical_coding = bool(annotate_noncanonical_coding)
-        self._full = TranscriptModelEffectAnnotator(
-            cryptic_policy=cryptic_policy,
-            annotate_noncanonical_coding=self.annotate_noncanonical_coding,
-        )
+
+    def _predict_full(self, variants: Tuple[Any, ...], transcript: Any) -> Any:
+        try:
+            return predict_transcript_model_effect(
+                variants,
+                transcript,
+                cryptic_policy=self.cryptic_policy,
+                annotate_noncanonical_coding=self.annotate_noncanonical_coding,
+            )
+        except UnsupportedLayoutEdit:
+            return NotImplemented
+        except SequenceUnavailable as error:
+            return Unresolved(
+                variants[0],
+                transcript,
+                mechanism="sequence_unavailable",
+                reason=str(error),
+            )
 
     def annotate_on_transcript(self, variant: Any, transcript: Any) -> Any:
         fast_result = _try_dna_fast_path(
@@ -1110,7 +1145,7 @@ class DNAEffectAnnotator:
         )
         if fast_result is not None:
             return fast_result
-        result = self._full.annotate_on_transcript(variant, transcript)
+        result = self._predict_full((variant,), transcript)
         return finalize_dna_effect(result, variant, transcript)
 
     def annotate_with_context(
@@ -1120,8 +1155,13 @@ class DNAEffectAnnotator:
         germline_ctx: Any,
         phase_resolver: Any = None,
     ) -> Any:
-        result = self._full.annotate_with_context(
-            variant, transcript, germline_ctx, phase_resolver
+        result = annotate_transcript_with_context(
+            (variant,),
+            transcript,
+            germline_ctx,
+            phase_resolver=phase_resolver,
+            cryptic_policy=self.cryptic_policy,
+            annotate_noncanonical_coding=self.annotate_noncanonical_coding,
         )
         return finalize_dna_effect(result, variant, transcript)
 
@@ -1132,8 +1172,23 @@ class DNAEffectAnnotator:
         germline_ctx: Any = None,
         phase_resolver: Any = None,
     ) -> Any:
-        result = self._full.annotate_haplotype(
-            variants, transcript, germline_ctx, phase_resolver
-        )
-        primary = variants[0] if variants else None
+        variant_tuple = tuple(variants)
+        if germline_ctx:
+            result = annotate_transcript_with_context(
+                variant_tuple,
+                transcript,
+                germline_ctx,
+                phase_resolver=phase_resolver,
+                cryptic_policy=self.cryptic_policy,
+                annotate_noncanonical_coding=self.annotate_noncanonical_coding,
+            )
+        else:
+            result = self._predict_full(variant_tuple, transcript)
+        if result is not NotImplemented:
+            if not getattr(result, "variants", None):
+                result.variants = variant_tuple
+            from .phasing import apply_phase_resolver_to_effects
+
+            result = apply_phase_resolver_to_effects([result], phase_resolver)[0]
+        primary = variant_tuple[0] if variant_tuple else None
         return finalize_dna_effect(result, primary, transcript)

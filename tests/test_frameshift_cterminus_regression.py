@@ -48,24 +48,18 @@ if not ensembl_grch38.installed():
         allow_module_level=True)
 
 
-def _atm_f61fs_effect(annotator):
+def _atm_f61fs_effect():
     # VCF-style anchored representation of chr11:g.108227882delT
     variant = Variant("11", 108227881, "GT", "G", ensembl_grch38)
-    effects = variant.effects(annotator=annotator)
+    effects = variant.effects()
     on_mane = [e for e in effects if e.transcript_id == "ENST00000675843"]
     assert len(on_mane) == 1, "expected one effect on ENST00000675843"
     return on_mane[0]
 
 
-def test_protein_diff_frameshift_keeps_cterminus_matching_reference_suffix():
-    eff = _atm_f61fs_effect("protein_diff")
+def test_frameshift_keeps_cterminus_matching_reference_suffix():
+    eff = _atm_f61fs_effect()
     assert isinstance(eff, FrameShift)
     assert eff.mutant_protein_sequence.endswith("RKKQNV")
     assert len(eff.mutant_protein_sequence) == 74
     assert eff.shifted_sequence.endswith("V")
-
-
-def test_fast_and_protein_diff_agree_on_frameshift_tail():
-    fast = _atm_f61fs_effect("fast")
-    pdiff = _atm_f61fs_effect("protein_diff")
-    assert fast.mutant_protein_sequence == pdiff.mutant_protein_sequence

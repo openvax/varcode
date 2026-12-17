@@ -309,9 +309,11 @@ def test_selected_reference_orf_keeps_original_host_for_discovery(cdkn2a):
     assert gained.orf is None
 
 
-def test_legacy_annotation_does_not_silently_claim_no_new_orfs(cdkn2a):
+def test_bare_effect_does_not_silently_claim_no_new_orfs(cdkn2a):
+    from varcode.effects import FivePrimeUTR
+
     _, transcript, variant = cdkn2a
-    report = discover_created_orfs(variant.effect_on_transcript(transcript, annotator="fast"))
+    report = discover_created_orfs(FivePrimeUTR(variant, transcript))
     assert not report.complete and not report.effects
     assert report.assessments[0].reasons == ("paired_products_unavailable",)
 

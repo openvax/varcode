@@ -77,6 +77,7 @@ def expect_effect(
         else:
             format_string = "Expected %s='%s' but got '%s'"
         assert actual_value == expected_value, format_string % (field, expected_value, actual_value)
+    return effect
 
 def eq_(x, y, s=None):
     if s is None:

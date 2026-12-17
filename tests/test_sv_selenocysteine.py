@@ -18,9 +18,6 @@ from varcode.effects import (
 )
 from varcode.effects import structural, structural_candidates, structural_fusions
 
-# Legacy wrapper contract; the default composition path has separate regression tests.
-pytestmark = pytest.mark.usefixtures("legacy_annotator")
-
 # GPX1 (-), GPX4 (+), SEPP1 (-, ten Sec), TXNRD1 (+, Sec is the penultimate residue).
 SELENOPROTEINS = ["ENST00000419783", "ENST00000354171", "ENST00000514985", "ENST00000525566"]
 
@@ -119,7 +116,7 @@ def test_utr_deletions_respect_secis_uncertainty(transcript_id, region, coding, 
     at_low_end = (region == "5utr") == (t.strand == "+")
     start, end = (exon.start, exon.start + 9) if at_low_end else (exon.end - 9, exon.end)
     variant = StructuralVariant(t.contig, start, "DEL", end=end, genome=t.genome)
-    effect = variant.effect_on_transcript(t)
+    effect = structural.predict_structural_variant_effect(variant, t)
     assert effect.affected_exons
     assert effect.modifies_coding_sequence is coding
     assert effect.modifies_protein_sequence is protein
@@ -151,8 +148,9 @@ def test_fusion_of_a_selenoprotein_five_prime_partner(breakpoint, coding, protei
 def test_three_prime_utr_duplication_leaves_cds_unchanged(isolate_span):
     t = _transcript("ENST00000354171")
     start = t.exons[-1].end - 20
-    effect = StructuralVariant(t.contig, start, "DUP", end=start + 5,
-                               genome=t.genome).effect_on_transcript(t)
+    effect = structural.predict_structural_variant_effect(
+        StructuralVariant(t.contig, start, "DUP", end=start + 5, genome=t.genome), t
+    )
     assert effect.modifies_coding_sequence is False
     assert effect.modifies_protein_sequence is None
 
@@ -162,7 +160,7 @@ def test_losing_the_whole_three_prime_utr_truncates_at_selenocysteine(isolate_sp
     t = _transcript("ENST00000354171")
     variant = StructuralVariant(t.contig, max(t.stop_codon_positions) + 1, "DEL",
                                 end=t.end, genome=t.genome)
-    effect = variant.effect_on_transcript(t)
+    effect = structural.predict_structural_variant_effect(variant, t)
     assert effect.modifies_coding_sequence is False
     assert effect.modifies_protein_sequence is True
 

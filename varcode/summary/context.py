@@ -156,19 +156,9 @@ def format_exon_interval(exon: Any) -> str | None:
 
 def detect_splice_geometry(effect: "MutationEffect") -> dict[str, Any]:
     """Identify disrupted splice donor/acceptor and annotated exon geometry if applicable."""
-    from ..effects.splice_effects import (
-        ExonicSpliceSite,
-        IntronicSpliceSite,
-        SpliceAcceptor,
-        SpliceDonor,
-        SpliceSite,
-    )
-
     transcript = effect.reference_transcript
     variant = getattr(effect, "variant", None)
     splice_signal = getattr(effect, "splice_signal", None)
-    if splice_signal is None and isinstance(effect, SpliceSite):
-        splice_signal = effect
 
     plan_side: str | None = None
     plan_exon_num: int | None = None
@@ -221,12 +211,7 @@ def detect_splice_geometry(effect: "MutationEffect") -> dict[str, Any]:
         d_donor = (v_start - donor_base) * direction
         d_acceptor = (v_start - acceptor_base) * direction
         if side is None:
-            if isinstance(splice_signal, SpliceDonor):
-                side = "donor"
-            elif isinstance(splice_signal, SpliceAcceptor):
-                side = "acceptor"
-            else:
-                side = "donor" if abs(d_donor) <= abs(d_acceptor) else "acceptor"
+            side = "donor" if abs(d_donor) <= abs(d_acceptor) else "acceptor"
 
         if side == "donor":
             raw = (v_start - donor_base) * direction
@@ -244,16 +229,6 @@ def detect_splice_geometry(effect: "MutationEffect") -> dict[str, Any]:
             else:
                 offset_bp = raw + 1
                 region = "exonic_splice_region"
-
-    if region is None and splice_signal is not None:
-        if isinstance(splice_signal, SpliceDonor):
-            region, side = "canonical_donor", side or "donor"
-        elif isinstance(splice_signal, SpliceAcceptor):
-            region, side = "canonical_acceptor", side or "acceptor"
-        elif isinstance(splice_signal, ExonicSpliceSite):
-            region = "exonic_splice_region"
-        elif isinstance(splice_signal, IntronicSpliceSite):
-            region = "intronic_splice_region"
 
     if exon_obj is None and side is None and not skipped_exons:
         return {}
@@ -278,7 +253,6 @@ def detect_splice_geometry(effect: "MutationEffect") -> dict[str, Any]:
 def infer_uncertainty_axes(effect: "MutationEffect") -> tuple[str, ...]:
     """Compute sorted uncertainty axes for any :class:`~varcode.MutationEffect`."""
     from ..effects.base import Unresolved
-    from ..effects.splice_effects import SpliceSite
 
     axes: set[str] = set()
     candidates = effect.candidates
@@ -287,19 +261,29 @@ def infer_uncertainty_axes(effect: "MutationEffect") -> tuple[str, ...]:
             axes.add(str(ax))
 
     if len(candidates) > 1:
-        mechs = {tuple(getattr(c, "mechanisms", ()) or ()) for c in candidates}
-        phases = {
-            tuple((str(v), s) for v, s in (getattr(c, "phase", ()) or ()))
-            for c in candidates
-        }
+        mechs: set[tuple[str, ...]] = set()
+        phases: set[tuple[tuple[str, str], ...]] = set()
+        for c in candidates:
+            outcomes = getattr(c, "outcomes", ()) or ()
+            if outcomes:
+                for outcome in outcomes:
+                    hyp = outcome.hypothesis
+                    phases.add(tuple((str(v), s) for v, s in hyp.phase))
+                    if hyp.splice_plan is not None and hyp.splice_plan.choices:
+                        mechs.add(
+                            tuple(opt.mechanism for _, opt in hyp.splice_plan.choices)
+                        )
+            else:
+                mechs.add(tuple(getattr(c, "mechanisms", ()) or ()))
+                phases.add(
+                    tuple((str(v), s) for v, s in (getattr(c, "phase", ()) or ()))
+                )
         if any(m != "normal" for mtuple in mechs for m in mtuple) or len(mechs) > 1:
             axes.add("splicing")
         if len(phases) > 1:
             axes.add("phasing")
         if getattr(effect.variant, "is_structural", False):
             axes.add("structural")
-    if isinstance(effect, SpliceSite):
-        axes.add("splicing")
 
     if isinstance(effect, Unresolved):
         mech = getattr(effect, "mechanism", "") or ""
@@ -437,20 +421,11 @@ def mechanism_label(
     splice_geom: Mapping[str, Any],
     transcript: Any,
 ) -> str:
-    from ..effects.splice_effects import (
-        CrypticAcceptor,
-        CrypticDonor,
-        ExonSkipping,
-        IntronRetention,
-        NormalSplicing,
-    )
-
-    effect = cand.effect
     mechs = tuple(getattr(cand, "mechanisms", ()) or ())
     phase = tuple(getattr(cand, "phase", ()) or ())
     parts: list[str] = []
 
-    if isinstance(effect, ExonSkipping) or "exon_skip" in mechs:
+    if "exon_skip" in mechs:
         skipped_nums: list[int] = []
         for outcome in getattr(cand, "outcomes", ()) or ():
             splan = getattr(outcome.hypothesis, "splice_plan", None)
@@ -462,12 +437,6 @@ def mechanism_label(
                         ex_num = run[0] if isinstance(run, tuple) and run else None
                         if isinstance(ex_num, int) and ex_num not in skipped_nums:
                             skipped_nums.append(ex_num)
-        if not skipped_nums and isinstance(effect, ExonSkipping):
-            ord_num, _ = exon_ordinal_and_ref(
-                transcript, exon=getattr(effect, "affected_exon", None)
-            )
-            if ord_num is not None:
-                skipped_nums.append(ord_num)
         if not skipped_nums and splice_geom.get("exon_ordinal") is not None:
             skipped_nums.append(int(splice_geom["exon_ordinal"]))
 
@@ -480,20 +449,16 @@ def mechanism_label(
             parts.append("skip exons %s" % ",".join(str(n) for n in skipped_nums))
         else:
             parts.append("exon skip")
-    elif isinstance(effect, IntronRetention) or "intron_retention" in mechs:
+    elif "intron_retention" in mechs:
         ex_ord = splice_geom.get("exon_ordinal")
         parts.append("intron %d retention" % ex_ord if ex_ord is not None else "intron retention")
-    elif isinstance(effect, CrypticDonor) or (
-        "cryptic" in mechs and splice_geom.get("side") == "donor"
-    ):
+    elif "cryptic" in mechs and splice_geom.get("side") == "donor":
         parts.append("cryptic donor")
-    elif isinstance(effect, CrypticAcceptor) or (
-        "cryptic" in mechs and splice_geom.get("side") == "acceptor"
-    ):
+    elif "cryptic" in mechs and splice_geom.get("side") == "acceptor":
         parts.append("cryptic acceptor")
     elif "cryptic" in mechs:
         parts.append("cryptic splice site")
-    elif isinstance(effect, NormalSplicing) or (mechs == ("normal",) and splice_geom):
+    elif mechs == ("normal",) and splice_geom:
         parts.append("preserved splicing")
 
     if phase:

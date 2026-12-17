@@ -306,7 +306,6 @@ def test_tsl_priority_parsing_edge_cases():
     assert transcript_support_level_priority(_synthetic_substitution(_synthetic_transcript("T", "G-201", support_level=True))) == 0
 
 
-@pytest.mark.parametrize("annotator", ["dna", "fast"])
 @pytest.mark.parametrize(
     "contig,pos,ref,alt,expected_peptide,expected_gene",
     [
@@ -322,13 +321,13 @@ def test_tsl_priority_parsing_edge_cases():
     ],
 )
 def test_biognosys_validated_colo829_and_hcc1395_peptides_top1(
-        annotator, contig, pos, ref, alt, expected_peptide, expected_gene
+        contig, pos, ref, alt, expected_peptide, expected_gene
 ):
     """Sanity check DNA top1 selection across Biognosys MS-validated COLO829
-    and HCC1395 coding mutations under both 'dna' and 'fast' annotators."""
+    and HCC1395 coding mutations under the unified 'dna' annotator."""
     genome = cached_release(95)
     variant = Variant(contig, pos, ref, alt, genome=genome)
-    top = variant.effects(annotator=annotator).top_priority_effect()
+    top = variant.effects().top_priority_effect()
     assert top.gene_name == expected_gene
     assert top.transcript.support_level == 1
     assert expected_peptide in (top.mutant_protein_sequence or "")

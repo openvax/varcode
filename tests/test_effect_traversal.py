@@ -4,7 +4,7 @@ import pytest
 from pyensembl import cached_release
 
 from varcode import (
-    EffectCandidate, EffectCollection, MultiOutcomeEffect, MutationEffect,
+    EffectCandidate, EffectCollection, MutationEffect,
     Variant, classification_priority, get_effect_candidates, effect_priority,
     iter_candidate_effects, iter_candidate_paths,
 )
@@ -12,13 +12,13 @@ from varcode.effect_hypotheses import (
     ClassifiedOutcome, EffectHypothesis,
     RealizedTranscriptProduct,
 )
-from varcode.effects import Deletion, Intronic
+from varcode.effects import Deletion, Intronic, StructuralVariantEffect
 from varcode.effects.sequence_change import modification_status
 
 
-class OutcomeSet(MultiOutcomeEffect):
+class OutcomeSet(StructuralVariantEffect):
     def __init__(self, *candidates):
-        super().__init__(None)
+        super().__init__(None, None, primary_effects=())
         self.candidates = candidates
 
 

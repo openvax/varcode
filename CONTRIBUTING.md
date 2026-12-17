@@ -84,7 +84,6 @@ mkdocs build --strict
 For a focused test run, use `python -m pytest tests/test_vcf_limits.py`.
 `test.sh` accepts pytest arguments and chooses a memory-aware worker count;
 set `TEST_SH_MAX=2` to cap it when running other suites concurrently.
-The CI parity check is `./test.sh --annotator=protein_diff -m parity`.
 
 The package includes `py.typed`; `./lint.sh` runs `ty check` across the entire
 `varcode` package and the static consumer checks in `tests/typing/api_inputs.py`

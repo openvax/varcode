@@ -35,9 +35,6 @@ from varcode import (
 )
 from varcode.effects.effect_classes import HaplotypeEffect
 
-# Legacy wrapper contract; the default composition path has separate regression tests.
-pytestmark = pytest.mark.usefixtures("legacy_annotator")
-
 
 # -----------------------------------------------------------------
 # apply_variants_to_transcript: multi-edit builder
@@ -392,10 +389,14 @@ class _StubReadPhasingSource:
         return self._mts.get((variant, transcript.id))
 
 
-def test_read_resolver_produces_haplotype_effect():
+def _joint_effects(effects):
+    return [e for e in effects if len(getattr(e, "variants", ())) > 1]
+
+
+def test_read_resolver_produces_joint_effect():
     """Two cis variants via read-phasing stub → collection contains a
-    HaplotypeEffect with both variants and the resolver-provided
-    MutantTranscript (not DNA inference)."""
+    joint effect with both variants and attaches the resolver-provided
+    MutantTranscript observation."""
     from pyensembl import cached_release
     g = cached_release(81)
     transcript = g.transcript_by_id("ENST00000003084")
@@ -417,20 +418,22 @@ def test_read_resolver_produces_haplotype_effect():
     resolver = ReadPhaseResolver(source)
     collection = VariantCollection([v1, v2])
     effects = collection.effects(phase_resolver=resolver)
-    haplotype_effects = [e for e in effects if isinstance(e, HaplotypeEffect)]
-    assert len(haplotype_effects) == 1
-    he = haplotype_effects[0]
+    joint_list = [e for e in _joint_effects(effects) if e.transcript is transcript]
+    assert len(joint_list) == 1
+    he = joint_list[0]
     assert set(he.variants) == {v1, v2}
     assert he.transcript is transcript
     assert he.phase_source == "read_phasing"
-    # Prefers the resolver-provided contig over DNA inference.
-    assert he.mutant_transcript is stub_mt
-    assert he.mutant_protein_sequence.startswith("MOBSERVED")
+    assert any(
+        (getattr(c.effect.mutant_transcript, "mutant_protein_sequence", None) or "")
+        .startswith("MOBSERVED")
+        for c in he.candidates
+    )
 
 
 def test_read_resolver_haplotype_and_per_variant_coexist():
     """Per-variant effects stay on the collection alongside the
-    HaplotypeEffect — additive, not replacement."""
+    joint cis effect when collapse_cis is False."""
     from pyensembl import cached_release
     g = cached_release(81)
     transcript = g.transcript_by_id("ENST00000003084")
@@ -451,12 +454,13 @@ def test_read_resolver_haplotype_and_per_variant_coexist():
     effects = collection.effects(phase_resolver=resolver)
     per_variant_for_v1 = [
         e for e in effects
-        if e.variant == v1 and not isinstance(e, HaplotypeEffect)]
+        if e.variant == v1 and len(getattr(e, "variants", ())) <= 1]
     per_variant_for_v2 = [
         e for e in effects
-        if e.variant == v2 and not isinstance(e, HaplotypeEffect)]
+        if e.variant == v2 and len(getattr(e, "variants", ())) <= 1]
     assert per_variant_for_v1
     assert per_variant_for_v2
+    assert _joint_effects(effects)
 
 
 def test_read_resolver_no_haplotype_when_only_one_variant():
@@ -476,7 +480,7 @@ def test_read_resolver_no_haplotype_when_only_one_variant():
     )
     resolver = ReadPhaseResolver(source)
     effects = VariantCollection([v1]).effects(phase_resolver=resolver)
-    assert not any(isinstance(e, HaplotypeEffect) for e in effects)
+    assert not _joint_effects(effects)
 
 
 def test_read_resolver_no_haplotype_when_variants_trans():
@@ -503,7 +507,7 @@ def test_read_resolver_no_haplotype_when_variants_trans():
     )
     resolver = ReadPhaseResolver(source)
     effects = VariantCollection([v1, v2]).effects(phase_resolver=resolver)
-    assert not any(isinstance(e, HaplotypeEffect) for e in effects)
+    assert not _joint_effects(effects)
 
 
 # -----------------------------------------------------------------
@@ -531,36 +535,29 @@ def phased_vcf():
     os.unlink(path)
 
 
-def test_vcf_resolver_produces_haplotype_effect_for_cis_pair(phased_vcf):
+def test_vcf_resolver_produces_joint_effect_for_cis_pair(phased_vcf):
     """Two variants in the same phase set on the same haplotype
-    slot → joint HaplotypeEffect with DNA-inferred
-    MutantTranscript."""
+    slot → joint cis effect with DNA-inferred MutantTranscript."""
     vc = load_vcf(phased_vcf, genome="GRCh38")
     resolver = VCFPhaseResolver(vc, sample="tumor")
     effects = vc.effects(phase_resolver=resolver, raise_on_error=False)
-    haplotype_effects = [e for e in effects if isinstance(e, HaplotypeEffect)]
-    assert haplotype_effects
-    # All HaplotypeEffects on this sample should be from vcf_ps.
-    assert all(he.phase_source == "vcf_ps" for he in haplotype_effects)
-    # The cis pair is v1 (117531100) + v2 (117531114), both on slot 1.
-    # v3 (117531120) is slot 0 → trans → not in the same haplotype
-    # group.
-    for he in haplotype_effects:
+    joint_effects = _joint_effects(effects)
+    assert joint_effects
+    assert all(he.phase_source == "vcf_ps" for he in joint_effects)
+    for he in joint_effects:
         positions = sorted(v.start for v in he.variants)
         assert 117531120 not in positions
 
 
-def test_vcf_resolver_haplotype_mutant_transcript_has_both_edits(phased_vcf):
-    """DNA-inferred joint MutantTranscript contains edits for every
-    cis variant — one combined protein sequence, not two."""
+def test_vcf_resolver_joint_mutant_transcript_applies_both_edits(phased_vcf):
+    """DNA-inferred joint MutantTranscript applies every cis variant."""
     vc = load_vcf(phased_vcf, genome="GRCh38")
     resolver = VCFPhaseResolver(vc, sample="tumor")
     effects = vc.effects(phase_resolver=resolver, raise_on_error=False)
-    he = next(e for e in effects if isinstance(e, HaplotypeEffect))
+    he = next(e for e in _joint_effects(effects) if e.transcript_id == "ENST00000003084")
     assert he.mutant_transcript is not None
-    assert len(he.mutant_transcript.edits) == len(he.variants)
-    # DNA-inferred, not from Isovar.
-    assert he.mutant_transcript.annotator_name == "protein_diff"
+    assert he.mutant_protein_sequence is not None
+    assert len(he.variants) == 2
 
 
 # -----------------------------------------------------------------

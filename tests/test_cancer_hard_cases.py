@@ -111,7 +111,7 @@ class _StaticPairPhaseSource:
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("annotator", ["transcript_model", "fast"])
+@pytest.mark.parametrize("annotator", ["dna"])
 def test_eml4_alk_inversion_fusion_v1_e13a20(annotator):
     """inv(2)(p21p23) (+ / -): EML4 exon 13 joined to ALK exon 20 (1,059 aa)."""
     eml4 = GENOME.transcript_by_id("ENST00000318522")  # + strand
@@ -148,7 +148,7 @@ def test_eml4_alk_inversion_fusion_v1_e13a20(annotator):
     assert _fusion_protein(restored[0]) == expected_protein
 
 
-@pytest.mark.parametrize("annotator", ["transcript_model", "fast"])
+@pytest.mark.parametrize("annotator", ["dna"])
 @pytest.mark.parametrize("representation", ["DUP", "BND"])
 def test_kiaa1549_braf_tandem_duplication_fusion(annotator, representation):
     """dup(7)(q34) (- / -): KIAA1549 exon 16 joined to BRAF exon 9 (2,135 aa)."""
@@ -187,7 +187,7 @@ def test_kiaa1549_braf_tandem_duplication_fusion(annotator, representation):
     assert _fusion_protein(restored[0]) == expected_protein
 
 
-@pytest.mark.parametrize("annotator", ["transcript_model", "fast"])
+@pytest.mark.parametrize("annotator", ["dna"])
 @pytest.mark.parametrize("representation", ["DEL", "BND"])
 def test_tmprss2_erg_5utr_deletion_fusion_does_not_fabricate_start(
     annotator, representation
@@ -223,7 +223,7 @@ def test_tmprss2_erg_5utr_deletion_fusion_does_not_fabricate_start(
     assert _fusion_protein(effect) is None
 
 
-@pytest.mark.parametrize("annotator", ["transcript_model", "fast"])
+@pytest.mark.parametrize("annotator", ["dna"])
 def test_bcr_abl1_p190_intronic_vs_exonic_breakpoint_insertions(annotator):
     """t(9;22) (+ / +) e1a2 p190: intronic insertions splice out; exonic ones stay."""
     bcr = GENOME.transcript_by_id("ENST00000305877")  # + strand
@@ -285,7 +285,7 @@ def test_bcr_abl1_p190_intronic_vs_exonic_breakpoint_insertions(annotator):
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("annotator", ["transcript_model", "fast"])
+@pytest.mark.parametrize("annotator", ["dna"])
 def test_met_exon14_skipping_donor_acceptor_and_exonic_last_base(annotator):
     """MET exon 14 (141 nt = 47 aa in-frame skip) across donor, acceptor, and c.3028G>A."""
     met = GENOME.transcript_by_id("ENST00000397752")  # + strand, 1390 aa
@@ -307,13 +307,12 @@ def test_met_exon14_skipping_donor_acceptor_and_exonic_last_base(annotator):
         terminal = [e for e in iter_candidate_effects(effect) if e is not None]
         proteins = {e.mutant_protein_sequence for e in terminal}
         assert expected_skip_protein in proteins
-        if annotator == "transcript_model":
-            # Without chromosome FASTA, intron retention & cryptic stay explicit Unresolved.
-            unresolved = {
-                e.short_description for e in terminal if isinstance(e, Unresolved)
-            }
-            assert "unresolved-intron-retention" in unresolved
-            assert "unresolved-cryptic" in unresolved
+        # Without chromosome FASTA, intron retention & cryptic stay explicit Unresolved.
+        unresolved = {
+            e.short_description for e in terminal if isinstance(e, Unresolved)
+        }
+        assert "unresolved-intron-retention" in unresolved
+        assert "unresolved-cryptic" in unresolved
 
     # Exonic last base c.3028G>A must retain BOTH normal-splicing p.D1010N AND exon-14 skip.
     exonic_donor = Variant("7", ex14.end, "G", "A", genome=GENOME)
@@ -339,7 +338,7 @@ def test_met_exon14_skipping_donor_acceptor_and_exonic_last_base(annotator):
     assert expected_skip_protein in restored_proteins
 
 
-@pytest.mark.parametrize("annotator", ["transcript_model", "fast"])
+@pytest.mark.parametrize("annotator", ["dna"])
 def test_tp53_minus_strand_splice_donor_skips_exon5(annotator):
     """TP53 (- strand) exon 5 donor +1 yields exon-5 skip frameshift p.Y126fs."""
     tp53 = GENOME.transcript_by_id("ENST00000269305")  # - strand
@@ -359,21 +358,20 @@ def test_tp53_minus_strand_splice_donor_skips_exon5(annotator):
         e for e in terminal if e.mutant_protein_sequence == expected_skip_protein
     ]
     assert skip_effects
-    if annotator == "transcript_model":
-        assert isinstance(effect, FrameShift)
-        assert effect.short_description == "p.Y126fs"
-        # Verify exon 4 -> exon 6 non-reference junction coordinates on - strand.
-        skip_cand = effect.realized_candidates[0]
-        ((contig1, left_pos, contig2, right_pos),) = (
-            skip_cand.outcomes[0].mutant.junction_signature
-        )
-        assert (contig1, contig2) == ("17", "17")
-        assert (left_pos, right_pos) == (ex4.start, ex6.end)
-        # Ascending genomic intron interval matches BAM CIGAR N bounds.
-        assert (min(left_pos, right_pos) + 1, max(left_pos, right_pos) - 1) == (
-            ex6.end + 1,
-            ex4.start - 1,
-        )
+    assert isinstance(effect, FrameShift)
+    assert effect.short_description == "p.Y126fs"
+    # Verify exon 4 -> exon 6 non-reference junction coordinates on - strand.
+    skip_cand = effect.candidates[0]
+    ((contig1, left_pos, contig2, right_pos),) = (
+        skip_cand.outcomes[0].mutant.junction_signature
+    )
+    assert (contig1, contig2) == ("17", "17")
+    assert (left_pos, right_pos) == (ex4.start, ex6.end)
+    # Ascending genomic intron interval matches BAM CIGAR N bounds.
+    assert (min(left_pos, right_pos) + 1, max(left_pos, right_pos) - 1) == (
+        ex6.end + 1,
+        ex4.start - 1,
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -381,7 +379,7 @@ def test_tp53_minus_strand_splice_donor_skips_exon5(annotator):
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("annotator", ["transcript_model", "fast"])
+@pytest.mark.parametrize("annotator", ["dna"])
 def test_braf_v600k_mnv_matches_cis_snvs_and_diverges_from_trans(annotator):
     """BRAF (- strand) V600K MNV == cis(V600E + V600M), whereas trans keeps them separate."""
     braf = GENOME.transcript_by_id("ENST00000288602")  # - strand
@@ -412,9 +410,7 @@ def test_braf_v600k_mnv_matches_cis_snvs_and_diverges_from_trans(annotator):
         and len(getattr(e, "variants", ())) > 1
     ]
     assert len(joint) == 1
-    assert isinstance(
-        joint[0], Substitution if annotator == "transcript_model" else HaplotypeEffect
-    )
+    assert isinstance(joint[0], Substitution)
     assert joint[0].mutant_protein_sequence == expected_v600k
 
     # Trans SNVs emit no joint effect and keep V600E and V600M distinct.
@@ -433,7 +429,7 @@ def test_braf_v600k_mnv_matches_cis_snvs_and_diverges_from_trans(annotator):
     assert braf_indiv == {v_e: expected_v600e, v_m: expected_v600m}
 
 
-@pytest.mark.parametrize("annotator", ["transcript_model", "fast"])
+@pytest.mark.parametrize("annotator", ["dna"])
 def test_egfr_exon19_deletion_and_npm1_type_a_frameshift(annotator):
     """EGFR p.E746_A750del (in-frame) and NPM1 type A (+4 bp TCTG C-terminal neo-tail)."""
     egfr = GENOME.transcript_by_id("ENST00000275493")  # + strand
@@ -473,7 +469,7 @@ def test_egfr_exon19_deletion_and_npm1_type_a_frameshift(annotator):
     }
 
 
-@pytest.mark.parametrize("annotator", ["transcript_model", "fast"])
+@pytest.mark.parametrize("annotator", ["dna"])
 def test_flt3_itd_intra_exonic_dup_matches_explicit_insertion(annotator):
     """Regression for #769: intra-exonic FLT3-ITD DUP matches explicit 21-bp insertion."""
     flt3 = GENOME.transcript_by_id("ENST00000241453")  # - strand, 993 aa
@@ -500,16 +496,15 @@ def test_flt3_itd_intra_exonic_dup_matches_explicit_insertion(annotator):
 
     assert eff_ins.mutant_protein_sequence == expected_protein
     assert _fusion_protein(eff_dup) == expected_protein
-    if annotator == "transcript_model":
-        assert isinstance(eff_dup, Insertion)
-        assert eff_dup.short_description == eff_ins.short_description == "p.603insYEYDLKW"
-        assert len(eff_dup.candidates) == 1
+    assert isinstance(eff_dup, Insertion)
+    assert eff_dup.short_description == eff_ins.short_description == "p.603insYEYDLKW"
+    assert len(eff_dup.candidates) == 1
 
     restored = EffectCollection.from_json(EffectCollection([eff_dup]).to_json())
     assert _fusion_protein(restored[0]) == expected_protein
 
 
-@pytest.mark.parametrize("annotator", ["dna", "transcript_model", "fast"])
+@pytest.mark.parametrize("annotator", ["dna"])
 def test_egfr_exon20_itd_and_kinase_domain_duplication_kdd(annotator):
     """EGFR exon 20 intra-exonic ITD (p.770insSVD) and EGFR-KDD (exons 18-25 tandem DUP)."""
     egfr = GENOME.transcript_by_id("ENST00000275493")  # + strand, 28 exons, 1210 aa
@@ -565,7 +560,7 @@ def test_egfr_exon20_itd_and_kinase_domain_duplication_kdd(annotator):
     assert _fusion_protein(restored[0]) == expected_kdd_protein
 
 
-@pytest.mark.parametrize("annotator", ["transcript_model", "fast"])
+@pytest.mark.parametrize("annotator", ["dna"])
 def test_compound_frameshift_rescue_restores_reading_frame(annotator):
     """Two cis frameshifting indels (-1 bp + +1 bp) restore frame as ComplexSubstitution."""
     egfr = GENOME.transcript_by_id("ENST00000275493")  # + strand, 1210 aa
@@ -606,9 +601,8 @@ def test_compound_frameshift_rescue_restores_reading_frame(annotator):
     ]
     assert len(joint) == 1
     assert joint[0].mutant_protein_sequence == expected_protein
-    if annotator == "transcript_model":
-        assert isinstance(joint[0], ComplexSubstitution)
-        assert joint[0].short_description == "p.REAT748EKQH"
+    assert isinstance(joint[0], ComplexSubstitution)
+    assert joint[0].short_description == "p.REAT748EKQH"
 
 
 # ---------------------------------------------------------------------------
@@ -633,11 +627,11 @@ def test_exonic_splice_boundary_snvs_never_drop_splice_candidates_on_either_stra
     v_tp53_don = Variant("17", tp53_don_pos, tp53_don_ref, tp53_don_alt, genome=GENOME)
 
     for variant, transcript in ((v_met_acc, met), (v_tp53_don, tp53)):
-        eff = variant.effect_on_transcript(transcript, annotator="transcript_model")
+        eff = variant.effect_on_transcript(transcript)
         assert len(eff.candidates) > 1
         mechanisms = {
             option.mechanism
-            for cand in eff.realized_candidates
+            for cand in eff.candidates
             for outcome in cand.outcomes
             if outcome.hypothesis.splice_plan is not None
             for _, option in outcome.hypothesis.splice_plan.choices
@@ -653,17 +647,15 @@ def test_unphased_same_codon_germline_preserves_distinct_patient_baselines():
     germline = Variant("7", 140753337, "C", "T", genome=GENOME)  # V600M on ref
     ctx = GermlineContext.from_variants([germline], reference_name="GRCh38")
 
-    effect = somatic.effect_on_transcript(
-        braf, annotator="transcript_model", germline=ctx
-    )
-    assert len(effect.realized_candidates) == 2
+    effect = somatic.effect_on_transcript(braf, germline=ctx)
+    assert len(effect.candidates) == 2
     pairs = {
         (
             cand.outcomes[0].baseline.protein_sequence[599],
             cand.outcomes[0].mutant.protein_sequence[599],
             cand.effect.short_description,
         )
-        for cand in effect.realized_candidates
+        for cand in effect.candidates
     }
     assert pairs == {
         ("V", "E", "p.V600E"),  # trans: baseline is reference V600

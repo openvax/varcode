@@ -12,10 +12,10 @@ from pyensembl import cached_release
 
 from varcode import (
     Completeness,
+    DNAEffectAnnotator,
     EffectCollection,
     GermlineContext,
     StructuralVariant,
-    TranscriptModelEffectAnnotator,
     Variant,
     annotate_transcript_with_context,
     effect_priority,
@@ -47,11 +47,11 @@ ensembl_grch38 = cached_release(81)
 CFTR_TRANSCRIPT_ID = "ENST00000003084"
 
 
-def test_transcript_model_annotator_is_registered_and_dna_is_default(request):
-    annotator = get_annotator("transcript_model")
+def test_dna_annotator_is_registered_and_default(request):
+    annotator = get_annotator("dna")
 
-    assert annotator.name == "transcript_model"
-    assert isinstance(annotator, TranscriptModelEffectAnnotator)
+    assert annotator.name == "dna"
+    assert isinstance(annotator, DNAEffectAnnotator)
     configured = request.config.getoption("--annotator") or "dna"
     assert get_default_annotator() is get_annotator(configured)
 
@@ -65,22 +65,22 @@ def test_default_is_dna_in_fresh_process():
     ], check=True)
 
 
-def test_transcript_model_selection_and_provenance():
+def test_dna_selection_and_provenance():
     from varcode import EffectCollection
 
     transcript = ensembl_grch38.transcript_by_id(CFTR_TRANSCRIPT_ID)
     variant = Variant("7", 117531100, "T", "A", ensembl_grch38)
     prior_default = get_default_annotator()
-    with use_annotator("transcript_model"):
-        assert get_default_annotator().name == "transcript_model"
+    with use_annotator("dna"):
+        assert get_default_annotator().name == "dna"
         effect = variant.effect_on_transcript(transcript)
         effects = variant.effects(raise_on_error=True)
     assert get_default_annotator() is prior_default
     assert type(effect) is Substitution
     assert effect.short_description == "p.L159M"
-    assert effects.annotator == "transcript_model"
-    assert EffectCollection.from_json(effects.to_json()).annotator == "transcript_model"
-    assert variant.effects(annotator="transcript_model").annotator == "transcript_model"
+    assert effects.annotator == "dna"
+    assert EffectCollection.from_json(effects.to_json()).annotator == "dna"
+    assert variant.effects(annotator="dna").annotator == "dna"
 
 
 def test_weak_exonic_variant_keeps_normal_coding_effect_first():
@@ -264,7 +264,7 @@ def test_transcript_model_uses_context_phase_cap():
             reference_name="GRCh38"),
         max_phase_hypotheses=1)
 
-    result = TranscriptModelEffectAnnotator().annotate_with_context(
+    result = DNAEffectAnnotator().annotate_with_context(
         somatic, transcript, ctx)
 
     assert type(result) is Unresolved
@@ -339,7 +339,7 @@ def test_effects_dispatches_realized_annotator_with_germline_context():
     context = GermlineContext.from_variants(
         [germline], reference_name="GRCh38")
 
-    effects = somatic.effects(annotator="transcript_model", germline=context)
+    effects = somatic.effects(germline=context)
     result = next(
         effect for effect in effects
         if effect.transcript.id == CFTR_TRANSCRIPT_ID)
@@ -359,7 +359,7 @@ def test_transcript_model_dispatch_preserves_sparse_germline_uncertainty_flag():
         [distant], reference_name="GRCh38",
         completeness=Completeness.SPARSE)
 
-    effects = somatic.effects(annotator="transcript_model", germline=context)
+    effects = somatic.effects(germline=context)
     result = next(
         effect for effect in effects
         if effect.transcript.id == CFTR_TRANSCRIPT_ID)
@@ -553,7 +553,6 @@ def test_annotate_transcript_with_context_public_api_and_validation():
     assert type(single) is Substitution
     assert len(single.candidates) == 2
     assert len(multi.candidates) == 2
-    assert not hasattr(TranscriptModelEffectAnnotator, "_annotate_with_context")
 
     with pytest.raises(ValueError, match="at least one somatic variant"):
         annotate_transcript_with_context((), transcript, ctx)
@@ -636,12 +635,12 @@ def test_distant_coding_het_snps_fall_back_to_local_flank_with_provenance():
     assert result.short_description == "p.L159M"
     assert result.mutant_protein_sequence is not None
     assert result.search_status == "certified_local"
-    assert result.phase_summary.n_open_distant_blocks == len(distant_coding)
+    assert len(result.open_phase_blocks) == len(distant_coding)
     open_variants = tuple(
         v for block in result.open_phase_blocks for side in block for v in side)
     assert open_variants == tuple(distant_coding)
     restored = EffectCollection.from_json(EffectCollection([result]).to_json())[0]
-    assert restored.phase_summary.n_open_distant_blocks == len(distant_coding)
+    assert len(restored.open_phase_blocks) == len(distant_coding)
     assert restored.search_status == "certified_local"
 
     # Strict full-transcript mode (local_aa_flank=None) still hits hypothesis_limit.
@@ -735,7 +734,7 @@ def test_germline_downstream_of_somatic_frameshift_bounded_by_new_stop():
     assert type(result_many) is FrameShift
     assert result_many.mutant_protein_sequence is not None
     assert result_many.search_status == "certified_local"
-    assert result_many.phase_summary.n_open_distant_blocks == len(past_stop_coding)
+    assert len(result_many.open_phase_blocks) == len(past_stop_coding)
 
 
 def test_distant_weak_germline_splice_flank_does_not_expand_intron_or_blow_limit():
@@ -885,7 +884,7 @@ def test_certified_local_preserves_upstream_germline_premature_stop_and_start_lo
         [upstream_stop, *distant_downstream], reference_name="GRCh38")
     res_stop = annotate_transcript_with_context(somatic, transcript, ctx_stop)
     assert res_stop.search_status == "certified_local"
-    assert res_stop.phase_summary.n_open_distant_blocks == len(distant_downstream)
+    assert len(res_stop.open_phase_blocks) == len(distant_downstream)
     open_vs = {v for blk in res_stop.open_phase_blocks for side in blk for v in side}
     assert upstream_stop not in open_vs
     phased_vs = {
@@ -898,7 +897,7 @@ def test_certified_local_preserves_upstream_germline_premature_stop_and_start_lo
         [start_loss_germ, *distant_downstream], reference_name="GRCh38")
     res_start = annotate_transcript_with_context(somatic, transcript, ctx_start)
     assert res_start.search_status == "certified_local"
-    assert res_start.phase_summary.n_open_distant_blocks == len(distant_downstream)
+    assert len(res_start.open_phase_blocks) == len(distant_downstream)
     open_vs_start = {v for blk in res_start.open_phase_blocks for side in blk for v in side}
     assert start_loss_germ not in open_vs_start
     phased_vs_start = {

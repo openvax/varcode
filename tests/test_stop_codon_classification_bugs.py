@@ -29,9 +29,6 @@ the stop codon:
 
 from varcode import Variant
 from varcode.effects import Silent, StopLoss, Deletion
-from varcode.effects.effect_prediction_coding_in_frame import (
-    predict_in_frame_coding_effect,
-)
 
 
 # -----------------------------------------------------------------------
@@ -213,38 +210,6 @@ def test_394_same_deletion_with_nonempty_3p_utr_stays_stoploss():
             getattr(effect, "short_description", effect))
     assert len(effect.aa_alt) > 0, \
         "StopLoss should have added residues, got aa_alt=%r" % effect.aa_alt
-
-
-def test_394_predict_in_frame_empty_3p_utr_is_deletion_unit():
-    # Splice-free unit test of the exact branch in
-    # predict_in_frame_coding_effect: deleting the final residue codon plus
-    # the stop codon (in-frame) on a transcript with no 3' UTR.
-    variant = _mapk3_stop_deletion_variant()
-    transcript = variant.genome.transcript_by_id("ENST00000395199")
-    assert transcript.three_prime_utr_sequence == ""
-
-    start = transcript.first_start_codon_spliced_offset
-    sequence_from_start_codon = str(transcript.sequence[start:])
-    # length of the CDS including the stop codon
-    cds_plus_stop_len = (len(transcript.protein_sequence) + 1) * 3
-
-    # delete the last residue codon + stop codon (6nt, stays in-frame)
-    cds_offset = cds_plus_stop_len - 6
-    trimmed_cdna_ref = sequence_from_start_codon[cds_offset:cds_offset + 6]
-
-    effect = predict_in_frame_coding_effect(
-        variant=variant,
-        transcript=transcript,
-        trimmed_cdna_ref=trimmed_cdna_ref,
-        trimmed_cdna_alt="",
-        sequence_from_start_codon=sequence_from_start_codon,
-        cds_offset=cds_offset)
-    assert effect.__class__ is Deletion, \
-        "Expected Deletion, got %s (%s)" % (
-            effect.__class__.__name__,
-            getattr(effect, "short_description", effect))
-    assert effect.aa_ref == "T"
-    assert effect.aa_alt == ""
 
 
 def test_394_default_annotator_agrees_on_deletion():

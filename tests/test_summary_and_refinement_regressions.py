@@ -19,7 +19,6 @@ from pyensembl import cached_release
 
 from varcode import (
     EffectCandidate,
-    ExonRef,
     GermlineContext,
     MutantTranscript,
     Variant,
@@ -233,8 +232,6 @@ def test_803_equivalence_protein_preserves_baseline_and_evidence_tier(cftr_trans
 
 @pytest.mark.parametrize("contig", ["KI270728.1", "HPV16", "MT", "7", "chr7"])
 def test_804_contig_spelling_is_preserved_verbatim(contig):
-    ex = ExonRef(contig=contig, start=100, end=200, strand="+", exon_id="EX1", ordinal=1)
-    assert ex.interval_label.startswith("%s:100–200" % contig)
     fake_exon = SimpleNamespace(contig=contig, start=100, end=200, strand="+")
     assert summary_context.format_exon_interval(fake_exon) == (
         "%s:100–200 (+), 1-based inclusive" % contig

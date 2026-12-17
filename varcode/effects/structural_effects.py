@@ -18,7 +18,6 @@ from collections.abc import Iterable
 from typing import TYPE_CHECKING
 
 from .base import (
-    MultiOutcomeEffect,
     MutationEffect,
     TranscriptMutationEffect,
     Unresolved,
@@ -33,8 +32,8 @@ if TYPE_CHECKING:
 #
 # These describe consequences of SVs at the transcript level. A single
 # SV commonly produces multiple plausible consequences (fusion vs exon
-# loss vs readthrough), so each of these is a ``MultiOutcomeEffect``
-# subclass exposing a :attr:`candidates` tuple per #299 / #382.
+# loss vs readthrough), so each of these exposes a flat :attr:`candidates`
+# tuple of :class:`EffectCandidate` objects per #299 / #382.
 #
 # The classes are deliberately thin wrappers — the important interface
 # is :attr:`candidates`, which carries :class:`EffectCandidate` objects
@@ -43,7 +42,7 @@ if TYPE_CHECKING:
 # =====================================================================
 
 
-class StructuralVariantEffect(TranscriptMutationEffect, MultiOutcomeEffect):
+class StructuralVariantEffect(TranscriptMutationEffect):
     """Base class for effects of a :class:`StructuralVariant` on a
     specific transcript. Local models contain consequence effects in
     :attr:`candidates`; their description follows the first prediction and
@@ -354,7 +353,7 @@ class CrypticExonCandidate(MutationEffect):
 # =====================================================================
 
 
-class HaplotypeEffect(TranscriptMutationEffect, MultiOutcomeEffect):
+class HaplotypeEffect(TranscriptMutationEffect):
     """Joint effect of two or more cis variants on the same
     transcript (#269).
 

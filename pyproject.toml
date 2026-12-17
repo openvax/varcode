@@ -53,9 +53,6 @@ test = [
 lint = ["ruff", "ty>=1.1,<2", "pandas-stubs>=3,<4"]
 
 [tool.pytest.ini_options]
-markers = [
-    "parity: fast vs protein_diff byte-for-byte parity harness (tests/test_protein_diff_parity.py). Runs by default; also selectable with `pytest -m parity`.",
-]
 # Test genomes have no chromosome FASTA, and this warning fires once per
 # genome in whichever test reaches it first. tests/test_genome_sequence.py
 # checks the warning itself.

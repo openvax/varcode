@@ -17,12 +17,9 @@ from varcode import (
     DNAEffectAnnotator, EffectAnnotator, EffectCandidate, EffectCollection, EffectReference,
     EffectSummary, EvidenceSummary, FeatureContext, InvariantSummary, OutcomeSummary,
     ProteinCompleteness, candidate_provenance, ProteinPreview, ReferenceAnchor,
-    AffectedSpliceSite, ExonRef, SpliceEvent, SpliceEventCollection,
-    SpliceJunctionRef,
-    OutcomeQueryResult, PhaseSummary,
     GeneLike, Genotype, GermlineContext, InvalidContigError, MutationEffect, MutantTranscript,
     ORFAnnotation, ReferenceSegment, SpanningDeletionRecord, StructuralVariant,
-    TranscriptLike, TranscriptModelEffectAnnotator,
+    TranscriptLike,
     Unresolved, Variant, VariantCollection, VCFPhaseResolver, Zygosity,
     bind_orf_reference, combine_cis_snvs,
     effect_collection_from_json,
@@ -39,14 +36,8 @@ from varcode.effects import (
     effect_collection_from_serializable_repr,
     effect_from_serializable_repr,
 )
+from varcode.germline_phasing import PhasePartition, partition_local_phase_blocks
 from varcode.nucleotides import normalize_nucleotide_string
-from varcode.prediction_refinement import (
-    partition_local_phase_blocks,
-    query_effect_outcomes,
-    refine_effect,
-    summarize_phase,
-)
-from varcode.splice_events import discover_splice_events
 from varcode.transcript_model import annotate_transcript_with_context
 from varcode.vcf import read_vcf_into_dataframe
 
@@ -78,27 +69,6 @@ def check_candidate_traversal(effect: MutationEffect) -> None:
         assert_type(summary.outcomes[0].protein, ProteinPreview)
     effect.format_summary("bogus")  # ty: ignore[invalid-argument-type]
     effect.summary(equivalence="bogus")  # ty: ignore[invalid-argument-type]
-    se = effect.splice_events
-    assert_type(se, SpliceEventCollection)
-    assert_type(discover_splice_events(effect), SpliceEventCollection)
-    assert_type(se.affected_sites, tuple[AffectedSpliceSite, ...])
-    skips = se.exon_skips()
-    assert_type(skips, tuple[SpliceEvent, ...])
-    if skips:
-        assert_type(skips[0].exons, tuple[ExonRef, ...])
-        assert_type(skips[0].predicted_junctions, tuple[SpliceJunctionRef, ...])
-        assert_type(skips[0].within_mechanism_rank, int)
-        assert_type(skips[0].overall_rank, int)
-    se.format("bogus")  # ty: ignore[invalid-argument-type]
-    ps = effect.phase_summary
-    assert_type(ps, PhaseSummary)
-    assert_type(summarize_phase(effect), PhaseSummary)
-    qr = effect.query_outcomes(max_outcomes=3, max_work=32)
-    assert_type(qr, OutcomeQueryResult)
-    assert_type(query_effect_outcomes(effect), OutcomeQueryResult)
-    assert_type(effect.refine(), MutationEffect)
-    assert_type(refine_effect(effect), MutationEffect)
-    assert_type(effect.refine(phase_resolver=None, rna_resolver=None, germline=None), MutationEffect)
     for terminal, path in iter_candidate_paths(effect):
         assert_type(terminal, MutationEffect | None)
         assert_type(path, CandidatePath)
@@ -165,7 +135,7 @@ def check_annotation_workflow(
     assert_type(combine_cis_snvs(variants, sample="tumor"), VariantCollection)
     vcf_resolver = VCFPhaseResolver(variants, sample="tumor")
     assert_type(vcf_resolver.cis_groups(list(variants)), tuple[tuple[Any, ...], ...])
-    effects = variant.effects(annotator="fast", raise_on_error=False)
+    effects = variant.effects(annotator="dna", raise_on_error=False)
     assert_type(next(iter(effects)), MutationEffect)
     assert_type(effects[0], MutationEffect)
     assert_type(effects[:1], Sequence[MutationEffect])
@@ -215,12 +185,11 @@ def check_annotation_workflow(
     plugin = DecliningAnnotator()
     assert_type(register_annotator(plugin), DecliningAnnotator)
     assert_type(registered_annotators(), tuple[str, ...])
-    assert_type(registered_annotators(include_deprecated=True), tuple[str, ...])
     assert_type(get_annotator(plugin.name), EffectAnnotator)
     assert_type(get_default_annotator(), EffectAnnotator)
     assert_type(resolve_annotator(None), EffectAnnotator)
     assert_type(resolve_annotator(plugin), EffectAnnotator)
-    assert_type(set_default_annotator("fast"), None)
+    assert_type(set_default_annotator("dna"), None)
     with use_annotator(plugin) as bound:
         assert_type(bound, None)
         assert_type(plugin.annotate_on_transcript(variant, transcript), NotImplementedType)
@@ -238,11 +207,7 @@ def check_annotation_workflow(
     ml_policy = CrypticSplicePolicy(min_splice_delta=0.3, splice_scorer=lambda v, t, l: ())
     assert_type(ml_policy, CrypticSplicePolicy)
     dna_ann = DNAEffectAnnotator(cryptic_policy=ml_policy, annotate_noncanonical_coding=True)
-    tm_ann = TranscriptModelEffectAnnotator(
-        cryptic_policy=ml_policy, annotate_noncanonical_coding=True
-    )
     assert_type(register_annotator(dna_ann), DNAEffectAnnotator)
-    assert_type(register_annotator(tm_ann), TranscriptModelEffectAnnotator)
     sv = StructuralVariant("1", 100, "BND", alt="N[2:200[")
     seg = ReferenceSegment(source=transcript, start=0, end=10)
     assert_type(
@@ -291,8 +256,12 @@ def check_annotation_workflow(
     variant.effects(raise_on_error="no")  # ty: ignore[invalid-argument-type]
     variants.effects(validate_reference="no")  # ty: ignore[invalid-argument-type]
     get_annotator(42)  # ty: ignore[invalid-argument-type]
-    registered_annotators(include_deprecated="yes")  # ty: ignore[invalid-argument-type]
     use_annotator(None)  # ty: ignore[invalid-argument-type]
+    phase = PhasePartition((), (), (), ())
+    assert_type(
+        partition_local_phase_blocks([variant], transcript, phase),
+        tuple[PhasePartition, tuple[tuple[tuple[Any, ...], tuple[Any, ...]], ...]],
+    )
     register_annotator(InvalidAnnotator())  # ty: ignore[invalid-argument-type]
     variant.effects(annotator=InvalidAnnotator())  # ty: ignore[invalid-argument-type]
     effect.mutant_protein_sequence.upper()  # ty: ignore[missing-union-attribute]

@@ -4,8 +4,8 @@ import pytest
 from pyensembl import cached_release
 
 from varcode import (
-    EffectCollection, GermlineAlleleOverlap, GermlineContext,
-    TranscriptModelEffectAnnotator, Unresolved, Variant, VariantCollection,
+    DNAEffectAnnotator, EffectCollection, GermlineAlleleOverlap, GermlineContext,
+    Unresolved, Variant, VariantCollection,
     predict_transcript_model_effect,
 )
 
@@ -104,7 +104,7 @@ def test_other_germline_phase_is_preserved(alleles, transcript, relation):
 def test_haplotype_hook_keeps_repeated_inherited_alleles(alleles, transcript):
     novel, inherited, baseline, mutant = alleles
     members = (inherited, inherited, novel)
-    effect = TranscriptModelEffectAnnotator().annotate_haplotype(
+    effect = DNAEffectAnnotator().annotate_haplotype(
         members, transcript, germline_ctx=GermlineContext.from_variants([inherited]))
     assert effect.variant == novel
     assert effect.variants == members
@@ -130,7 +130,7 @@ def test_collection_only_composes_supported_cis_group(alleles, transcript, relat
     novel, inherited, baseline, mutant = alleles
     resolver = Phase((novel, inherited, relation))
     effects = VariantCollection([inherited, novel, inherited]).effects(
-        annotator="transcript_model", phase_resolver=resolver,
+        phase_resolver=resolver,
         germline=GermlineContext.from_variants([inherited, inherited]))
     local = [e for e in effects if e.transcript == transcript]
     joints = [e for e in local if len(getattr(e, "variants", ())) > 1]

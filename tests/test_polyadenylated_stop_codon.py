@@ -22,7 +22,7 @@ pytestmark = pytest.mark.skipif(
     reason="needs PyEnsembl 2.34.1 or later")
 
 POLY_A_GENES = ("MT-ND1", "MT-ND2", "MT-CO3", "MT-ND3", "MT-ND4", "MT-CYB")
-ANNOTATORS = ("transcript_model", "fast", "protein_diff")
+ANNOTATORS = ("dna",)
 
 
 def transcript_of(gene_name):

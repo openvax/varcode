@@ -60,7 +60,6 @@ from .transcript_layout import (
     classify_products,
     realize_splice_plan,
 )
-from .version import __version__ as _varcode_version
 
 if TYPE_CHECKING:
     from .effects.base import MutationEffect
@@ -163,9 +162,8 @@ def _unique_alleles(variants):
 def refine_transcript_model_effect(effect, observed):
     """Reconcile RNA products into an existing transcript-model effect's outcomes.
 
-    Delegates to :func:`varcode.refine_effect` (the canonical refinement entry
-    point exposed as ``effect.refine(...)``) when ``effect`` carries paired
-    transcript-model or ``"dna"`` outcomes.
+    Delegates to :func:`varcode.rna_evidence.reconcile_rna_observations`
+    when ``effect`` carries paired transcript-model or ``"dna"`` outcomes.
 
     Parameters
     ----------
@@ -188,12 +186,12 @@ def refine_transcript_model_effect(effect, observed):
     explicit observed products with an unresolved comparison; their missing
     reference/phase mapping is never supplied by a DNA prediction.
     """
-    from .prediction_refinement import effect_uses_paired_model, refine_effect
+    from .rna_evidence import effect_uses_paired_model, reconcile_rna_observations as _reconcile
 
     observed_tuple = tuple(observed)
     if not observed_tuple or not effect_uses_paired_model(effect):
         return effect
-    return refine_effect(effect, rna_resolver=observed_tuple)
+    return _reconcile(effect, observed_tuple)
 
 
 def predict_transcript_model_effect(
@@ -576,13 +574,29 @@ def _attach_noncanonical_biotype_provenance(effect, biotype):
             eff.mutant_transcript = _replace(mt, evidence=ev)
 
 
+def predict_transcript_model_variants(variants, transcript, **kwargs):
+    """Run :func:`predict_transcript_model_effect`, mapping layout refusals to ``NotImplemented`` / ``Unresolved``."""
+    from .genomic_layout import SequenceUnavailable, UnsupportedLayoutEdit
+
+    try:
+        return predict_transcript_model_effect(variants, transcript, **kwargs)
+    except UnsupportedLayoutEdit:
+        return NotImplemented
+    except SequenceUnavailable as error:
+        return Unresolved(
+            variants[0],
+            transcript,
+            mechanism="sequence_unavailable",
+            reason=str(error),
+        )
+
+
 def _reference_effect(
         variants, transcript, germline_variants, sequence_provider,
         max_hypotheses, cryptic_policy=DEFAULT_CRYPTIC_SPLICE_POLICY,
         annotate_noncanonical_coding=False):
     """The prediction without germline context, as ``effects()`` returns it,
     or ``None`` when that prediction is itself over the limit."""
-    from .splice_outcomes import enumerate_splice_outcomes
     if not germline_variants:
         return None
     reference = predict_transcript_model_effect(
@@ -591,7 +605,7 @@ def _reference_effect(
         annotate_noncanonical_coding=annotate_noncanonical_coding)
     if isinstance(reference, Unresolved) and reference.mechanism == "hypothesis_limit":
         return None
-    return enumerate_splice_outcomes(reference)
+    return reference
 
 
 def _variant_genomic_span(variant):
@@ -935,12 +949,12 @@ def _select_context_germline(
        intronic stop and outside cryptic splice windows).
     3. **Local-window fallback**: only if remaining unphased heterozygous
        variants still exceed ``max_phase_hypotheses`` and ``local_aa_flank`` is
-       not ``None``, delegate to :func:`varcode.prediction_refinement.partition_local_phase_blocks`
+       not ``None``, delegate to :func:`varcode.germline_phasing.partition_local_phase_blocks`
        with ``local_aa_flank`` so distant non-truncating blocks are placed in
        ``open_phase_blocks`` (preserving upstream ``StartLoss`` / ``PrematureStop``
        and exact ``certified_local`` invariants).
     """
-    from .prediction_refinement import partition_local_phase_blocks
+    from .germline_phasing import partition_local_phase_blocks
 
     frame = TranscriptFrame(transcript)
     introns, splice_windows = _transcript_intron_geometry(frame)
@@ -1223,7 +1237,7 @@ def _select_context_germline(
 
     # If even the local blocks exceed max_phase_hypotheses, keep the full
     # stage-2 partition intact so Unresolved(hypothesis_limit) preserves all
-    # open distant blocks for downstream PhaseSummary / query_outcomes() / refine().
+    # open distant blocks.
     if not distant_blocks or local_phase.hypothesis_count > max_phase_hypotheses:
         return stage2_tuple, homozygous_stage2, ()
 
@@ -1401,7 +1415,7 @@ def annotate_transcript_with_context(
                 germline = _unique_alleles(extra)
                 homozygous_germline = tuple(germline_ctx.homozygous(germline))
 
-    result = TranscriptModelEffectAnnotator._predict_variants(
+    result = predict_transcript_model_variants(
         variant_tuple, transcript,
         germline_variants=germline,
         phase_resolver=phase_resolver,
@@ -1420,103 +1434,3 @@ def annotate_transcript_with_context(
             Completeness.SPARSE, Completeness.HOTSPOTS_ONLY):
         result.germline_unknown = True
     return result
-
-
-class TranscriptModelEffectAnnotator:
-    """Annotator backed by the shared coordinate-aware transcript model.
-
-    Parameters
-    ----------
-    cryptic_policy : CrypticSplicePolicy, optional
-        Policy controlling heuristic DNA cryptic motif scans and ML splice
-        prediction thresholds / pluggable ``splice_scorer`` hooks.
-    annotate_noncanonical_coding : bool, default False
-        When True, annotate non-``protein_coding`` transcripts that carry a
-        complete annotated start-to-stop CDS (such as Ensembl
-        ``nonsense_mediated_decay``, ``IG_*_gene``, ``TR_*_gene``, and
-        ``polymorphic_pseudogene`` transcripts) through the coding pipeline
-        while preserving ``transcript.biotype`` provenance.
-    """
-
-    name = "transcript_model"
-    version = _varcode_version
-
-    def __init__(
-        self,
-        *,
-        cryptic_policy: Optional[CrypticSplicePolicy] = None,
-        annotate_noncanonical_coding: bool = False,
-    ) -> None:
-        if cryptic_policy is not None and not isinstance(cryptic_policy, CrypticSplicePolicy):
-            raise TypeError(
-                "cryptic_policy must be a CrypticSplicePolicy or None, got %s"
-                % type(cryptic_policy).__name__
-            )
-        self.cryptic_policy = cryptic_policy
-        self.annotate_noncanonical_coding = bool(annotate_noncanonical_coding)
-
-    def annotate_on_transcript(self, variant, transcript):
-        return self._predict(
-            variant,
-            transcript,
-            cryptic_policy=self.cryptic_policy,
-            annotate_noncanonical_coding=self.annotate_noncanonical_coding,
-        )
-
-    @staticmethod
-    def _predict(variant, transcript, **kwargs):
-        return TranscriptModelEffectAnnotator._predict_variants(
-            (variant,), transcript, **kwargs)
-
-    @staticmethod
-    def _predict_variants(variants, transcript, **kwargs):
-        from .genomic_layout import SequenceUnavailable, UnsupportedLayoutEdit
-        try:
-            return predict_transcript_model_effect(variants, transcript, **kwargs)
-        except UnsupportedLayoutEdit:
-            return NotImplemented
-        except SequenceUnavailable as error:
-            return Unresolved(
-                variants[0], transcript, mechanism="sequence_unavailable",
-                reason=str(error))
-
-    def annotate_with_context(
-            self,
-            variant: Variant | StructuralVariant,
-            transcript: TranscriptLike,
-            germline_ctx: GermlineContext,
-            phase_resolver: Any = None,
-    ) -> MutationEffect | NotImplementedType:
-        """Annotate ``variant`` on ``transcript`` with patient germline edits.
-
-        Delegates to :func:`annotate_transcript_with_context`.
-        """
-        return annotate_transcript_with_context(
-            (variant,), transcript, germline_ctx, phase_resolver=phase_resolver,
-            cryptic_policy=self.cryptic_policy,
-            annotate_noncanonical_coding=self.annotate_noncanonical_coding)
-
-    def annotate_haplotype(
-            self, variants, transcript, germline_ctx=None, phase_resolver=None):
-        """Realize the whole cis group with phase/splice alternatives.
-
-        Reconcile supplied RNA models with the same phase/splice products;
-        a per-variant observation need not cover every edit in the group.
-        """
-        variant_tuple = tuple(variants)
-        if germline_ctx:
-            result = annotate_transcript_with_context(
-                variant_tuple, transcript, germline_ctx, phase_resolver=phase_resolver,
-                cryptic_policy=self.cryptic_policy,
-                annotate_noncanonical_coding=self.annotate_noncanonical_coding)
-        else:
-            result = self._predict_variants(
-                variant_tuple, transcript,
-                cryptic_policy=self.cryptic_policy,
-                annotate_noncanonical_coding=self.annotate_noncanonical_coding)
-        if result is not NotImplemented:
-            if not getattr(result, "variants", None):
-                result.variants = variant_tuple
-            from .phasing import apply_phase_resolver_to_effects
-            result = apply_phase_resolver_to_effects([result], phase_resolver)[0]
-        return result

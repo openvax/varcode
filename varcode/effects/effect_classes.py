@@ -14,14 +14,14 @@
 
 Effect classes are organized by domain across:
 
-* :mod:`varcode.effects.base` — base hierarchy and non-coding transcript effects
-* :mod:`varcode.effects.splice_effects` — splice-signal and splice-mechanism effects
+* :mod:`varcode.effects.base` — base hierarchy, non-coding, and exon-loss effects
 * :mod:`varcode.effects.coding_effects` — coding-sequence and amino-acid effects
-* :mod:`varcode.effects.structural_effects` — structural, haplotype, and phase effects
+* :mod:`varcode.effects.structural_effects` — structural and haplotype effects
 """
 
 from .base import (
     Exonic,
+    ExonLoss,
     Failure,
     FivePrimeUTR,
     GermlineAlleleOverlap,
@@ -29,7 +29,6 @@ from .base import (
     Intergenic,
     Intragenic,
     Intronic,
-    MultiOutcomeEffect,
     MutationEffect,
     NoncodingTranscript,
     ThreePrimeUTR,
@@ -53,21 +52,6 @@ from .coding_effects import (
     StopLoss,
     Substitution,
 )
-from .splice_effects import (
-    CrypticAcceptor,
-    CrypticDonor,
-    CrypticSpliceSiteEffect,
-    ExonicSpliceSite,
-    ExonLoss,
-    ExonSkipping,
-    IntronicSpliceSite,
-    IntronRetention,
-    NormalSplicing,
-    SpliceAcceptor,
-    SpliceDonor,
-    SpliceMechanismEffect,
-    SpliceSite,
-)
 from .structural_effects import (
     CrypticExonCandidate,
     GeneFusion,
@@ -83,7 +67,6 @@ from .structural_effects import (
 __all__ = [
     # base & non-coding
     "MutationEffect",
-    "MultiOutcomeEffect",
     "Intergenic",
     "Intragenic",
     "TranscriptMutationEffect",
@@ -96,20 +79,7 @@ __all__ = [
     "ThreePrimeUTR",
     "Intronic",
     "Exonic",
-    # splice
-    "SpliceSite",
-    "IntronicSpliceSite",
-    "SpliceDonor",
-    "SpliceAcceptor",
-    "SpliceMechanismEffect",
-    "NormalSplicing",
-    "ExonSkipping",
-    "IntronRetention",
-    "CrypticSpliceSiteEffect",
-    "CrypticDonor",
-    "CrypticAcceptor",
     "ExonLoss",
-    "ExonicSpliceSite",
     # coding
     "CodingMutation",
     "Silent",
@@ -126,7 +96,7 @@ __all__ = [
     "StopLoss",
     "FrameShift",
     "FrameShiftTruncation",
-    # structural, haplotype, phase
+    # structural & haplotype
     "StructuralVariantEffect",
     "LargeDeletion",
     "LargeDuplication",

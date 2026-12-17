@@ -18,17 +18,15 @@ from .structural_models import cached_variant_lookup, event_evidence
 
 
 def breakpoint_splice_window(transcript, breakpoint_pos):
-    """Return ``(splice_cls, nearest_exon, distance)`` when ``breakpoint_pos`` hits an intronic splice window (#341).
+    """Return ``(side, nearest_exon, distance)`` when ``breakpoint_pos`` hits an intronic splice window (#341).
 
-    Splice windows (intronic, matching the point-variant classifier):
+    Splice windows (intronic, matching the unified splice-graph rules):
 
-    * <= 2 bp on the donor side -> :class:`SpliceDonor`
-    * <= 2 bp on the acceptor side -> :class:`SpliceAcceptor`
-    * 3-6 bp on the donor side -> :class:`IntronicSpliceSite`
-    * 3 bp on the acceptor side -> :class:`IntronicSpliceSite`
+    * <= 2 bp on the acceptor side -> ``("acceptor", exon, distance)``
+    * <= 2 bp on the donor side -> ``("donor", exon, distance)``
+    * 3-6 bp on the donor side -> ``("donor", exon, distance)``
+    * 3 bp on the acceptor side -> ``("acceptor", exon, distance)``
     """
-    from .effect_classes import IntronicSpliceSite, SpliceAcceptor, SpliceDonor
-
     best_exon = None
     best_distance = None
     best_before = True
@@ -48,12 +46,11 @@ def breakpoint_splice_window(transcript, breakpoint_pos):
     if best_exon is None or best_distance is None:
         return None
     if best_distance <= 2:
-        cls = SpliceAcceptor if best_before else SpliceDonor
-        return (cls, best_exon, best_distance)
+        return ("acceptor" if best_before else "donor", best_exon, best_distance)
     if not best_before and best_distance <= 6:
-        return (IntronicSpliceSite, best_exon, best_distance)
+        return ("donor", best_exon, best_distance)
     if best_before and best_distance <= 3:
-        return (IntronicSpliceSite, best_exon, best_distance)
+        return ("acceptor", best_exon, best_distance)
     return None
 
 
@@ -81,10 +78,16 @@ def cryptic_exon_candidate(cryptic, *, base_evidence=None):
 def enumerate_and_attach_splice_outcomes(event, transcript, effect):
     """Synthesize and attach ``varcode_splice`` candidates when SV breakpoints hit splice windows (#341)."""
     from ..effect_candidates import EffectCandidate
-    from ..splice_outcomes import enumerate_splice_outcomes
-    from .effect_classes import NormalSplicing, StructuralVariantEffect
+    from ..effect_hypotheses import SplicePlan, SpliceSiteKey, enumerate_splice_plans
+    from ..genomic_layout import GenomicLayout
+    from ..splice_graph import SpliceSiteStatus, splice_axes
+    from ..transcript_layout import build_exon_runs, classify_products, realize_splice_plan
+    from ..transcript_model import provider_for_genome
+    from .effect_classes import StructuralVariantEffect
 
     if not isinstance(effect, StructuralVariantEffect):
+        return
+    if not getattr(transcript, "is_protein_coding", False):
         return
     affected_start, affected_end = affected_span(event)
     if (affected_start, affected_end) != (event.start, event.end):
@@ -94,33 +97,78 @@ def enumerate_and_attach_splice_outcomes(event, transcript, effect):
     sv_evidence = event_evidence(event)
     attached = []
     seen_exons = set()
-    genomic = TranscriptFrame(transcript).genomic
-    for bp in bp_positions:
+    frame = TranscriptFrame(transcript)
+    genomic = frame.genomic
+    layout = None
+    runs = None
+    run_keys = None
+    baseline = None
+    exon_numbers = {
+        exon.exon_id: idx + 1 for idx, exon in enumerate(transcript.exons)
+    }
+    for bp in sorted(bp_positions):
         window = breakpoint_splice_window(transcript, genomic(bp))
         if window is None:
             continue
-        splice_cls, exon, distance = window
+        side, exon, distance = window
         if exon.exon_id in seen_exons:
             continue
         seen_exons.add(exon.exon_id)
-        try:
-            synthetic = splice_cls(
-                variant=event.variant,
-                transcript=transcript,
-                nearest_exon=exon,
-                distance_to_exon=distance,
-            )
-            splice_set = enumerate_splice_outcomes(synthetic)
-        except (AttributeError, KeyError, ValueError):
+        exon_number = exon_numbers.get(exon.exon_id)
+        if exon_number is None:
             continue
-        for candidate in splice_set.candidates:
-            if isinstance(candidate.effect, NormalSplicing):
+        if layout is None:
+            provider = provider_for_genome(event.variant.genome, transcript)
+            layout = GenomicLayout.from_transcript(
+                transcript, sequence_provider=provider
+            )
+            runs = build_exon_runs(transcript, layout)
+            run_keys = tuple(run.key for run in runs)
+            baseline, _ = realize_splice_plan(
+                transcript,
+                layout,
+                SplicePlan(choices=(), kept_runs=run_keys),
+                (),
+                runs=runs,
+            )
+        assert runs is not None and run_keys is not None and baseline is not None
+        status = SpliceSiteStatus(
+            key=SpliceSiteKey(side, exon_number, 1),
+            run_key=(exon_number, 1),
+            strength="lost" if distance <= 2 else "weak_intronic",
+            reason="sv_breakpoint_splice_window",
+        )
+        axes = splice_axes(
+            transcript, (status,), run_keys, layout=layout, runs=runs
+        )
+        plans = enumerate_splice_plans(axes, run_keys, max_plans=16)
+        for plan in plans:
+            mechs = tuple(
+                opt.mechanism for _, opt in plan.choices if opt.mechanism != "normal"
+            )
+            if not mechs:
                 continue
-            attached.append(EffectCandidate(
-                effect=candidate.effect,
-                source="varcode_splice",
-                evidence={**dict(candidate.evidence), **sv_evidence},
-            ))
+            mutant, _ = realize_splice_plan(
+                transcript, layout, plan, (status,), runs=runs
+            )
+            classified = classify_products(
+                event.variant, transcript, baseline, mutant
+            )
+            attached.append(
+                EffectCandidate(
+                    effect=classified,
+                    source="varcode_splice",
+                    mechanisms=mechs,
+                    uncertainty=("splicing",),
+                    evidence={
+                        **sv_evidence,
+                        "splice_side": side,
+                        "exon_number": exon_number,
+                        "distance": distance,
+                        "strength": status.strength,
+                    },
+                )
+            )
     if attached:
         effect.add_candidates(attached)
 

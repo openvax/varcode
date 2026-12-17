@@ -246,7 +246,7 @@ def _load_synthetic_phased_vcf(tmp_path, name, records, sample="S"):
     return load_vcf(path, genome=81)
 
 
-@pytest.mark.parametrize("annotator", ["dna", "transcript_model"])
+@pytest.mark.parametrize("annotator", ["dna"])
 def test_trans_variants_not_joined_through_homozygous_site(tmp_path, annotator):
     """Two known-trans het variants sharing a 1|1 site emit two real haplotypes, never a 3-variant chimera (#841)."""
     from varcode.effects import ComplexSubstitution, PrematureStop
@@ -504,7 +504,7 @@ def test_json_matches_reordered_or_filtered_vcf_records(repeated_calls, position
     assert restored.metadata == repeated_calls.metadata
 
 
-@pytest.mark.parametrize("annotator", ["dna", "transcript_model"])
+@pytest.mark.parametrize("annotator", ["dna"])
 def test_triploid_pairwise_cis_triangle_emits_real_per_copy_pairs_not_triple(tmp_path, annotator):
     """Triploid 1|1|0, 0|1|1, 1|0|1 in one PS emits AB, AC, BC and never absent ABC (#851)."""
     vc = _load_synthetic_phased_vcf(tmp_path, "triploid_triangle", [
@@ -612,7 +612,7 @@ def test_polyploid_per_copy_grouping_handles_subset_copies_uncalled_and_hom(tmp_
     ]
 
 
-@pytest.mark.parametrize("annotator", ["dna", "transcript_model"])
+@pytest.mark.parametrize("annotator", ["dna"])
 def test_mixed_germline_somatic_triploid_recovers_both_somatic_copies(tmp_path, annotator):
     """Germline background A (1|1|0) + B (0|1|1) with somatic C (1|0|1) matches independent AC and BC copies (#853)."""
     from varcode import GermlineContext, VariantCollection

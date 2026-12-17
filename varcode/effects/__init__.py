@@ -35,7 +35,6 @@ from .effect_prediction import (
 )
 from .effect_classes import (
     MutationEffect,
-    MultiOutcomeEffect,
     TranscriptMutationEffect,
     NonsilentCodingMutation,
     Failure,
@@ -54,11 +53,7 @@ from .effect_classes import (
     Deletion,
     ComplexSubstitution,
     AlternateStartCodon,
-    IntronicSpliceSite,
-    ExonicSpliceSite,
     StopLoss,
-    SpliceDonor,
-    SpliceAcceptor,
     PrematureStop,
     FrameShiftTruncation,
     StartLoss,
@@ -74,13 +69,6 @@ from .effect_classes import (
     StructuralVariantEffect,
     TranslocationToIntergenic,
     TranslocationToUnannotatedContig,
-    # Splice-mechanism effect classes (#382)
-    SpliceMechanismEffect,
-    NormalSplicing,
-    ExonSkipping,
-    IntronRetention,
-    CrypticDonor,
-    CrypticAcceptor,
 )
 
 __all__ = [
@@ -97,15 +85,12 @@ __all__ = [
     "effect_priority",
     "classification_priority",
     "top_priority_effect",
-
     # prediction functions
     "predict_variant_effects",
     "predict_variant_effect_on_transcript",
     "predict_variant_effect_on_transcript_or_failure",
-
     # effect classes
     "MutationEffect",
-    "MultiOutcomeEffect",
     "TranscriptMutationEffect",
     "Failure",
     "GermlineAlleleOverlap",
@@ -114,8 +99,6 @@ __all__ = [
     "Intergenic",
     "Intragenic",
     "NoncodingTranscript",
-    "ThreePrimeUTR",
-    "FivePrimeUTR",
     "Intronic",
     "Silent",
     "NonsilentCodingMutation",
@@ -124,18 +107,13 @@ __all__ = [
     "Deletion",
     "ComplexSubstitution",
     "AlternateStartCodon",
-    "IntronicSpliceSite",
-    "ExonicSpliceSite",
     "StopLoss",
-    "SpliceDonor",
-    "SpliceAcceptor",
     "PrematureStop",
     "FrameShiftTruncation",
     "StartLoss",
     "StartGain",
     "FrameShift",
     "ExonLoss",
-
     # Structural-variant effect classes
     "CrypticExonCandidate",
     "GeneFusion",
@@ -145,12 +123,4 @@ __all__ = [
     "StructuralVariantEffect",
     "TranslocationToIntergenic",
     "TranslocationToUnannotatedContig",
-
-    # Splice-mechanism effect classes (#382)
-    "SpliceMechanismEffect",
-    "NormalSplicing",
-    "ExonSkipping",
-    "IntronRetention",
-    "CrypticDonor",
-    "CrypticAcceptor",
 ]

@@ -134,7 +134,6 @@ def test_documentation_effect_families_keep_all_classes():
 
     domain_files = (
         "varcode/effects/base.py",
-        "varcode/effects/splice_effects.py",
         "varcode/effects/coding_effects.py",
         "varcode/effects/structural_effects.py",
     )
@@ -225,7 +224,7 @@ def test_documentation_experimental_result_access(kind):
     namespace = dict(varcode=varcode, variant=variant, transcript=transcript,
                      germline_ctx=None, phaser=None, rna_evidence=None)
     advanced_blocks = _blocks("docs/experimental_annotators.md")
-    assert "comparison =" in advanced_blocks[0]
+    assert "predict_transcript_model_effect" in advanced_blocks[0]
     assert "rna_resolver=" in advanced_blocks[1]
     assert "EffectCandidate" in advanced_blocks[2]
     _run(advanced_blocks[:3], namespace)

@@ -36,14 +36,11 @@ from varcode import (
     load_vcf,
 )
 from varcode.effects.effect_classes import (
-    MultiOutcomeEffect,
     StructuralVariantEffect,
     Substitution,
 )
+from varcode.effects.structural import predict_structural_variant_effect
 from varcode.effect_candidates import EffectCandidate
-
-# Legacy wrapper contract; the default composition path has separate regression tests.
-pytestmark = pytest.mark.usefixtures("legacy_annotator")
 
 
 ensembl_grch38 = cached_release(81)
@@ -163,12 +160,8 @@ class TestApplyAttaches:
             end=_cftr().start + 50_000,
             sv_type="DEL",
             genome=ensembl_grch38)
-        effect = sv.effect_on_transcript(_cftr())
-        # Sanity: the SV annotator returns a StructuralVariantEffect (a
-        # StructuralVariantEffect, which is a MultiOutcomeEffect),
-        # so it has an ``outcomes`` view that should pick up extras.
+        effect = predict_structural_variant_effect(sv, _cftr())
         assert isinstance(effect, StructuralVariantEffect)
-        assert isinstance(effect, MultiOutcomeEffect)
         return effect
 
     def test_observed_outcomes_appended_to_outcomes_view(self):
@@ -232,29 +225,20 @@ class TestApplyAttaches:
 # --------------------------------------------------------------------
 
 
-class TestNonMultiOutcomeNotMutated:
-    """Single-outcome effects (Missense, FrameShift, etc.) don't
-    expose an outcomes view — replacing them with multi-outcome
-    wrappers would break downstream isinstance checks. Pin that the
-    apply walk leaves them untouched."""
+class TestBareEffectNotMutated:
+    """Single-outcome bare MutationEffects without candidates are left untouched."""
 
-    def test_missense_not_mutated_when_resolver_has_evidence(self):
-        # Use a real point-variant effect.
+    def test_bare_missense_not_mutated_when_resolver_has_evidence(self):
         from varcode import Variant
         v = Variant(
             contig="7", start=140_753_336, ref="A", alt="T",
-            genome=ensembl_grch38)  # BRAF V600E-ish locus
-        effects = list(v.effects(raise_on_error=False))
-        assert effects, "BRAF locus should produce at least one effect"
-        # Pretend we have RNA evidence for this — apply shouldn't
-        # crash and should not mutate non-MultiOutcomeEffect entries.
-        observed = make_rna_outcome(
-            effect=effects[0], source="isovar")
-        apply_rna_evidence_to_effects(effects, _StubResolver([observed]))
-        for e in effects:
-            if not isinstance(e, MultiOutcomeEffect):
-                assert "extra_candidates" not in e.__dict__
-                assert not hasattr(e, "_extra_candidates")
+            genome=ensembl_grch38)
+        tx = ensembl_grch38.transcript_by_id("ENST00000288602")
+        bare = Substitution(v, tx, 599, "V", "E")
+        observed = make_rna_outcome(effect=bare, source="isovar")
+        result = apply_rna_evidence_to_effects([bare], _StubResolver([observed]))
+        assert result == [bare]
+        assert bare.candidates == ()
 
 
 # --------------------------------------------------------------------
@@ -295,29 +279,31 @@ class TestEffectsKwargWiring:
         # transcripts; we just verify that *some* effect picked up
         # observed outcomes.
         baseline = vc.effects()
-        baseline_sv_effects = [
+        baseline_tx_effects = [
             e for e in baseline
-            if isinstance(e, StructuralVariantEffect)]
-        assert baseline_sv_effects
+            if e.transcript is not None and e.candidates]
+        assert baseline_tx_effects
 
-        # Stub resolver returns one observed outcome per call. Use the
-        # baseline's primary outcome's effect as the wrapper target.
-        observed_effect = tuple(baseline_sv_effects[0].candidates)[0].effect
+        observed_effect = tuple(baseline_tx_effects[0].candidates)[0].effect
         observed = make_rna_outcome(
             effect=observed_effect, source="isovar",
             transcript_model_id="ISO_1", read_count=11)
         resolver = _StubResolver([observed])
 
         with_evidence = vc.effects(rna_resolver=resolver)
-        sv_effects = [
+        tx_effects = [
             e for e in with_evidence
-            if isinstance(e, StructuralVariantEffect)]
-        # Each SV effect should now carry the observed outcome.
-        for e in sv_effects:
-            sources = {o.source for o in e.candidates}
-            assert "isovar" in sources, (
-                "Expected RNA-observed outcome on %r, got sources=%s"
-                % (e, sources))
+            if e.transcript is not None and e.candidates]
+        assert tx_effects
+        for e in tx_effects:
+            has_isovar = any(
+                o.source == "isovar"
+                or any(r.get("source") == "isovar" for r in o.evidence.get("rna_support", ()))
+                or (isinstance(o.evidence.get("rna_observation"), dict)
+                    and o.evidence["rna_observation"].get("source") == "isovar")
+                for o in e.candidates
+            )
+            assert has_isovar, "Expected RNA-observed outcome on %r" % (e,)
 
     def test_variant_effects_with_rna_resolver_attaches(self):
         sv = StructuralVariant(
@@ -327,23 +313,30 @@ class TestEffectsKwargWiring:
             sv_type="DEL",
             genome=ensembl_grch38)
         baseline = list(sv.effects(raise_on_error=False))
-        sv_effects_baseline = [
-            e for e in baseline if isinstance(e, StructuralVariantEffect)]
-        assert sv_effects_baseline
+        tx_effects_baseline = [
+            e for e in baseline if e.transcript is not None and e.candidates]
+        assert tx_effects_baseline
 
-        observed_effect = tuple(sv_effects_baseline[0].candidates)[0].effect
+        observed_effect = tuple(tx_effects_baseline[0].candidates)[0].effect
         observed = make_rna_outcome(
             effect=observed_effect, source="exacto", read_count=7)
         with_evidence = list(
             sv.effects(
                 raise_on_error=False,
                 rna_resolver=_StubResolver([observed])))
-        sv_effects = [
+        tx_effects = [
             e for e in with_evidence
-            if isinstance(e, StructuralVariantEffect)]
-        for e in sv_effects:
-            sources = {o.source for o in e.candidates}
-            assert "exacto" in sources
+            if e.transcript is not None and e.candidates]
+        assert tx_effects
+        for e in tx_effects:
+            has_exacto = any(
+                o.source == "exacto"
+                or any(r.get("source") == "exacto" for r in o.evidence.get("rna_support", ()))
+                or (isinstance(o.evidence.get("rna_observation"), dict)
+                    and o.evidence["rna_observation"].get("source") == "exacto")
+                for o in e.candidates
+            )
+            assert has_exacto, "Expected RNA-observed outcome on %r" % (e,)
 
 
 # --------------------------------------------------------------------
@@ -364,7 +357,7 @@ class TestOrderingContract:
             end=_cftr().start + 50_000,
             sv_type="DEL",
             genome=ensembl_grch38)
-        effect = sv.effect_on_transcript(_cftr())
+        effect = predict_structural_variant_effect(sv, _cftr())
         dna_predicted = tuple(effect.candidates)
         observed = make_rna_outcome(
             effect=dna_predicted[0].effect, source="isovar")

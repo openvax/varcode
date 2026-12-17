@@ -9,10 +9,8 @@ from varcode.effects import (
     CrypticExonCandidate, GeneFusion, Inversion, LargeDeletion,
     LargeDuplication, StructuralVariantEffect, TranslocationToIntergenic,
 )
+from varcode.effects.structural import predict_structural_variant_effect
 from .test_sv_consequences import local_model  # isolate individual transcript models
-
-# Legacy wrapper contract; the default composition path has separate regression tests.
-pytestmark = pytest.mark.usefixtures("legacy_annotator")
 
 
 @pytest.fixture
@@ -29,11 +27,11 @@ def assert_round_trip(effect):
     assert clone.modifies_coding_sequence == effect.modifies_coding_sequence
     assert clone.modifies_protein_sequence == effect.modifies_protein_sequence
     collection = EffectCollection(
-        [effect], distinct=True, annotator="fast", annotator_version="test",
+        [effect], distinct=True, annotator="dna", annotator_version="test",
         annotated_at="2026-09-23T00:00:00Z")
     restored = EffectCollection.from_json(collection.to_json())
     assert restored[0].to_dict() == effect.to_dict()
-    assert restored.annotator == "fast"
+    assert restored.annotator == "dna"
     assert restored.annotator_version == "test"
     assert restored.annotated_at == collection.annotated_at
     return clone
@@ -47,7 +45,7 @@ def test_predicted_sv_round_trip(transcript, kind, assembly):
     variant = StructuralVariant(
         "7", exon.start + 10, kind, end=exon.end - 10,
         genome=transcript.genome, alt_assembly=assembly)
-    effect = variant.effect_on_transcript(transcript)
+    effect = predict_structural_variant_effect(variant, transcript)
     restored = assert_round_trip(effect)
     assert restored.affected_exons == effect.affected_exons
     assert restored.mutant_transcript == effect.mutant_transcript
@@ -60,7 +58,7 @@ def test_direct_consequence_preserves_attached_model(transcript):
     exon = transcript.exons[4]
     variant = StructuralVariant("7", exon.start - 20, "DEL", end=exon.end + 20,
                                 genome=transcript.genome)
-    effect = variant.effect_on_transcript(transcript)
+    effect = predict_structural_variant_effect(variant, transcript)
     assert not isinstance(effect, StructuralVariantEffect)
     restored = assert_round_trip(effect)
     assert restored.mutant_transcript == effect.mutant_transcript

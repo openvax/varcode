@@ -5,7 +5,8 @@ import warnings
 import pytest
 from pyensembl import cached_release
 
-from varcode import StructuralVariant, load_vcf
+from varcode import StructuralVariant, load_vcf, predict_transcript_model_effect
+from varcode.effects.structural import predict_structural_variant_effect
 from varcode.effects import (
     ComplexSubstitution,
     FivePrimeUTR,
@@ -263,7 +264,7 @@ def test_oriented_symbolic_tra_drives_fusion_direction_and_suppresses_warning():
         )
         with warnings.catch_warnings(record=True) as caught:
             warnings.simplefilter("always")
-            effect = sv.effect_on_transcript(bcr, annotator="fast")
+            effect = sv.effect_on_transcript(bcr)
         assert not any("can't read the breakend orientation" in str(w.message) for w in caught)
         assert isinstance(effect, GeneFusion)
         assert effect.five_prime_transcript.gene_name == "BCR"
@@ -278,7 +279,7 @@ def test_oriented_symbolic_tra_drives_fusion_direction_and_suppresses_warning():
         )
         with warnings.catch_warnings(record=True) as caught:
             warnings.simplefilter("always")
-            effect = sv.effect_on_transcript(bcr, annotator="fast")
+            effect = sv.effect_on_transcript(bcr)
         assert not any("can't read the breakend orientation" in str(w.message) for w in caught)
         assert isinstance(effect, GeneFusion)
         assert effect.five_prime_transcript.gene_name == "ABL1"
@@ -293,7 +294,7 @@ def test_oriented_symbolic_tra_drives_fusion_direction_and_suppresses_warning():
     )
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always")
-        effect_3to3 = sv_3to3.effect_on_transcript(bcr, annotator="fast")
+        effect_3to3 = sv_3to3.effect_on_transcript(bcr)
     assert not any("can't read the breakend orientation" in str(w.message) for w in caught)
     assert isinstance(effect_3to3, TranslocationToIntergenic)
     assert effect_3to3.mutant_transcript is not None
@@ -304,8 +305,8 @@ def test_oriented_symbolic_tra_drives_fusion_direction_and_suppresses_warning():
         bcr.contig, bcr_pos, "BND", alt="<TRA>",
         mate_contig=abl1.contig, mate_start=abl1_pos,
         info={"connection_type": "3to5"}, genome=g,
-    ).effect_on_transcript(bcr, annotator="dna")
-    dna_3to3 = sv_3to3.effect_on_transcript(bcr, annotator="dna")
+    ).effect_on_transcript(bcr)
+    dna_3to3 = sv_3to3.effect_on_transcript(bcr)
     assert dna_3to5.mutant_transcript.evidence["mate_search_region"][3] == "+"
     assert dna_3to3.mutant_transcript.evidence["mate_search_region"][3] == "-"
 
@@ -316,7 +317,7 @@ def test_oriented_symbolic_tra_drives_fusion_direction_and_suppresses_warning():
         info={"connection_type": "NtoN"}, genome=g,
     )
     with pytest.warns(UserWarning, match="can't read the breakend orientation"):
-        sv_unknown.effect_on_transcript(bcr, annotator="fast")
+        sv_unknown.effect_on_transcript(bcr)
 
 
 @pytest.mark.parametrize(
@@ -328,7 +329,7 @@ def test_oriented_symbolic_tra_drives_fusion_direction_and_suppresses_warning():
         ("ENST00000288602", "A", FrameShift),             # BRAF (-), 1 bp frameshift
     ],
 )
-def test_sequence_resolved_ins_matches_across_all_annotators(
+def test_sequence_resolved_ins_matches_structural_helper_and_dna(
         tx_id, ins_seq, expected_cls):
     g = cached_release(81)
     tx = g.transcript_by_id(tx_id)
@@ -337,22 +338,22 @@ def test_sequence_resolved_ins_matches_across_all_annotators(
         tx.contig, pos, "INS", alt="<INS>", alt_assembly=ins_seq, genome=g,
     )
 
-    e_fast = sv.effect_on_transcript(tx, annotator="fast")
-    e_tm = sv.effect_on_transcript(tx, annotator="transcript_model")
-    e_dna = sv.effect_on_transcript(tx, annotator="dna")
+    e_sv = predict_structural_variant_effect(sv, tx)
+    e_tm = predict_transcript_model_effect((sv,), tx)
+    e_dna = sv.effect_on_transcript(tx)
 
-    assert isinstance(e_fast, StructuralVariantEffect)
-    primary = e_fast.most_likely_effect
+    assert isinstance(e_sv, StructuralVariantEffect)
+    primary = e_sv.most_likely_effect
     assert isinstance(primary, expected_cls)
     assert isinstance(e_tm, expected_cls)
     assert isinstance(e_dna, expected_cls)
     assert primary.short_description == e_tm.short_description == e_dna.short_description
     assert primary.mutant_protein_sequence == e_tm.mutant_protein_sequence == e_dna.mutant_protein_sequence
-    assert e_fast.mutant_protein_sequence == e_tm.mutant_protein_sequence
-    assert e_fast.modifies_coding_sequence is True
-    assert e_fast.modifies_protein_sequence is True
-    assert e_fast.mutant_transcript is not None
-    assert e_fast.mutant_transcript.cdna_sequence == e_tm.mutant_transcript.cdna_sequence
+    assert e_sv.mutant_protein_sequence == e_tm.mutant_protein_sequence
+    assert e_sv.modifies_coding_sequence is True
+    assert e_sv.modifies_protein_sequence is True
+    assert e_sv.mutant_transcript is not None
+    assert e_sv.mutant_transcript.cdna_sequence == e_tm.mutant_transcript.cdna_sequence
 
 
 @pytest.mark.parametrize("tx_id", ["ENST00000397752", "ENST00000288602"])
@@ -375,9 +376,9 @@ def test_sequence_resolved_ins_premature_stop_on_both_strands(tx_id):
     sv = StructuralVariant(
         tx.contig, anchor, "INS", alt="<INS>", alt_assembly=ins_seq, genome=g,
     )
-    e_fast = sv.effect_on_transcript(tx, annotator="fast")
-    e_dna = sv.effect_on_transcript(tx, annotator="dna")
-    primary = e_fast.most_likely_effect
+    e_sv = predict_structural_variant_effect(sv, tx)
+    e_dna = sv.effect_on_transcript(tx)
+    primary = e_sv.most_likely_effect
     assert isinstance(primary, PrematureStop)
     assert isinstance(e_dna, PrematureStop)
     assert primary.short_description == e_dna.short_description
@@ -392,9 +393,10 @@ def test_sequence_resolved_ins_utr_intronic_start_ambiguous_and_missing(tx_id):
     # 5' UTR insertion
     first_exon = tx.exons[0]
     utr5_pos = first_exon.start + 5 if tx.strand == "+" else first_exon.end - 5
-    e_utr5 = StructuralVariant(
-        tx.contig, utr5_pos, "INS", alt="<INS>", alt_assembly="GCA", genome=g,
-    ).effect_on_transcript(tx, annotator="fast")
+    e_utr5 = predict_structural_variant_effect(
+        StructuralVariant(tx.contig, utr5_pos, "INS", alt="<INS>", alt_assembly="GCA", genome=g),
+        tx,
+    )
     assert isinstance(e_utr5.most_likely_effect, FivePrimeUTR)
     assert e_utr5.modifies_coding_sequence is False
     assert e_utr5.modifies_protein_sequence is False
@@ -403,9 +405,10 @@ def test_sequence_resolved_ins_utr_intronic_start_ambiguous_and_missing(tx_id):
     # 3' UTR insertion
     last_exon = tx.exons[-1]
     utr3_pos = last_exon.end - 5 if tx.strand == "+" else last_exon.start + 5
-    e_utr3 = StructuralVariant(
-        tx.contig, utr3_pos, "INS", alt="<INS>", alt_assembly="GCA", genome=g,
-    ).effect_on_transcript(tx, annotator="fast")
+    e_utr3 = predict_structural_variant_effect(
+        StructuralVariant(tx.contig, utr3_pos, "INS", alt="<INS>", alt_assembly="GCA", genome=g),
+        tx,
+    )
     assert isinstance(e_utr3.most_likely_effect, ThreePrimeUTR)
     assert e_utr3.modifies_coding_sequence is False
     assert e_utr3.modifies_protein_sequence is False
@@ -415,38 +418,42 @@ def test_sequence_resolved_ins_utr_intronic_start_ambiguous_and_missing(tx_id):
     sc_positions = sorted(tx.start_codon_positions)
     # Anchor at the lowest start-codon base: on + strand splits A|TG; on - strand splits CA|T (A|TG in tx).
     sc_anchor = sc_positions[0] if tx.strand == "+" else sc_positions[1]
-    e_start_loss = StructuralVariant(
-        tx.contig, sc_anchor, "INS", alt="<INS>", alt_assembly="CCC", genome=g,
-    ).effect_on_transcript(tx, annotator="fast")
+    e_start_loss = predict_structural_variant_effect(
+        StructuralVariant(tx.contig, sc_anchor, "INS", alt="<INS>", alt_assembly="CCC", genome=g),
+        tx,
+    )
     assert isinstance(e_start_loss.most_likely_effect, StartLoss)
 
     # Deep intronic insertion
     e0, e1 = sorted((tx.exons[3], tx.exons[4]), key=lambda e: e.start)
     intron_pos = (e0.end + e1.start) // 2
-    e_intron = StructuralVariant(
-        tx.contig, intron_pos, "INS", alt="<INS>", alt_assembly="GCA", genome=g,
-    ).effect_on_transcript(tx, annotator="fast")
+    e_intron = predict_structural_variant_effect(
+        StructuralVariant(tx.contig, intron_pos, "INS", alt="<INS>", alt_assembly="GCA", genome=g),
+        tx,
+    )
     assert isinstance(e_intron, Intronic)
 
     # Ambiguous coding insertion stays Unresolved while preserving spliced cDNA
     mid_pos = tx.exons[4].start + 15
-    e_ambig = StructuralVariant(
-        tx.contig, mid_pos, "INS", alt="<INS>", alt_assembly="NNN", genome=g,
-    ).effect_on_transcript(tx, annotator="fast")
+    e_ambig = predict_structural_variant_effect(
+        StructuralVariant(tx.contig, mid_pos, "INS", alt="<INS>", alt_assembly="NNN", genome=g),
+        tx,
+    )
     assert isinstance(e_ambig.most_likely_effect, Unresolved)
     assert e_ambig.mutant_transcript is not None
     assert e_ambig.mutant_transcript.cdna_sequence is not None
     assert e_ambig.mutant_transcript.mutant_protein_sequence is None
 
     # Unresolved INS without alt_assembly stays Unresolved with no mutant transcript
-    e_none = StructuralVariant(
-        tx.contig, mid_pos, "INS", alt="<INS>", alt_assembly=None, genome=g,
-    ).effect_on_transcript(tx, annotator="fast")
+    e_none = predict_structural_variant_effect(
+        StructuralVariant(tx.contig, mid_pos, "INS", alt="<INS>", alt_assembly=None, genome=g),
+        tx,
+    )
     assert isinstance(e_none.most_likely_effect, Unresolved)
     assert e_none.mutant_transcript is None
 
 
-def test_load_vcf_insseq_and_svinsseq_classify_in_fast_and_dna_annotators(tmp_path):
+def test_load_vcf_insseq_and_svinsseq_classify_in_structural_helper_and_dna(tmp_path):
     g = cached_release(81)
     met = g.transcript_by_id("ENST00000397752")
     braf = g.transcript_by_id("ENST00000288602")
@@ -463,15 +470,15 @@ def test_load_vcf_insseq_and_svinsseq_classify_in_fast_and_dna_annotators(tmp_pa
     vc = load_vcf(vcf_path, genome=g, parse_structural_variants=True)
     by_id = {vc.metadata[v]["id"]: v for v in vc}
 
-    manta_fast = by_id["ins_manta"].effect_on_transcript(met, annotator="fast")
-    manta_dna = by_id["ins_manta"].effect_on_transcript(met, annotator="dna")
-    assert isinstance(manta_fast.most_likely_effect, ComplexSubstitution)
-    assert manta_fast.short_description == manta_dna.short_description
+    manta_sv = predict_structural_variant_effect(by_id["ins_manta"], met)
+    manta_dna = by_id["ins_manta"].effect_on_transcript(met)
+    assert isinstance(manta_sv.most_likely_effect, ComplexSubstitution)
+    assert manta_sv.short_description == manta_dna.short_description
 
-    sniffles_fast = by_id["ins_sniffles"].effect_on_transcript(braf, annotator="fast")
-    sniffles_dna = by_id["ins_sniffles"].effect_on_transcript(braf, annotator="dna")
-    assert isinstance(sniffles_fast.most_likely_effect, FrameShift)
-    assert sniffles_fast.short_description == sniffles_dna.short_description
+    sniffles_sv = predict_structural_variant_effect(by_id["ins_sniffles"], braf)
+    sniffles_dna = by_id["ins_sniffles"].effect_on_transcript(braf)
+    assert isinstance(sniffles_sv.most_likely_effect, FrameShift)
+    assert sniffles_sv.short_description == sniffles_dna.short_description
 
 
 def test_non_ins_alt_assembly_still_remains_unresolved():
@@ -481,7 +488,7 @@ def test_non_ins_alt_assembly_still_remains_unresolved():
         cftr.contig, cftr.exons[4].start - 10, "DEL",
         end=cftr.exons[4].end + 10, alt_assembly="ATGGCTTAA", genome=g,
     )
-    effect = sv.effect_on_transcript(cftr, annotator="fast")
+    effect = sv.effect_on_transcript(cftr)
     assert isinstance(effect.most_likely_effect, Unresolved)
     assert effect.mutant_transcript.cdna_sequence == "ATGGCTTAA"
     assert effect.mutant_transcript.evidence["source"] == "alt_assembly"

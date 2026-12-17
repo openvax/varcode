@@ -216,14 +216,8 @@ def render_detailed(s: EffectSummary) -> str:
         ))
 
     hints: list[str] = ["effect.candidates"]
-    if "splicing" in s.uncertainty_axes:
-        hints.insert(0, "effect.splice_events.exon_skips()")
-        if s.omitted_outcomes:
-            hints.insert(1, "effect.summary(max_outcomes=%d)" % s.total_outcomes)
-    if s.search_status == "capped":
-        hints.insert(0, "effect.query_outcomes()")
-    elif "phasing" in s.uncertainty_axes:
-        hints.insert(0, "effect.phase_summary")
+    if s.omitted_outcomes:
+        hints.insert(0, "effect.summary(max_outcomes=%d)" % s.total_outcomes)
     lines.append("Inspect     %s" % " · ".join(hints))
 
     return "\n".join(lines)

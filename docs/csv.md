@@ -21,10 +21,10 @@ effects = vc.effects()
 effects.to_csv("effects.csv")
 ```
 
-Splice rows record the concrete splice effect class in `effect_type` (for
-example `ExonicSpliceSite` or `SpliceDonor`) and its description in `effect`.
-Use `include_summary=True` or JSON serialization (`effect_to_json`) when you
-need every candidate's sequence, uncertainty axes, or evidence.
+Splice-disrupting rows record the primary classified consequence class in
+`effect_type` (for example `Deletion` or `FrameShift`) and its description in
+`effect`. Use `include_summary=True` or JSON serialization (`effect_to_json`)
+when you need every candidate's sequence, uncertainty axes, or evidence.
 
 When a collection includes extra ORFs, `to_csv()` adds an `effect_json`
 column to every row. This archives the complete effects alongside the readable

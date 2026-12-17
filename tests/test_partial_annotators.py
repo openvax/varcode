@@ -4,9 +4,9 @@ import pytest
 from pyensembl import cached_release
 
 from varcode import (
+    DNAEffectAnnotator,
     EffectAnnotator,
     EffectCollection,
-    FastEffectAnnotator,
     GermlineContext,
     StructuralVariant,
     Variant,
@@ -14,7 +14,7 @@ from varcode import (
     get_annotator,
     use_annotator,
 )
-from varcode.effects import Failure, StructuralVariantEffect, Silent, Unresolved
+from varcode.effects import Failure, MutationEffect, Silent, Unresolved
 from varcode.effects.effect_prediction import predict_variant_effect_on_transcript
 
 
@@ -50,23 +50,26 @@ def assert_unsupported(effect, name):
     assert name in effect.reason
 
 
-@pytest.mark.parametrize("selection", [None, "fast", FastEffectAnnotator()])
+@pytest.mark.parametrize("selection", [None, "dna", DNAEffectAnnotator()])
 def test_default_routes_sv_for_all_selection_forms(selection, transcript):
     variant = structural_variant()
-    with use_annotator("fast"):
-        direct = variant.effect_on_transcript(transcript, annotator=selection)
-        effects = variant.effects(annotator=selection, raise_on_error=True)
-    assert isinstance(direct, StructuralVariantEffect)
-    assert isinstance(effects[0], StructuralVariantEffect)
-    assert effects.annotator == "fast"
-    assert isinstance(FastEffectAnnotator().annotate_on_transcript(
-        variant, transcript), StructuralVariantEffect)
+    direct = variant.effect_on_transcript(transcript, annotator=selection)
+    effects = variant.effects(annotator=selection, raise_on_error=True)
+    assert isinstance(direct, MutationEffect)
+    assert not isinstance(direct, Unresolved)
+    assert isinstance(effects[0], MutationEffect)
+    assert effects.annotator == "dna"
+    assert isinstance(
+        DNAEffectAnnotator().annotate_on_transcript(variant, transcript),
+        MutationEffect,
+    )
 
 
 def test_low_level_public_predictor_routes_sv(transcript):
     result = predict_variant_effect_on_transcript(
-        structural_variant(), transcript, annotator="fast")
-    assert isinstance(result, StructuralVariantEffect)
+        structural_variant(), transcript, annotator="dna")
+    assert isinstance(result, MutationEffect)
+    assert not isinstance(result, Unresolved)
 
 
 def test_partial_plugin_needs_no_capability_metadata(point_variant, transcript):
@@ -98,20 +101,20 @@ def test_partial_results_keep_unknowns_and_provenance(point_variant, raise_on_er
 
 
 @pytest.mark.parametrize("kind", ["DEL", "DUP", "INV", "INS", "CNV", "BND"])
-def test_protein_diff_declines_structural_inputs(kind, transcript):
+def test_partial_plugin_declines_structural_inputs(kind, transcript):
     variant = structural_variant(kind)
-    annotator = get_annotator("protein_diff")
+    annotator = PartialAnnotator()
     assert annotator.annotate_on_transcript(variant, transcript) is NotImplemented
     assert_unsupported(variant.effect_on_transcript(
-        transcript, annotator=annotator), "protein_diff")
+        transcript, annotator=annotator), "test_partial")
 
 
-def test_scoped_experiment_is_not_overridden_for_sv(transcript):
+def test_scoped_plugin_is_not_overridden_for_sv(transcript):
     variant = structural_variant()
-    with use_annotator("protein_diff"):
-        assert_unsupported(variant.effect_on_transcript(transcript), "protein_diff")
+    with use_annotator(PartialAnnotator()):
+        assert_unsupported(variant.effect_on_transcript(transcript), "test_partial")
         effects = variant.effects(raise_on_error=True)
-        assert effects.annotator == "protein_diff"
+        assert effects.annotator == "test_partial"
         assert all(isinstance(effect, Unresolved) for effect in effects)
 
 
@@ -155,64 +158,17 @@ def test_context_hook_can_decline_without_fallback(point_variant, transcript):
     assert_unsupported(result, "test_partial")
 
 
-def test_default_declines_unimplemented_sv_germline_composition(point_variant, transcript):
-    result = structural_variant().effect_on_transcript(
-        transcript, annotator="fast",
-        germline=GermlineContext.from_variants([point_variant]))
-    assert_unsupported(result, "fast")
-
-
-def test_germline_internal_prediction_does_not_use_scoped_experiment(
-        point_variant, transcript, monkeypatch):
-    from varcode.germline import PhaseHypothesis, classify_against_patient_baseline
-
-    # Force the established default's joint-build fallback. It must remain
-    # an internal default prediction even if an experiment is globally selected.
-    monkeypatch.setattr(
-        "varcode.mutant_transcript.apply_variants_to_transcript",
-        lambda *args, **kwargs: None)
-    hypothesis = PhaseHypothesis(cis=(), trans=(), phase_state="known")
-    expected = point_variant.effect_on_transcript(transcript, annotator="fast")
-
-    class Declining(PartialAnnotator):
-        def annotate_on_transcript(self, variant, transcript):
-            return NotImplemented
-
-    with use_annotator(Declining()):
-        actual = classify_against_patient_baseline(
-            point_variant, transcript, hypothesis)
-    assert type(actual) is type(expected)
-    assert actual.short_description == expected.short_description
-
-
-def test_germline_helper_preserves_a_subclass_refusal(point_variant, transcript):
-    from varcode import Completeness
-
-    class Declining(FastEffectAnnotator):
-        name = "test_declining"
-
-        def annotate_on_transcript(self, variant, transcript):
-            return NotImplemented
-
-    context = GermlineContext.from_variants(
-        [Variant("7", 117531050, "A", "G", cached_release(81))],
-        completeness=Completeness.SPARSE)
-    result = point_variant.effect_on_transcript(
-        transcript, annotator=Declining(), germline=context)
-    assert_unsupported(result, "test_declining")
-
-
 @pytest.mark.parametrize("with_context", [False, True])
-def test_transcript_model_preserves_unresolved_cnv_direction(transcript, point_variant, with_context):
+def test_dna_preserves_unresolved_cnv_direction(transcript, point_variant, with_context):
     context = GermlineContext.from_variants([point_variant]) if with_context else None
     result = structural_variant("CNV").effect_on_transcript(
-        transcript, annotator="transcript_model", germline=context)
+        transcript, annotator="dna", germline=context)
     assert result.modifies_protein_sequence is None
 
 
-def test_transcript_model_reports_missing_insertion_sequence(transcript):
+def test_dna_reports_missing_insertion_sequence(transcript):
     result = structural_variant("INS").effect_on_transcript(
-        transcript, annotator="transcript_model")
+        transcript, annotator="dna")
     assert isinstance(result, Unresolved)
     assert result.mechanism == "sequence_unavailable"
     assert "alt_assembly" in result.reason

@@ -20,7 +20,6 @@ from pyensembl import cached_release
 from varcode import (
     EffectCollection,
     GeneLike,
-    NormalSplicing,
     TranscriptLike,
     Unresolved,
     Variant,
@@ -88,23 +87,6 @@ def test_effect_collection_subclass_and_provenance_preservation():
     top_by_var = tagged.top_priority_effect_per_variant()
     assert v1 in top_by_var
     assert top_by_var[v1].variant == v1
-
-
-def test_normal_splicing_delegated_properties_remain_read_only():
-    tx = ENSEMBL81.transcript_by_id("ENST00000003084")
-    v = Variant("7", 117559590, "A", "G", genome=ENSEMBL81)
-    coding = v.effect_on_transcript(tx)
-    normal = NormalSplicing(v, tx, splice_signal=None, coding_effect=coding)
-    assert normal.mutant_protein_sequence == coding.mutant_protein_sequence
-    assert normal.aa_mutation_start_offset == coding.aa_mutation_start_offset
-    with pytest.raises(AttributeError):
-        normal.mutant_protein_sequence = "M"
-    with pytest.raises(AttributeError):
-        normal.aa_mutation_start_offset = 0
-    with pytest.raises(AttributeError):
-        normal.aa_mutation_end_offset = 1
-    with pytest.raises(AttributeError):
-        normal.mutant_transcript = None
 
 
 def test_unresolved_mutable_change_flags_round_trip_through_json():

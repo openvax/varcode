@@ -37,7 +37,7 @@ def test_transcript_model_nonlocal_events_are_unresolved(tx_id, kind, side):
     end = tx.end + 100 if side in ("right", "both") else tx.end - 50
     variant = StructuralVariant(tx.contig, start, kind, end=end, genome=tx.genome)
     for effect in (predict_transcript_model_effect((variant,), tx),
-                   variant.effect_on_transcript(tx, annotator="transcript_model")):
+                   variant.effect_on_transcript(tx)):
         assert effect.modifies_coding_sequence is None
         assert effect.modifies_protein_sequence is None
         assert effect.mutant_protein_sequence is None
@@ -50,7 +50,7 @@ def test_nonlocal_supplied_assembly_is_preserved(kind, tx_id):
     variant = StructuralVariant(tx.contig, tx.start - 100, kind,
                                 end=tx.end + 100, genome=tx.genome,
                                 alt_assembly="ATGAAATAG")
-    effect = variant.effect_on_transcript(tx, annotator="transcript_model")
+    effect = variant.effect_on_transcript(tx)
     assert effect.mutant_transcript.cdna_sequence == "ATGAAATAG"
     assert effect.modifies_protein_sequence is None
 
@@ -59,7 +59,7 @@ def test_each_isoform_checks_its_own_layout():
     genome = cached_release(81)
     gene = genome.transcript_by_id("ENST00000357654").gene
     variant = StructuralVariant(gene.contig, gene.start - 100, "DUP", end=gene.end + 100, genome=genome)
-    effects = variant.effects(annotator="transcript_model")
+    effects = variant.effects()
     coding = [e for e in effects if e.transcript and e.transcript.complete
               and e.transcript.is_protein_coding and e.gene_name == "BRCA1"]
     assert len(coding) > 1

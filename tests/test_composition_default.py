@@ -68,11 +68,8 @@ def test_default_splice_and_deletion_keep_patient_baselines(transcript, kind):
         )
         for c in result.candidates
     ]
-    # Opt-in transcript_model retains nested baseline_splice_plan objects through JSON.
-    tm_result = somatic.effect_on_transcript(transcript, germline=context, annotator="transcript_model")
-    tm_restored = EffectCollection.from_json(EffectCollection([tm_result]).to_json())[0]
-    assert [o.hypothesis.baseline_splice_plan for o in outcomes(tm_restored)] == [
-        o.hypothesis.baseline_splice_plan for o in outcomes(tm_result)]
+    assert [o.hypothesis.baseline_splice_plan for o in outcomes(restored)] == [
+        o.hypothesis.baseline_splice_plan for o in outcomes(result)]
 
 
 @pytest.mark.parametrize("kind", ["donor", "deletion"])

@@ -12,7 +12,7 @@ from the source docstrings; this is reference material, not a required first rea
 |---|---|
 | [Coding changes](#coding-effects) | `Substitution`, `Insertion`, `Deletion`, `FrameShift`, `PrematureStop`, `Silent` |
 | [Noncoding and untranslated regions](#noncoding-effects) | `Intronic`, `FivePrimeUTR`, `ThreePrimeUTR`, `NoncodingTranscript`, `Intergenic` |
-| [Splice effects](#splice-effects) | `SpliceDonor`, `SpliceAcceptor`, `ExonicSpliceSite`, `IntronicSpliceSite`, with `NormalSplicing`, `ExonSkipping`, `IntronRetention`, or cryptic-site candidates |
+| [Splice and cryptic effects](#splice-effects) | Concrete consequences (`Deletion`, `FrameShift`, `Intronic`, `Unresolved`, ...) with mechanism-tagged `.candidates`, plus `CrypticExonCandidate` |
 | [Structural effects](#structural-effects) | `StructuralVariantEffect`, `GeneFusion`, `TranslocationToIntergenic`, `TranslocationToUnannotatedContig` |
 | [Linked variants and phase](#haplotype-effects) | `HaplotypeEffect` and phase-tagged `.candidates` on effects |
 | [Inherited allele overlap](germline.md#loss-of-heterozygosity-loh) | `GermlineAlleleOverlap`: no new allele sequence; LOH unassessed |
@@ -22,11 +22,11 @@ These labels describe predictions and their limits, not clinical significance.
 
 Some effects describe a change to the protein; others only say where the
 variant landed. Coding effects (`Substitution`, `FrameShift`, `PrematureStop`,
-...) and splice mechanism effects (`NormalSplicing`, `ExonSkipping`, ...)
-describe a protein change. Splice-signal disruption effects (`SpliceDonor`,
-`SpliceAcceptor`, `IntronicSpliceSite`, `ExonicSpliceSite`, all subclasses of
-`SpliceSite`) and region effects (`Intronic`, `FivePrimeUTR`, ...) carry no
-protein consequence on their own.
+`Deletion`, ...) describe a protein change, including when realized via exon
+skipping, intron retention, or cryptic splicing. Region effects (`Intronic`,
+`FivePrimeUTR`, `ThreePrimeUTR`, ...) carry no protein change on their own,
+though a splice-region variant may still carry protein-changing alternatives in
+`.candidates`.
 
 Every `MutationEffect` exposes `.candidates`, `.most_likely_effect`, and
 `.highest_priority_effect` uniformly whenever alternative splicing, phasing,
@@ -160,33 +160,8 @@ these saved results without reannotation.
 
 ## Splice effects
 
-<a id="splice-outcome-container"></a>
-
-See the [splice guide](splice_variants.md) for candidate access.
-
-::: varcode.effects.effect_classes.SpliceSite
-
-::: varcode.effects.effect_classes.IntronicSpliceSite
-
-::: varcode.effects.effect_classes.SpliceDonor
-
-::: varcode.effects.effect_classes.SpliceAcceptor
-
-::: varcode.effects.effect_classes.ExonicSpliceSite
-
-::: varcode.effects.effect_classes.SpliceMechanismEffect
-
-::: varcode.effects.effect_classes.NormalSplicing
-
-::: varcode.effects.effect_classes.ExonSkipping
-
-::: varcode.effects.effect_classes.IntronRetention
-
-::: varcode.effects.effect_classes.CrypticSpliceSiteEffect
-
-::: varcode.effects.effect_classes.CrypticDonor
-
-::: varcode.effects.effect_classes.CrypticAcceptor
+See the [splice guide](splice_variants.md) for splice-disruption consequences
+and flat `.candidates` access.
 
 ::: varcode.effects.effect_classes.CrypticExonCandidate
 
@@ -230,8 +205,6 @@ and `phase`.
 ## Base classes
 
 ::: varcode.effects.effect_classes.MutationEffect
-
-::: varcode.effects.effect_classes.MultiOutcomeEffect
 
 ::: varcode.effects.effect_classes.Intragenic
 

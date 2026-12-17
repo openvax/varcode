@@ -561,16 +561,19 @@ def test_sv_effect_on_transcript_uses_default_structural_prediction():
                for sequence in sequences if sequence is not None)
 
 
-def test_vcf_loader_sv_explicit_protein_diff_passes_through():
-    """The dispatch only kicks in when ``annotator is None``. An
-    explicit override (``annotator="protein_diff"``, e.g. for parity
-    testing the SV against the point-variant path) must bypass the
-    SV-routing shim. We don't assert what comes back — just that
-    the routing didn't quietly substitute the SV annotator."""
+def test_vcf_loader_sv_explicit_custom_annotator_passes_through():
+    """An explicit custom annotator override must not be bypassed by SV routing."""
     from pyensembl import cached_release
     from varcode.effects.effect_classes import StructuralVariantEffect
     ensembl_grch38 = cached_release(81)
     cftr = ensembl_grch38.transcript_by_id("ENST00000003084")
+
+    class _DecliningCustom:
+        name = "custom_declining"
+
+        def annotate_on_transcript(self, variant, transcript):
+            return NotImplemented
+
     body = (
         "##fileformat=VCFv4.2\n"
         "##reference=GRCh38\n"
@@ -584,21 +587,12 @@ def test_vcf_loader_sv_explicit_protein_diff_passes_through():
         vc = load_vcf(
             path, genome=ensembl_grch38, parse_structural_variants=True)
         effects = vc.effects(
-            annotator="protein_diff", raise_on_error=False)
+            annotator=_DecliningCustom(), raise_on_error=False)
     finally:
         os.unlink(path)
-    # protein_diff doesn't understand SVs; on the placeholder REF/ALT
-    # it should produce something, but specifically *not* a typed
-    # StructuralVariantEffect — that would mean the dispatch fired
-    # despite the explicit override.
     sv_effects = [e for e in effects if isinstance(e, StructuralVariantEffect)]
-    assert len(sv_effects) == 0, (
-        "Explicit annotator='protein_diff' on an SV must bypass the "
-        "SV-routing shim; got %d StructuralVariantEffect instance(s)."
-        % len(sv_effects))
-    assert effects.annotator == "protein_diff", (
-        "Collection-level annotator metadata should reflect the "
-        "explicit override, not the SV annotator.")
+    assert len(sv_effects) == 0
+    assert effects.annotator == "custom_declining"
 
 
 # --------------------------------------------------------------------

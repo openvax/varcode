@@ -10,13 +10,11 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""One built-in default DNA annotator and explicit opt-in alternatives.
+"""One built-in unified DNA annotator plus the pluggable ``EffectAnnotator`` protocol.
 
-``dna`` (:class:`DNAEffectAnnotator`) is the default. ``transcript_model``
-retains paired ``EffectCandidate`` outcomes, ``fast`` retains the
-Varcode 10 compatibility implementation, and ``protein_diff`` is deprecated.
-Third parties register any object satisfying :class:`EffectAnnotator`; they
-need no capability list.
+``dna`` (:class:`DNAEffectAnnotator`) is the default and sole built-in
+annotator. Third parties register any object satisfying :class:`EffectAnnotator`;
+they need no capability list.
 """
 
 from __future__ import annotations
@@ -28,9 +26,6 @@ if TYPE_CHECKING:
     from ..effects.effect_classes import MutationEffect
     from ..variant import Variant
 
-from .fast import FastEffectAnnotator
-from .protein_diff import ProteinDiffEffectAnnotator
-from ..transcript_model import TranscriptModelEffectAnnotator
 from ..dna_annotator import DNAEffectAnnotator
 from .registry import (
     get_annotator,
@@ -45,15 +40,14 @@ from .registry import (
 
 @runtime_checkable
 class EffectAnnotator(Protocol):
-    """Protocol for an object that annotates variant effects on
-    transcripts.
+    """Protocol for an object that annotates variant effects on transcripts.
 
     Conforming objects expose:
 
-    * ``name`` — short identifier (e.g. ``"fast"``) used in the
-      registry and in serialized provenance.
-    * :meth:`annotate_on_transcript` — the per-transcript entry
-      point, returning a ``MutationEffect`` or ``NotImplemented``.
+    * ``name`` — short identifier (e.g. ``"dna"``) used in the registry and in
+      serialized provenance.
+    * :meth:`annotate_on_transcript` — the per-transcript entry point,
+      returning a ``MutationEffect`` or ``NotImplemented``.
 
     Return Python's ``NotImplemented`` singleton when this particular input
     is unsupported. Public prediction APIs expose it as an ``Unresolved``
@@ -61,10 +55,10 @@ class EffectAnnotator(Protocol):
     silently replace a selected annotator's result with another's prediction.
     ``None`` is invalid; exceptions retain normal error-handling semantics.
 
-    Optionally exposes ``version`` (string) — used in CSV provenance
-    headers so readers can detect when a serialized collection came
-    from a different annotator version. Built-in annotators track
-    varcode's version; third-party annotators expose their own.
+    Optionally exposes ``version`` (string) — used in CSV provenance headers so
+    readers can detect when a serialized collection came from a different
+    annotator version. Built-in annotators track varcode's version; third-party
+    annotators expose their own.
 
     Optionally implement ``annotate_with_context(variant, transcript,
     germline_ctx, phase_resolver=None)`` with the same return contract.
@@ -106,9 +100,6 @@ class EffectAnnotator(Protocol):
 __all__ = [
     "DNAEffectAnnotator",
     "EffectAnnotator",
-    "FastEffectAnnotator",
-    "ProteinDiffEffectAnnotator",
-    "TranscriptModelEffectAnnotator",
     "get_annotator",
     "get_default_annotator",
     "register_annotator",

@@ -7,7 +7,7 @@ import pytest
 from pyensembl import cached_release
 
 import varcode
-from varcode import FastEffectAnnotator, StructuralVariant, get_annotator
+from varcode import DNAEffectAnnotator, StructuralVariant, get_annotator
 from varcode.effects import (
     StructuralVariantEffect,
     TranslocationToIntergenic,
@@ -40,49 +40,36 @@ def structural_variant(kind, assembly=None):
     ("BND", TranslocationToIntergenic),
 ])
 @pytest.mark.parametrize("assembly", [None, "ATG" + "GCT" * 20 + "TAA"])
-def test_default_uses_structural_helpers(kind, expected, assembly, transcript, monkeypatch):
+def test_structural_helpers_cover_all_sv_types(kind, expected, assembly, transcript, monkeypatch):
     monkeypatch.setitem(sys.modules, "varcode.annotators.structural_variant", None)
     variant = structural_variant(kind, assembly)
-    effect = variant.effect_on_transcript(transcript, annotator="fast")
     direct = predict_structural_variant_effect(variant, transcript)
-    assert isinstance(effect, expected)
-    assert type(effect) is type(direct)
-    assert effect.short_description == direct.short_description
-    actual_mt = effect.mutant_transcript
-    expected_mt = direct.mutant_transcript
-    if actual_mt is None:
+    assert isinstance(direct, expected)
+    mt = direct.mutant_transcript
+    if mt is None:
         assert kind in ("INS", "CNV") and assembly is None
-        assert expected_mt is None
-        assert effect.modifies_protein_sequence is None
+        assert direct.modifies_protein_sequence is None
         return
-    assert actual_mt.annotator_name == expected_mt.annotator_name == "structural_variant"
-    assert actual_mt.cdna_sequence == expected_mt.cdna_sequence
-    assert actual_mt.mutant_protein_sequence == expected_mt.mutant_protein_sequence
-    assert actual_mt.evidence == expected_mt.evidence
-    assert [
-        (s.source.sequence, s.start, s.end, s.strand, s.label)
-        for s in actual_mt.reference_segments
-    ] == [
-        (s.source.sequence, s.start, s.end, s.strand, s.label)
-        for s in expected_mt.reference_segments
-    ]
-    assert [
-        (type(c.effect), c.short_description, c.source, c.evidence)
-        for c in effect.candidates
-    ] == [
-        (type(c.effect), c.short_description, c.source, c.evidence)
-        for c in direct.candidates
-    ]
+    assert mt.annotator_name == "structural_variant"
     if assembly:
         if kind == "INS":
-            assert len(actual_mt.cdna_sequence) == len(transcript.sequence) + len(assembly)
-            assert assembly in actual_mt.cdna_sequence
-            assert actual_mt.mutant_protein_sequence is not None
+            assert len(mt.cdna_sequence) == len(transcript.sequence) + len(assembly)
+            assert assembly in mt.cdna_sequence
+            assert mt.mutant_protein_sequence is not None
         else:
-            assert actual_mt.cdna_sequence == assembly
+            assert mt.cdna_sequence == assembly
 
 
-@pytest.mark.parametrize("name", ["StructuralVariantAnnotator", "UnsupportedVariantError"])
+@pytest.mark.parametrize(
+    "name",
+    [
+        "StructuralVariantAnnotator",
+        "UnsupportedVariantError",
+        "FastEffectAnnotator",
+        "ProteinDiffEffectAnnotator",
+        "TranscriptModelEffectAnnotator",
+    ],
+)
 def test_retired_public_apis_are_removed(name):
     from varcode import annotators
     from varcode.annotators import registry
@@ -92,13 +79,25 @@ def test_retired_public_apis_are_removed(name):
         assert name not in getattr(module, "__all__", ())
 
 
-def test_retired_structural_module_is_removed():
+@pytest.mark.parametrize(
+    "module_name",
+    [
+        "varcode.annotators.structural_variant",
+        "varcode.annotators.fast",
+        "varcode.annotators.protein_diff",
+        "varcode.splice_outcomes",
+        "varcode.splice_events",
+        "varcode.prediction_refinement",
+    ],
+)
+def test_retired_modules_are_removed(module_name):
     with pytest.raises(ModuleNotFoundError):
-        importlib.import_module("varcode.annotators.structural_variant")
+        importlib.import_module(module_name)
 
 
 @pytest.mark.parametrize("resolve", [get_annotator, varcode.resolve_annotator])
-def test_structural_registry_name_is_not_an_alias(resolve):
-    with pytest.raises(KeyError, match="structural_variant"):
-        resolve("structural_variant")
-    assert isinstance(get_annotator("fast"), FastEffectAnnotator)
+@pytest.mark.parametrize("retired", ["structural_variant", "fast", "protein_diff", "transcript_model"])
+def test_retired_registry_names_are_not_aliases(resolve, retired):
+    with pytest.raises(KeyError, match=retired):
+        resolve(retired)
+    assert isinstance(get_annotator("dna"), DNAEffectAnnotator)

@@ -17,9 +17,6 @@ from varcode.effects import structural, structural_candidates, structural_fusion
 from varcode.effects.codon_tables import codon_table_for_transcript
 from varcode.nucleotides import reverse_complement
 
-# Legacy wrapper contract; the default composition path has separate regression tests.
-pytestmark = pytest.mark.usefixtures("legacy_annotator")
-
 
 @pytest.fixture
 def cftr():
@@ -57,7 +54,7 @@ def test_seven_audited_fusion_proteins_survive_filter():
     transcript = genome.transcript_by_id("ENST00000538197")
     variant = StructuralVariant("4", 15012987, "BND", alt="N[4:2664478[",
                                 mate_contig="4", mate_start=2664478, genome=genome)
-    effect = variant.effect_on_transcript(transcript)
+    effect = structural.predict_structural_variant_effect(variant, transcript)
     fusions = [c.effect for c in effect.candidates if isinstance(c.effect, GeneFusion)]
     assert len(fusions) == 7
     assert all(f.mutant_protein_sequence != transcript.protein_sequence for f in fusions)
@@ -132,7 +129,7 @@ def test_deletion_flags_on_both_strands(transcript_id, region, isolate_span):
                       else (exon.end - 9, exon.end))
     variant = StructuralVariant(transcript.contig, start, "DEL", end=end,
                                 genome=transcript.genome)
-    effect = variant.effect_on_transcript(transcript)
+    effect = structural.predict_structural_variant_effect(variant, transcript)
     assert effect.affected_exons
     expected = region in ("coding", "start", "whole")
     assert effect.modifies_coding_sequence is expected
@@ -167,13 +164,13 @@ def test_unresolved_models_are_not_silent(cftr, kind, isolate_span):
     if kind == "BND":
         effect = TranslocationToIntergenic(variant, cftr)
     else:
-        effect = variant.effect_on_transcript(cftr)
+        effect = structural.predict_structural_variant_effect(variant, cftr)
     assert effect.modifies_coding_sequence is None
     assert effect.modifies_protein_sequence is None
-    collection = EffectCollection([effect], annotator="fast", annotator_version="test")
+    collection = EffectCollection([effect], annotator="dna", annotator_version="test")
     retained = collection.drop_silent_and_noncoding()
     assert list(retained) == [effect]
-    assert retained.annotator == "fast"
+    assert retained.annotator == "dna"
     assert retained.annotator_version == "test"
     assert len(collection.drop_silent_and_noncoding(keep_unresolved=False)) == 0
 
@@ -526,7 +523,7 @@ def test_local_duplication_is_changed(cftr, isolate_span):
     exon = cftr.exons[4]
     variant = StructuralVariant(cftr.contig, exon.start, "DUP", end=exon.end,
                                 genome=cftr.genome)
-    effect = variant.effect_on_transcript(cftr)
+    effect = structural.predict_structural_variant_effect(variant, cftr)
     assert effect.modifies_coding_sequence is True
     assert effect.modifies_protein_sequence is True
 
@@ -579,7 +576,7 @@ def test_local_utr_duplication_does_not_change_cds(cftr, region, isolate_span):
     start = cftr.start + 10 if region == "5utr" else cftr.end - 20
     variant = StructuralVariant(cftr.contig, start, "DUP", end=start + 5,
                                 genome=cftr.genome)
-    effect = variant.effect_on_transcript(cftr)
+    effect = structural.predict_structural_variant_effect(variant, cftr)
     assert effect.modifies_coding_sequence is False
     assert effect.modifies_protein_sequence is False
 

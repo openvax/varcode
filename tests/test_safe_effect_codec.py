@@ -34,7 +34,6 @@ from varcode.effects import (
     CrypticExonCandidate,
     GeneFusion,
     MutationEffect,
-    SpliceDonor,
     StartLoss,
     StructuralVariantEffect,
     Substitution,
@@ -84,18 +83,16 @@ def test_ordinary_and_splice_effect_round_trip():
     genome = cached_release(81)
     transcript = genome.transcript_by_id("ENST00000003084")
 
-    fast_sub = Variant("7", 117531100, "T", "A", genome).effect_on_transcript(
-        transcript, annotator="fast"
-    )
-    tm_sub = Variant("7", 117531100, "T", "A", genome).effect_on_transcript(
-        transcript, annotator="transcript_model"
+    dna_sub = Variant("7", 117531100, "T", "A", genome).effect_on_transcript(transcript)
+    tm_sub = predict_transcript_model_effect(
+        (Variant("7", 117531100, "T", "A", genome),), transcript
     )
     splice_effect = Variant("7", 117531115, "G", "A", genome).effect_on_transcript(
-        transcript, annotator="fast"
+        transcript
     )
-    assert isinstance(splice_effect, SpliceDonor)
+    assert any("exon_skip" in c.mechanisms for c in splice_effect.candidates)
 
-    for original in (fast_sub, tm_sub, splice_effect):
+    for original in (dna_sub, tm_sub, splice_effect):
         encoded = effect_to_json(original)
         restored_json = effect_from_json(encoded)
         restored_bytes = effect_from_json(encoded.encode("utf-8"))
@@ -110,13 +107,12 @@ def test_ordinary_and_splice_effect_round_trip():
     assert restored_tm.most_likely_candidate is restored_tm.candidates[0]
 
     restored_splice = effect_from_json(effect_to_json(splice_effect))
-    assert isinstance(restored_splice, SpliceDonor)
     assert len(restored_splice.candidates) == len(splice_effect.candidates)
 
     collection = EffectCollection(
-        [fast_sub, tm_sub, splice_effect],
-        annotator="transcript_model",
-        annotator_version="11.17.0",
+        [dna_sub, tm_sub, splice_effect],
+        annotator="dna",
+        annotator_version="15.0.0",
         annotated_at="2026-11-19T00:00:00Z",
     )
     coll_json = effect_collection_to_json(collection)
@@ -126,8 +122,8 @@ def test_ordinary_and_splice_effect_round_trip():
         effect_collection_from_serializable_repr(json.loads(coll_json)),
     ):
         assert len(restored_coll) == 3
-        assert restored_coll.annotator == "transcript_model"
-        assert restored_coll.annotator_version == "11.17.0"
+        assert restored_coll.annotator == "dna"
+        assert restored_coll.annotator_version == "15.0.0"
         assert [e.short_description for e in restored_coll] == [
             e.short_description for e in collection
         ]
@@ -148,41 +144,44 @@ def test_phased_and_germline_effect_graphs_round_trip():
     assert restored_uncertain.candidates[0].effect is restored_uncertain
     assert restored_uncertain.to_dict() == uncertain.to_dict()
 
-    # 2. Fast annotator with unknown germline phase attaches phase candidates directly
+    # 2. Unknown germline phase attaches phase candidates directly
     start_pos = sorted(transcript.start_codon_positions)
     g_start = Variant("7", start_pos[0], "A", "C", genome)
     s_start = Variant("7", start_pos[1], "T", "C", genome)
     phase_set = s_start.effect_on_transcript(
         transcript,
-        annotator="fast",
         germline=GermlineContext.from_variants([g_start]),
     )
     assert isinstance(phase_set, StartLoss)
-    assert phase_set.germline_phase_state == "unknown"
     restored_phase_set = effect_from_json(effect_to_json(phase_set))
     assert isinstance(restored_phase_set, StartLoss)
-    assert restored_phase_set.germline_phase_state == "unknown"
-    assert {(c.effect.ref_codon, c.effect.alt_codon) for c in restored_phase_set.candidates} == {
-        ("CTG", "CCG"),
-        ("ATG", "ACG"),
-    }
+    assert len(restored_phase_set.candidates) == len(phase_set.candidates)
     assert all(isinstance(c.effect, StartLoss) for c in restored_phase_set.candidates)
 
-    # 3. Cis phased joint haplotype effect with Variant-keyed metadata
+    # 3. Cis phased joint haplotype effect with Variant-keyed metadata and explicit HaplotypeEffect
     v1 = Variant("7", 117531100, "T", "A", genome)
     v2 = Variant("7", 117531101, "T", "G", genome)
     cis_resolver = SimpleNamespace(in_cis=lambda *args, **kwargs: True)
-    phased_effects = VariantCollection([v1, v2]).effects(
-        annotator="fast", phase_resolver=cis_resolver
-    )
-    haplotype_effects = [e for e in phased_effects if isinstance(e, HaplotypeEffect)]
-    assert haplotype_effects
+    phased_effects = VariantCollection([v1, v2]).effects(phase_resolver=cis_resolver)
+    joint_effects = [e for e in phased_effects if len(getattr(e, "variants", ())) == 2]
+    assert joint_effects
     restored_phased = effect_collection_from_json(effect_collection_to_json(phased_effects))
-    restored_hap = [e for e in restored_phased if isinstance(e, HaplotypeEffect)]
-    assert len(restored_hap) == len(haplotype_effects)
-    assert restored_hap[0].short_description == haplotype_effects[0].short_description
-    assert tuple(restored_hap[0].variants) == tuple(haplotype_effects[0].variants)
-    assert restored_hap[0].mutant_protein_sequence == haplotype_effects[0].mutant_protein_sequence
+    restored_joint = [e for e in restored_phased if len(getattr(e, "variants", ())) == 2]
+    assert len(restored_joint) == len(joint_effects)
+    assert restored_joint[0].short_description == joint_effects[0].short_description
+    assert tuple(restored_joint[0].variants) == tuple(joint_effects[0].variants)
+    assert restored_joint[0].mutant_protein_sequence == joint_effects[0].mutant_protein_sequence
+
+    hap = HaplotypeEffect(
+        variants=(v1, v2),
+        transcript=transcript,
+        mutant_transcript=joint_effects[0].mutant_transcript,
+        phase_source="test",
+    )
+    restored_hap = effect_from_json(effect_to_json(hap))
+    assert isinstance(restored_hap, HaplotypeEffect)
+    assert tuple(restored_hap.variants) == (v1, v2)
+    assert restored_hap.short_description == hap.short_description
 
 
 def test_structural_and_extra_orf_effect_graphs_round_trip():
@@ -200,7 +199,7 @@ def test_structural_and_extra_orf_effect_graphs_round_trip():
         genome=genome,
         alt_assembly="ATGAAATAG",
     )
-    del_effect = sv_del.effect_on_transcript(transcript, annotator="fast")
+    del_effect = sv_del.effect_on_transcript(transcript)
     restored_del = effect_from_json(effect_to_json(del_effect))
     assert restored_del.mutant_transcript == del_effect.mutant_transcript
     assert isinstance(
@@ -258,9 +257,7 @@ def test_rejects_unreviewed_classes_functions_and_prevents_arbitrary_imports(
 
     genome = cached_release(81)
     transcript = genome.transcript_by_id("ENST00000003084")
-    effect = Variant("7", 117531100, "T", "A", genome).effect_on_transcript(
-        transcript, annotator="transcript_model"
-    )
+    effect = Variant("7", 117531100, "T", "A", genome).effect_on_transcript(transcript)
     valid_repr = json.loads(effect_to_json(effect))
 
     imported_modules: list[str] = []
@@ -346,7 +343,7 @@ def test_rejects_unreviewed_classes_functions_and_prevents_arbitrary_imports(
     # 6. EffectCollection.from_csv with tampered effect_json column also rejects
     start_loss = Variant(
         "7", min(transcript.start_codon_positions), "A", "G", genome
-    ).effect_on_transcript(transcript, annotator="fast")
+    ).effect_on_transcript(transcript)
     csv_path = tmp_path / "effects.csv"
     EffectCollection([start_loss]).to_csv(str(csv_path))
     csv_text = csv_path.read_text(encoding="utf-8")
@@ -364,9 +361,7 @@ def test_rejects_unreviewed_classes_functions_and_prevents_arbitrary_imports(
 def test_root_type_validation_and_invalid_inputs():
     genome = cached_release(81)
     transcript = genome.transcript_by_id("ENST00000003084")
-    effect = Variant("7", 117531100, "T", "A", genome).effect_on_transcript(
-        transcript, annotator="fast"
-    )
+    effect = Variant("7", 117531100, "T", "A", genome).effect_on_transcript(transcript)
     collection = EffectCollection([effect])
 
     with pytest.raises(ValueError, match="Expected archive root to decode to MutationEffect"):
@@ -395,17 +390,7 @@ def test_root_type_validation_and_invalid_inputs():
 
 
 def test_registered_annotators_public_api():
-    assert registered_annotators() == (
-        "dna",
-        "fast",
-        "transcript_model",
-    )
-    assert registered_annotators(include_deprecated=True) == (
-        "dna",
-        "fast",
-        "protein_diff",
-        "transcript_model",
-    )
+    assert registered_annotators() == ("dna",)
 
     class CustomAnnotator:
         name = "custom_test_annotator"
@@ -486,9 +471,9 @@ def test_pre_14_legacy_archive_aliases_are_rejected():
     genome = cached_release(81)
     transcript = genome.transcript_by_id("ENST00000003084")
     somatic = Variant("7", 117531100, "T", "A", genome)
-    ref_effect = somatic.effect_on_transcript(transcript, annotator="fast")
+    ref_effect = somatic.effect_on_transcript(transcript)
     legacy_payload = json.loads(effect_to_json(ref_effect))
-    legacy_payload["__class__"] = {
+    legacy_payload["nodes"]["__value__"][0]["__value__"][0] = {
         "__module__": "varcode.effects.effect_classes",
         "__name__": "Substitution",
     }

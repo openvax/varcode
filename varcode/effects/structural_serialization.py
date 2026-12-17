@@ -93,11 +93,9 @@ def needs_effect_graph_serialization(effect: Any) -> bool:
     """True when ``effect`` carries graph state beyond its constructor fields.
 
     Uses :data:`_ATTACHED_FIELDS` as the single source of truth so post-hoc
-    attachments (``candidates``, ``realized_candidates``, ``mutant_transcript``,
-    ``germline_*``, etc.) are never silently dropped by ``to_dict()``.
+    attachments (``candidates``, ``mutant_transcript``, ``germline_*``, etc.)
+    are never silently dropped by ``to_dict()``.
     """
-    if "_lazy_splice_state" in effect.__dict__:
-        return True
     init_names = _init_param_names(type(effect))
     return any(
         name in effect.__dict__
@@ -373,8 +371,6 @@ def structural_effect_to_dict(
                         state = compact_product_fields(state)
                     nodes[indices[key]] = (type(value), encode(state), {})
                     return EffectReference(indices[key])
-                if "_lazy_splice_state" in value.__dict__:
-                    _ = value.candidates
                 state = {}
                 for name, parameter in signature(type(value).__init__).parameters.items():
                     if name == "self" or parameter.kind in (

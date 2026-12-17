@@ -10,26 +10,25 @@ Isovar. Varcode consumes their supplied models.
 
 ## Supported inputs
 
-| Selection | Method | Inputs |
+| Entry point | Method | Inputs |
 |---|---|---|
-| Default, or `annotator="dna"` | Guarded interior-exon fast-path + full transcript/splice/phase model returning `EffectCandidate` and `MutantTranscript` | Small variants, local DEL/DUP, BNDs, inversions, supplied `alt_assembly`, germline/phase composition. |
-| `annotator="transcript_model"` | Full transcript-model engine returning `EffectCandidate` graphs with paired `.outcomes` | Same inputs as `dna`, for callers inspecting `.realized_candidates` / `.outcomes`. |
-| `annotator="fast"` | Compatibility implementation from Varcode 10 | Small variants and SVs; local germline lookup; limited joint composition. |
-| `annotator="protein_diff"` *(deprecated)* | Legacy protein-difference prototype | Small variants only; superseded by `dna` / `transcript_model`; no SV support. |
+| Default (`annotator="dna"`, `DNAEffectAnnotator`) | Guarded fast-path for noncoding, incomplete, UTR, deep-intronic, and interior-exon variants + full coordinate-aware transcript/splice/phase model returning `EffectCandidate` and `MutantTranscript` | Small variants, local DEL/DUP, BNDs, inversions, supplied `alt_assembly`, germline/phase composition. |
+| `predict_transcript_model_effect` / `annotate_transcript_with_context` | Direct lower-level transcript-model engine returning `EffectCandidate` graphs with paired `.outcomes` | Same inputs as `dna`, with explicit `sequence_provider`, `max_hypotheses`, and `local_aa_flank` controls. |
 
 Typed junctions, BNDs, inversions, nonlocal rearrangements and supplied
 transcript assemblies reuse the existing structural builders. Combining these
 with germline or other cis edits requires mapped patient-baseline coordinates
 and remains unresolved. CNVs retain dosage uncertainty. See [limitations](#known-limitations).
 
-## Comparing annotators
+## Using the pipeline and direct transcript model
 
-Given a `variant` and one of its `transcript` objects, selection is explicit:
+Given a `variant` and one of its `transcript` objects, ordinary annotation uses
+the built-in `dna` annotator, and `predict_transcript_model_effect` calls the
+underlying coordinate-aware engine directly:
 
 ```python
-effect = variant.effect_on_transcript(transcript)  # ordinary use ("dna")
-comparison = variant.effect_on_transcript(transcript, annotator="transcript_model")
-legacy = variant.effect_on_transcript(transcript, annotator="fast")
+effect = variant.effect_on_transcript(transcript)  # built-in "dna" annotator
+direct = varcode.predict_transcript_model_effect((variant,), transcript)
 ```
 
 The transcript model can use `germline=` and `phase_resolver=` context. Canonical
@@ -49,8 +48,7 @@ effects = variant.effects(
 ```
 
 The germline lookup covers the whole transcript span, including introns that
-a splice hypothesis may retain. This can expose more phase uncertainty than
-the legacy annotator's local lookup. Sparse/hotspot contexts retain
+a splice hypothesis may retain. Sparse/hotspot contexts retain
 `germline_unknown=True` even when some inherited alleles are supplied.
 
 Through `effects(germline=...)`, the transcript model uses the context phase cap (`GermlineContext.max_phase_hypotheses`, default 8). It
@@ -96,7 +94,8 @@ All annotators emit one unified `EffectCandidate` type:
 | `candidate.ordinal_key`, `probability`, `phase_mass`, `hypotheses` | Ranking metadata and merged hypothesis provenance when enumerated |
 
 Every `MutationEffect` exposes `.candidates` directly (empty tuple for bare
-`fast` effects) and `.add_candidates(...)` for appending external observations:
+manually constructed effects) and `.add_candidates(...)` for appending external
+observations:
 
 ```python
 from varcode import EffectCandidate
@@ -160,17 +159,11 @@ or disappears on one side, all compatible baseline choices remain; Varcode does
 not select an arbitrary patient splice product. Both plans are graph-valid.
 Unchanged annotated noncanonical sites are not called variant-induced loss.
 
-### Migrating from Varcode 10
+### Unified candidates and priority
 
-Ordinary calls now return a classified effect such as `Deletion`, `Substitution`
-or `Unresolved`, with alternatives in `candidates`. Code requiring the older
-offset predictor (`SpliceDonor`, `LargeDeletion`, `HaplotypeEffect` with
-attached candidates) can explicitly select `annotator="fast"`. A candidate rank is not a probability.
-
-The shared default builds full baseline/mutant products and retains uncertainty;
-this costs more CPU and memory than the legacy local classifier, especially
-across large call sets or many transcripts. For workflows requiring the older
-throughput and result contract, select `annotator="fast"` explicitly.
+Ordinary calls return a classified effect such as `Deletion`, `Substitution`,
+or `Unresolved`, with alternatives in `.candidates`. A candidate rank is not a
+probability.
 
 Collection filtering (such as `drop_silent_and_noncoding()`) considers every
 candidate, so a preferred silent or intronic comparison cannot hide a
@@ -203,10 +196,10 @@ Models containing assumed reference completion do not count as full observed
 RNA support, even when their completed cDNA matches a prediction.
 
 - Combined variants: the selected annotator makes known-cis joint predictions
-  through `VariantCollection.effects(phase_resolver=...)`. The default composes
-  germline, splice and local structural edits. `fast` and `protein_diff` retain
-  their legacy point-edit haplotype behavior. Unsupported groups remain
-  explicit unresolved results. See the [joint contract](annotator_contract.md#joint-haplotypes).
+  through `VariantCollection.effects(phase_resolver=...)`. The built-in `dna`
+  annotator composes germline, splice, and local structural edits. Unsupported
+  groups remain explicit unresolved results. See the
+  [joint contract](annotator_contract.md#joint-haplotypes).
 - Rearrangements beyond the layout: existing structural builders retain their
   fusion candidates and supplied transcript sequences. A clipped DUP/INV cannot
   establish an unchanged protein or a complete rearranged transcript
@@ -218,10 +211,12 @@ Unresolved results report `None`, not `False`, for sequence-change flags.
 `drop_silent_and_noncoding()` retains them by default; see
 [SV filtering](structural_variants.md#filtering-by-protein-change).
 
-## Previous names
+## Previous annotator names
 
-The legacy `realized`, `RealizedEffectAnnotator`, and `predict_realized_effect`
-aliases were removed in 12.0; use the `transcript_model` names above. Both
-`"dna"` and `"transcript_model"` now emit the unified `EffectCandidate` type.
+The legacy `fast`, `protein_diff`, and `transcript_model` annotator
+registrations were consolidated into the single built-in `"dna"` annotator in
+Varcode 15.0 (earlier `realized` aliases were removed in 12.0). Custom
+third-party annotators continue to plug into the registry through the
+`EffectAnnotator` protocol.
 
 To implement your own, see [Writing an annotator](annotator_contract.md).

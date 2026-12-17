@@ -18,7 +18,6 @@ from varcode.effects import (
     Insertion,
     FrameShift,
     Silent,
-    ExonicSpliceSite,
 )
 
 def _get_effect(chrom, pos, dna_ref, dna_alt, transcript_id):
@@ -28,15 +27,7 @@ def _get_effect(chrom, pos, dna_ref, dna_alt, transcript_id):
     assert transcript_id in transcript_dict, \
         "Expected transcript ID %s for variant %s not found in %s" % (
             transcript_id, variant, transcript_dict)
-    effect = transcript_dict[transcript_id]
-
-    # COSMIC seems to ignore exonic splice sites — unwrap to the
-    # underlying coding consequence. Works for both the legacy
-    # ExonicSpliceSite default shape and the SpliceOutcomeSet wrapper
-    # (compat alias resolves to NormalSplicing.coding_effect).
-    if isinstance(effect, ExonicSpliceSite):
-        return effect.alternate_effect
-    return effect
+    return transcript_dict[transcript_id]
 
 def _substitution(chrom, pos, dna_ref, dna_alt, transcript_id, aa_ref, aa_alt):
     effect = _get_effect(chrom, pos, dna_ref, dna_alt, transcript_id)
