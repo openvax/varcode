@@ -1,5 +1,26 @@
 # Change Log
 
+## v15.0.1
+
+### Fixes
+
+- Fixed C-terminal in-frame classification in `varcode.effects.classify.classify_from_protein_diff` and `varcode.dna_annotator`:
+  - Check `_same_mapped_stop` (or explicit `same_mapped_stop=True` from the guarded fast path when the reference stop codon is verified intact and no internal stop is created) on the `StopLoss` branch as well as the `PrematureStop` branch.
+  - Prevents C-terminal in-frame insertions, repeat deletions (e.g. `RAC1` `...KCLLL*`, `COX19` `...SEAKK*`), codon-spanning deletions, and last-codon in-frame lengthening delins (where the stop codon is untouched) from being misclassified as `StopLoss` or `PrematureStop` on either the fast path or the full transcript model.
+  - Require verified stop-codon alignment (`cds_stop_end >= 0`) on the coding fast path and delegate rare multi-base in-frame stop-creating edits to the full transcript model.
+- Fixed `enumerate_and_attach_splice_outcomes()` in `varcode.effects.structural_candidates`:
+  - Gate structural splice-window enumeration on `has_complete_coding_sequence(transcript)` so 5'-incomplete `protein_coding` transcripts without a start codon do not raise `ValueError` and 3'-incomplete transcripts do not receive fabricated splice outcomes.
+  - Filter `BND` and span breakpoints by `transcript.contig` (and ignore `None` coordinates) so cross-contig translocations never attach phantom splice candidates from another chromosome and properly detect mate breakpoints landing on the transcript's own contig.
+- Fixed `is_speculative_splice_candidate()` in `varcode.effects.effect_ordering` and `StructuralVariantEffect.priority_class` in `varcode.effects.structural_effects` so unconfirmed `weak_intronic` / `weak_exonic` `varcode_splice` candidates remain in `.candidates` and pass `drop_silent_and_noncoding()` without inflating `effect_priority()` above the primary consequence, while canonical `"lost"` dinucleotide disruptions and RNA-supported outcomes keep full priority.
+- Fixed real-world structural-variant annotation gaps uncovered on the COLO829 truth SVs and HCC1395 consensus SVs:
+  - Added `StructuralVariant.includes_mate_locus` and mate-locus lookups in `StructuralVariant.gene_ids`, `genes`, and `transcripts` so paired breakends from `pair_breakends()` and single-row symbolic `<BND>` / `<TRA>` events annotate genes at both endpoints instead of dropping mate-locus genes when the primary breakend is intergenic (while unpaired VCF breakend half-records remain anchored to their own record locus). Updated `build_translocation_mutant_transcript()` in `varcode.effects.structural_models` to resolve the breakend matching `transcript.contig` so mate-end translocations also carry retained reference fragments.
+  - Routed intronic symbolic `<INS>` structural variants without `alt_assembly` through `predict_structural_variant_effect` in `varcode.transcript_model` so deep-intronic `<INS>` calls return `Intronic` rather than `Unresolved(sequence_unavailable)` while exonic `<INS>` without `alt_assembly` remains `Unresolved`.
+  - Wrapped exon-overlapping `DUP` and `INV` effects on complete transcripts whose full spliced sequence cannot be realized in typed `LargeDuplication` (`sv-duplication`, priority 25) and `Inversion` (`sv-inversion`, priority 26) instead of generic `StructuralVariantEffect` (`unresolved-structural-transcript`, priority 7), while keeping incomplete transcripts from outranking complete coding predictions.
+
+### Tests
+
+- Added adversarial edge-case regression suite in `tests/test_core_edge_cases.py` covering C-terminal in-frame indels/repeats/delins, internal stop creation, zero-3'-UTR frameshifts, incomplete coding transcripts under SVs, cross-contig BND breakpoint filtering, paired/symbolic BND mate-locus annotation, intronic vs exonic symbolic `<INS>`, typed `LargeDuplication`/`Inversion` wrapping, SV weak vs canonical splice priority, RNA evidence idempotency/promotion/phase conflicts on fast-pathed effects, created uORF JSON roundtrips, and minus-strand joint cis/germline/certified-local phase blocking.
+
 ## v15.0.0
 
 Major core consolidation around one built-in annotator (`"dna"` / `DNAEffectAnnotator`) and one flat `EffectCandidate` model, deleting ~6,500 lines of duplicate annotator stacks, legacy splice-wrapper classes, and sidecar refinement helpers.

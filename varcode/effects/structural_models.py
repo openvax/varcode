@@ -502,16 +502,31 @@ def build_fusion_mutant_transcript(
 
 def build_translocation_mutant_transcript(variant, transcript):
     """Build a retained-reference-fragment :class:`MutantTranscript` for a BND."""
-    side = breakend_local_side(variant.symbolic_alt)
+    frame = TranscriptFrame(transcript)
+    tx_contig = str(transcript.contig)
+    position = None
+    side = None
+    for junction in getattr(variant, "junctions", ()):
+        for breakend in junction:
+            if (breakend.keeps is not None
+                    and str(breakend.contig) == tx_contig
+                    and frame.overlaps(breakend.position, breakend.position)):
+                position = breakend.position
+                side = breakend.keeps
+                break
+        if side is not None:
+            break
     if side is None:
-        junctions = getattr(variant, "junctions", ())
-        if junctions:
-            side = junctions[0][0].keeps
-    if (side is None or str(variant.contig) != str(transcript.contig)
-            or not TranscriptFrame(transcript).overlaps(variant.start, variant.start)):
-        return None
+        side = breakend_local_side(variant.symbolic_alt)
+        if (side is not None
+                and str(variant.contig) == tx_contig
+                and frame.overlaps(variant.start, variant.start)):
+            position = variant.start
+        else:
+            return None
+    assert position is not None
     keep_five_prime = retains_five_prime_end(transcript, side)
-    cut = cdna_cut(transcript, variant.start, keep_five_prime)
+    cut = cdna_cut(transcript, position, keep_five_prime)
     full_len = len(str(transcript.sequence))
     start, end = (0, cut) if keep_five_prime else (cut, full_len)
     segments = (
