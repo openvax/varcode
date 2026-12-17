@@ -66,15 +66,22 @@ def test_current_targets_are_the_fixture_alleles(small_variant_targets):
         "historical": 1, "native_grch37": 1, "library_allele": 1}
 
 
-def test_every_shared_small_variant_annotates_and_the_annotators_agree(
-        small_variant_targets):
+def test_every_shared_small_variant_annotates_cleanly(small_variant_targets):
+    from varcode.transcript_model import predict_transcript_model_effect
+
     for name, target in sorted(small_variant_targets.items()):
         variant = shared_variant(target)
         if name == HG19_MITOCHONDRIAL:
             assert variant.contig == "chrM"
             with pytest.raises(InvalidContigError, match="NC_001807"):
-                variant.effects(annotator="fast")
+                variant.effects()
             continue
-        fast = effects_by_transcript(variant, "fast")
-        assert fast, name
-        assert effects_by_transcript(variant, "protein_diff") == fast, name
+        effects = variant.effects(raise_on_error=True)
+        assert effects, name
+        for eff in effects:
+            if eff.transcript is not None:
+                full = predict_transcript_model_effect((variant,), eff.transcript)
+                assert (type(eff).__name__, eff.short_description) == (
+                    type(full).__name__,
+                    full.short_description,
+                ), name

@@ -1,16 +1,21 @@
 # Annotators API
 
-Ordinary annotation uses the default without selecting an implementation.
-See [annotation choices](experimental_annotators.md) for alternatives and
-[Writing an annotator](annotator_contract.md) for extensions.
+Varcode ships one built-in annotator, `dna` (`DNAEffectAnnotator`), and an
+extensible `EffectAnnotator` registry for custom third-party implementations.
+See [annotation pipeline](experimental_annotators.md) for architecture details
+and [Writing an annotator](annotator_contract.md) for extensions.
 
-## Annotators
+## Built-in annotator and protocol
+
+`annotator="dna"` (the default) combines a guarded fast-path for noncoding,
+incomplete, UTR, deep-intronic, and interior-exon variants with the full
+coordinate-aware transcript/splice/phase model, returning standard
+`MutationEffect`, `EffectCandidate`, and `MutantTranscript` objects across
+point, splice, germline/phase, and structural variants.
 
 ::: varcode.EffectAnnotator
 
-::: varcode.FastEffectAnnotator
-
-::: varcode.annotators.ProteinDiffEffectAnnotator
+::: varcode.DNAEffectAnnotator
 
 ## Registry
 
@@ -32,21 +37,11 @@ See [annotation choices](experimental_annotators.md) for alternatives and
 
 ## Shared transcript model
 
-Select `annotator="transcript_model"` for full transcript-model `EffectCandidate`
-outcome graphs, or `annotator="fast"` for the local offset predictor.
-See [supported inputs and results](experimental_annotators.md) before using it.
-
-::: varcode.TranscriptModelEffectAnnotator
+Call `predict_transcript_model_effect` or `annotate_transcript_with_context`
+directly when you need direct access to the lower-level transcript-model engine
+with custom `sequence_provider`, `max_hypotheses`, or `local_aa_flank` settings.
+See [supported inputs and results](experimental_annotators.md).
 
 ::: varcode.transcript_model.annotate_transcript_with_context
 
 ::: varcode.transcript_model.predict_transcript_model_effect
-
-## Default DNA annotator
-
-`annotator="dna"` (the default) combines a guarded interior-exon coding
-fast-path with the full transcript/splice/phase model, returning standard
-`MutationEffect`, `EffectCandidate`, and `MutantTranscript` objects across
-point, splice, germline/phase, and structural variants.
-
-::: varcode.DNAEffectAnnotator

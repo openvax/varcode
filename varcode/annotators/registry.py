@@ -10,55 +10,30 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""Annotator registry with one shared default and explicit compatibility choices.
-
-``dna`` is the default DNA-only annotator combining a safe interior-exon coding
-fast-path with the full transcript/splice/phase model, returning standard
-``MutationEffect``, ``EffectCandidate``, and ``MutantTranscript`` objects.
-``fast`` and ``transcript_model`` remain registered as explicit opt-in
-alternatives; ``protein_diff`` is deprecated.
-"""
+"""Annotator registry with the unified ``dna`` annotator and third-party hooks."""
 
 from __future__ import annotations
 
 from collections.abc import Generator
 from contextlib import contextmanager
 from typing import TYPE_CHECKING, TypeVar, cast
-import warnings
 
 if TYPE_CHECKING:
     from . import EffectAnnotator
 
-from .fast import FastEffectAnnotator
-from .protein_diff import ProteinDiffEffectAnnotator
 from ..dna_annotator import DNAEffectAnnotator
-from ..transcript_model import TranscriptModelEffectAnnotator
 
 
 _AnnotatorT = TypeVar("_AnnotatorT", bound="EffectAnnotator")
 _REGISTRY: dict[str, EffectAnnotator] = {}
 _DEFAULT_NAME = "dna"
-_DEPRECATED_NAMES: frozenset[str] = frozenset({"protein_diff"})
-
-
-def _resolve_registered_name(name: str) -> str:
-    """Warn on deprecated registered annotator choices."""
-    if name in _DEPRECATED_NAMES and name in _REGISTRY:
-        warnings.warn(
-            "Annotator %r is deprecated and will be removed in a future release; "
-            "use the default 'dna' annotator (or 'transcript_model' / 'fast') instead."
-            % name,
-            DeprecationWarning,
-            stacklevel=3,
-        )
-    return name
 
 
 def register_annotator(annotator: _AnnotatorT) -> _AnnotatorT:
-    """Add an annotator to the process-global registry, keyed by its
-    ``.name``. Re-registering under the same name overrides the
-    previous entry — this is deliberate so callers can swap
-    implementations in tests.
+    """Add an annotator to the process-global registry, keyed by its ``.name``.
+
+    Re-registering under the same name overrides the previous entry so callers
+    can swap implementations in tests or register custom plugins.
 
     Parameters
     ----------
@@ -84,56 +59,40 @@ def register_annotator(annotator: _AnnotatorT) -> _AnnotatorT:
 
 
 def get_annotator(name: str) -> EffectAnnotator:
-    """Look up a registered annotator by name. Raises ``KeyError``
-    if no annotator is registered under that name.
+    """Look up a registered annotator by name.
+
+    Raises ``KeyError`` if no annotator is registered under that name.
     """
-    canonical = _resolve_registered_name(name)
-    if canonical not in _REGISTRY:
+    if name not in _REGISTRY:
         raise KeyError(name)
-    return _REGISTRY[canonical]
+    return _REGISTRY[name]
 
 
 def get_default_annotator() -> EffectAnnotator:
-    """Return the annotator currently configured as the default
-    (``"dna"`` unless changed via :func:`set_default_annotator` or
-    :func:`use_annotator`).
-    """
+    """Return the annotator currently configured as the default (``"dna"``)."""
     return _REGISTRY[_DEFAULT_NAME]
 
 
-def registered_annotators(*, include_deprecated: bool = False) -> tuple[str, ...]:
+def registered_annotators() -> tuple[str, ...]:
     """Return sorted names of registered annotators in the process-global registry.
-
-    Parameters
-    ----------
-    include_deprecated : bool, default False
-        When True, also include deprecated annotator names
-        (such as ``"protein_diff"``).
 
     Returns
     -------
     tuple of str
-        Sorted registered annotator names (``("dna", "fast",
-        "transcript_model")`` by default when no third-party annotators are
-        registered).
+        Sorted registered annotator names (``("dna",)`` by default when no
+        third-party annotators are registered).
     """
-    names = set(_REGISTRY)
-    if not include_deprecated:
-        names -= _DEPRECATED_NAMES
-    return tuple(sorted(names))
+    return tuple(sorted(_REGISTRY))
 
 
 def set_default_annotator(name: str) -> None:
-    """Swap the process-wide default annotator. ``name`` must refer
-    to a registered annotator.
-    """
+    """Swap the process-wide default annotator to a registered name."""
     global _DEFAULT_NAME
-    canonical = _resolve_registered_name(name)
-    if canonical not in _REGISTRY:
+    if name not in _REGISTRY:
         raise KeyError(
             "No annotator registered under %r — call register_annotator() "
             "first or pick from %r." % (name, sorted(_REGISTRY)))
-    _DEFAULT_NAME = canonical
+    _DEFAULT_NAME = name
 
 
 def resolve_annotator(
@@ -142,25 +101,18 @@ def resolve_annotator(
     """Normalize a per-call ``annotator=`` argument to an instance.
 
     Accepts ``None`` (use the current default), a string (look up in
-    the registry), or an object that already implements the
-    :class:`EffectAnnotator` protocol (used directly without
-    validation — we trust duck-typing).
-
-    Raises :class:`KeyError` for unknown names so callers that
-    mistype a string get an early, legible error rather than an
-    obscure attribute failure downstream.
+    the registry), or an object implementing :class:`EffectAnnotator`.
     """
     if annotator_or_name is None:
         return get_default_annotator()
     if isinstance(annotator_or_name, str):
-        canonical = _resolve_registered_name(annotator_or_name)
-        if canonical not in _REGISTRY:
+        if annotator_or_name not in _REGISTRY:
             raise KeyError(
                 "No annotator registered under %r — known annotators: %r. "
                 "Register one with varcode.register_annotator() or pick "
                 "from the list." % (
                     annotator_or_name, sorted(_REGISTRY)))
-        return _REGISTRY[canonical]
+        return _REGISTRY[annotator_or_name]
     return annotator_or_name
 
 
@@ -168,27 +120,10 @@ def resolve_annotator(
 def use_annotator(name_or_instance: str | EffectAnnotator) -> Generator[None, None, None]:
     """Context manager that temporarily swaps the default annotator.
 
-    Useful for sequential comparisons and scoped overrides::
-
-        with varcode.use_annotator("transcript_model"):
-            effects = variant_collection.effects()
-
-    Accepts the same argument shape as the ``annotator=`` kwarg:
-    a registered-name string, or an annotator instance. Passing an
-    instance registers it temporarily under its ``.name`` so that
-    name-based lookups inside the block find it; on exit the
-    previous default and any previously-registered annotator under
-    that name are restored.
-
     Parameters
     ----------
     name_or_instance : str or EffectAnnotator
         Registered name or implementation to select for the block.
-
-    Yields
-    ------
-    None
-        The context manager does not bind an annotator with ``as``.
 
     Notes
     -----
@@ -200,15 +135,13 @@ def use_annotator(name_or_instance: str | EffectAnnotator) -> Generator[None, No
     prior_default = _DEFAULT_NAME
 
     if isinstance(name_or_instance, str):
-        canonical = _resolve_registered_name(name_or_instance)
-        if canonical not in _REGISTRY:
+        if name_or_instance not in _REGISTRY:
             raise KeyError(
                 "No annotator registered under %r — register one first or "
                 "pass an instance." % name_or_instance)
-        _DEFAULT_NAME = canonical
+        _DEFAULT_NAME = name_or_instance
         prior_registration = None
     else:
-        # Keep the runtime check for callers without static checking.
         name = cast(str, getattr(name_or_instance, "name", None))
         if not name:
             raise ValueError(
@@ -228,8 +161,4 @@ def use_annotator(name_or_instance: str | EffectAnnotator) -> Generator[None, No
                 _REGISTRY[name] = prior_registration
 
 
-# Register the default and explicit opt-in annotators. No input-dependent routing.
 register_annotator(DNAEffectAnnotator())
-register_annotator(FastEffectAnnotator())
-register_annotator(ProteinDiffEffectAnnotator())
-register_annotator(TranscriptModelEffectAnnotator())

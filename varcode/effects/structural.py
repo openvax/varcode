@@ -10,7 +10,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""Structural-variant classification shared by ``fast`` and ``transcript_model``.
+"""Structural-variant classification for the unified ``dna`` annotator.
 
 Mutant-transcript construction lives in :mod:`varcode.effects.structural_models`,
 partner discovery in :mod:`varcode.effects.structural_fusions`, and splice/cryptic

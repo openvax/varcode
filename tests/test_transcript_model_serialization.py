@@ -11,7 +11,8 @@ from varcode.effects.structural_serialization import EffectReference
 
 def assert_realized_annotation_equal(before, after):
     assert len(after.candidates) == len(before.candidates)
-    assert after.candidates == after.realized_candidates
+    if hasattr(before, "realized_candidates"):
+        assert after.candidates == after.realized_candidates
     assert after.candidates[0].effect is after
     assert after.most_likely_candidate is after.candidates[0]
     assert any(after.highest_priority_candidate is c for c in after.candidates)
@@ -58,10 +59,10 @@ def test_phase_and_splice_alternatives_keep_products_and_unknown_probabilities(u
 def test_single_variant_and_legacy_effect_json_remain_readable():
     variant = Variant("7", 117531100, "T", "A", genome=81)
     transcript = variant.genome.transcript_by_id("ENST00000003084")
-    legacy = variant.effect_on_transcript(transcript, annotator="fast")
-    assert "effect_graph_schema" not in legacy.to_dict()
-    assert Substitution.from_json(legacy.to_json()).short_description == "p.L159M"
-    effect = variant.effect_on_transcript(transcript, annotator="transcript_model")
+    bare = Substitution(variant, transcript, 158, "L", "M")
+    assert "effect_graph_schema" not in bare.to_dict()
+    assert Substitution.from_json(bare.to_json()).short_description == "p.L159M"
+    effect = predict_transcript_model_effect((variant,), transcript)
     restored = Substitution.from_json(effect.to_json())
     assert_realized_annotation_equal(effect, restored)
     assert restored.candidates[0].outcomes[0].effect is restored

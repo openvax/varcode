@@ -11,25 +11,20 @@
 # limitations under the License.
 
 
-"""Germline phase partitioning, hypothesis enumeration, and baseline classification."""
+"""Germline phase partitioning, local phase blocks, and hypothesis enumeration."""
 
 from __future__ import annotations
 
 from dataclasses import dataclass
 import logging
-from typing import Optional, Tuple
+from typing import Tuple
 
 from serializable import DataclassSerializable
 
 from .effects.hypothesis_limit import unresolved_hypothesis_limit as unresolved_hypothesis_limit
-from .effects.transcript_helpers import has_complete_coding_sequence
-from .errors import HypothesisLimitError
 from .germline import (
-    Completeness,
     DEFAULT_MAX_PHASE_HYPOTHESES,
-    GermlineContext,
     check_max_hypotheses,
-    default_germline_window,
     detect_germline_overlap,
 )
 from .germline_conflicts import (
@@ -37,6 +32,10 @@ from .germline_conflicts import (
     conflict_adjacency,
     count_partition_hypotheses,
     enumerate_partition_cis_sets,
+)
+from .local_phase_blocks import (
+    PhaseBlock as PhaseBlock,
+    partition_local_phase_blocks as partition_local_phase_blocks,
 )
 from .phasing import query_in_cis, resolve_somatic_germline_copies
 
@@ -322,224 +321,11 @@ def enumerate_phase_hypotheses(
     ).hypotheses(max_hypotheses)
 
 
-def classify_against_patient_baseline(
-        somatic_variant, transcript, hypothesis: PhaseHypothesis):
-    """Build the patient-baseline and post-somatic haplotypes for a
-    single phase hypothesis, then classify the somatic effect via
-    the protein-diff classifier.
-
-    Returns a :class:`MutationEffect` instance. The effect's class
-    (Missense, FrameShift, etc.) reflects the diff against the
-    patient's baseline — not the reference's — when ``hypothesis.cis``
-    is non-empty. If those edits cannot be composed or the required proteins
-    are unavailable, return ``Unresolved`` rather than discard the cis edits.
-    Its ``reference_effect`` is diagnostic reference-only evidence, not a
-    patient-relative prediction.
-
-    For the all-trans case (``hypothesis.cis`` empty), the patient
-    baseline is identical to the reference, so the diff degenerates
-    to today's reference-relative classification. That's the
-    structural back-compat: when no germline lands on the somatic's
-    haplotype, this branch produces what the protein-diff annotator
-    would produce on its own.
-    """
-    from .effects.classify import classify_from_protein_diff
-    from .effects.codon_tables import codon_table_for_transcript, initiator_as_met
-    from .mutant_transcript import apply_variants_to_transcript
-
-    cis_germline = list(hypothesis.cis)
-    baseline = None
-
-    def unavailable(reason):
-        from .effects import Unresolved, predict_variant_effect_on_transcript
-        reference = predict_variant_effect_on_transcript(
-            somatic_variant, transcript, annotator="fast")
-        # With no cis edits there is no patient/reference distinction to lose.
-        if not cis_germline:
-            return reference
-        return Unresolved(
-            somatic_variant, transcript, mechanism="germline_composition",
-            reason=reason, reference_effect=reference)
-
-    # Patient baseline: just the cis germline applied. Empty cis →
-    # baseline is the reference transcript (no edits).
-    if cis_germline:
-        baseline = apply_variants_to_transcript(cis_germline, transcript)
-        if baseline is None:
-            return unavailable(
-                "Cis germline edits could not be applied to the reference transcript")
-        baseline_protein = baseline.mutant_protein_sequence
-        baseline_length_delta = baseline.total_length_delta
-    else:
-        # No cis germline → patient haplotype == reference at this
-        # locus. Normalize annotated alternate initiators just as the
-        # mutant builder does for germline and joint haplotypes (#634).
-        baseline_protein = str(transcript.protein_sequence) if (
-            getattr(transcript, "protein_sequence", None)) else None
-        cds_start = min(transcript.start_codon_spliced_offsets)
-        baseline_protein = initiator_as_met(
-            baseline_protein, str(transcript.sequence)[cds_start:cds_start + 3],
-            codon_table_for_transcript(transcript))
-        baseline_length_delta = 0
-
-    # Post-somatic: cis germline + somatic on the same haplotype.
-    joint_variants = cis_germline + [somatic_variant]
-    joint = apply_variants_to_transcript(joint_variants, transcript)
-    if joint is None:
-        return unavailable(
-            "Cis germline and somatic edits could not be applied together to the reference transcript")
-    if joint.mutant_protein_sequence is None:
-        return unavailable(
-            "Protein sequence is unavailable for the joint germline/somatic transcript")
-
-    if baseline_protein is None:
-        return unavailable(
-            "Protein sequence is unavailable for the patient germline baseline")
-
-    # Length delta of the somatic alone, after stripping the germline-
-    # only baseline shift. classify_from_protein_diff expects the diff
-    # delta, not the joint delta.
-    somatic_length_delta = joint.total_length_delta - baseline_length_delta
-
-    return classify_from_protein_diff(
-        variant=somatic_variant,
-        transcript=transcript,
-        ref_protein=baseline_protein,
-        mut_protein=joint.mutant_protein_sequence,
-        length_delta=somatic_length_delta,
-        mutant_transcript=joint,
-        baseline_transcript=baseline)
-
-
-def predict_germline_aware_effect(
-        somatic_variant,
-        transcript,
-        germline_ctx: GermlineContext,
-        annotator,
-        phase_resolver=None,
-        window_fn=default_germline_window,
-        max_hypotheses: Optional[int] = None):
-    """Predict the effect of ``somatic_variant`` on ``transcript``
-    against the patient's germline-applied transcript.
-
-    Single entry point for germline-aware effect prediction.
-    :func:`varcode.effects.predict_variant_effects` calls this whenever
-    a non-empty :class:`GermlineContext` is supplied; otherwise it
-    bypasses the germline path entirely and the existing annotator
-    dispatch produces today's reference-relative output unchanged.
-
-    Behaviour by case:
-
-    * **Somatic allele matches a germline allele** — a
-      ``GermlineAlleleOverlap``, without inferring zygosity, LOH, or a
-      new allele sequence.
-    * **Phase cannot matter** (no germline in the somatic's window, or a
-      noncoding or incompletely annotated transcript) — delegate to
-      ``annotator``. With no germline nearby, SPARSE / HOTSPOTS_ONLY
-      contexts mark the result ``effect.germline_unknown = True``.
-    * **Phase known** (resolver answers, homozygous germline, or a
-      hemizygous contig) — classify
-      against the single patient haplotype via
-      :func:`classify_against_patient_baseline`.
-    * **Phase unknown** — classify each hypothesis and wrap them in a
-      :class:`~varcode.effects.effect_classes.PhaseCandidateSet`.
-    * **Cis composition unavailable** — keep an ``Unresolved`` result for
-      that hypothesis, with its reference-only annotation in ``reference_effect``.
-    * **Too many hypotheses** — an :class:`~varcode.Unresolved` effect with
-      ``mechanism="hypothesis_limit"`` recording the phase partition and cap in
-      ``details`` plus the reference-relative effect in ``reference_effect``.
-
-    ``max_hypotheses`` overrides ``germline_ctx.max_phase_hypotheses``.
-    ``window_fn`` is the pluggable window selector — defaults to
-    :func:`default_germline_window` (codon-level, with splice-signal
-    expansion when the somatic is splice-adjacent). Callers that
-    need different windows pass their own.
-    """
-    from pyensembl import Transcript
-    from .effect_candidates import EffectCandidate
-    from .effects.effect_classes import GermlineAlleleOverlap
-    from .effects.effect_ordering import effect_priority
-
-    limit = check_max_hypotheses(
-        germline_ctx.max_phase_hypotheses if max_hypotheses is None
-        else max_hypotheses)
-    if not isinstance(transcript, Transcript):
-        # Mirrors annotator entry: SVs and other non-Transcript
-        # consumers don't go through germline-aware prediction.
-        return annotator.annotate_on_transcript(somatic_variant, transcript)
-
-    contig, start, end = window_fn(somatic_variant, transcript)
-    germline_in_window = germline_ctx.variants_in_window(contig, start, end)
-    if detect_germline_overlap(somatic_variant, germline_in_window):
-        return GermlineAlleleOverlap(somatic_variant, transcript)
-
-    if not (germline_in_window and transcript.is_protein_coding
-            and has_complete_coding_sequence(transcript)):
-        effect = annotator.annotate_on_transcript(somatic_variant, transcript)
-        if effect is NotImplemented:
-            return effect
-        if not germline_in_window and germline_ctx.completeness in (
-                Completeness.SPARSE, Completeness.HOTSPOTS_ONLY):
-            effect.germline_unknown = True
-        return effect
-
-    phase = partition_germline_by_phase(
-        somatic_variant, germline_in_window, phase_resolver,
-        homozygous=germline_ctx.homozygous(germline_in_window))
-    try:
-        hypotheses = phase.hypotheses(limit)
-    except HypothesisLimitError:
-        from .effects import predict_variant_effect_on_transcript
-        return unresolved_hypothesis_limit(
-            somatic_variant, transcript, limit, phase,
-            predict_variant_effect_on_transcript(
-                somatic_variant, transcript, annotator=annotator))
-
-    if len(hypotheses) == 1:
-        effect = classify_against_patient_baseline(
-            somatic_variant, transcript, hypotheses[0])
-        # Stash the phase metadata on the effect so consumers /
-        # serializers can recover it. Single-hypothesis effects don't
-        # need a possibility set, but the evidence is still useful.
-        effect.germline_phase_state = hypotheses[0].phase_state
-        effect.germline_variants_in_window = tuple(germline_in_window)
-        return effect
-
-    paired = sorted(
-        (
-            (classify_against_patient_baseline(somatic_variant, transcript, h), h)
-            for h in hypotheses
-        ),
-        key=lambda pair: -effect_priority(pair[0]),
-    )
-    phase_states = {h.phase_state for h in hypotheses}
-    phase_state = next(iter(phase_states)) if len(phase_states) == 1 else "unknown"
-    candidates = tuple(
-        EffectCandidate(
-            effect=candidate_effect,
-            source="varcode_germline",
-            phase=tuple((v, "cis") for v in h.cis) + tuple((v, "trans") for v in h.trans),
-            uncertainty=() if h.phase_state in ("phased", "implicit") else ("phasing",),
-            evidence={
-                "phase_state": h.phase_state,
-                "haplotype": h.haplotype,
-                "germline_variants": tuple(h.cis),
-            },
-        )
-        for candidate_effect, h in paired
-    )
-    primary = paired[0][0]
-    primary.candidates = candidates
-    primary.germline_phase_state = phase_state
-    primary.germline_variants_in_window = tuple(germline_in_window)
-    return primary
-
-
 __all__ = [
+    "PhaseBlock",
     "PhaseHypothesis",
     "PhasePartition",
-    "classify_against_patient_baseline",
     "enumerate_phase_hypotheses",
     "partition_germline_by_phase",
-    "predict_germline_aware_effect",
+    "partition_local_phase_blocks",
 ]

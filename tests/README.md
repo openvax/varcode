@@ -74,8 +74,8 @@ unresolved = [entry for entry in read_fixture()["entries"]
               if entry["status"] != "ready"]
 ```
 
-The ordinary suite annotates every ready allele with both `fast` and
-`protein_diff` and checks for errors or unresolved annotator results. These
+The ordinary suite annotates every ready allele with the unified `dna`
+annotator and checks for errors or unresolved annotator results. These
 are real-input coverage checks; they do not certify source somatic status or
 use source protein labels as expected consequences. Dedicated regressions
 still provide independent expected effects.
@@ -302,12 +302,10 @@ the audited RNA phasing observations to `VariantCollection.effects()` for NTF3,
 EXOC4, and complex MAP2 cases ([#464](https://github.com/openvax/varcode/issues/464)).
 It checks every individual DNA prediction against the collection without RNA
 phasing, including other transcripts, and verifies the selected transcript's
-complete protein against independent expectations. NTF3 and EXOC4 run with
-`fast`, `protein_diff`, and `transcript_model`; MAP2 runs with `fast` and
-`protein_diff`. Joint legacy effects expose their edited cDNA, and the
-transcript model's realized candidates expose theirs; the tests check their
-CDS, affected codon, stop codon, and JSON round-trip preservation of joint
-membership, protein, cDNA, and phase provenance.
+complete protein against independent expectations. NTF3, EXOC4, and MAP2 run
+through the unified `dna` annotator, whose candidates expose their edited cDNA;
+the tests check their CDS, affected codon, stop codon, and JSON round-trip
+preservation of joint membership, protein, cDNA, and phase provenance.
 
 `tests/data/sid_rna_effect_references.json` is a separate offline reference
 asset (SHA256 `d9e21cc96450d4a14e7b41d0900df48792c9f64b103b9ce01ab5cc841508d29e`).

@@ -20,9 +20,8 @@ from varcode.effects.selenocysteine import (
 from varcode.effects.sequence_change import structural_sequence_changes
 from varcode.genomic_layout import GenomicLayout, LayoutSegment
 from varcode.mutant_transcript import apply_variant_to_transcript, apply_variants_to_transcript
-from varcode.splice_exon_builders import build_exon_skip_mutant_transcript
 from varcode.transcript_layout import realize_exon_path
-from varcode.transcript_model import provider_for_genome
+from varcode.transcript_model import predict_transcript_model_effect, provider_for_genome
 
 # GPX1 (-), GPX4 (+), SEPP1 (-, ten Sec), TXNRD1 (+, Sec is the penultimate residue).
 SELENOPROTEINS = ["ENST00000419783", "ENST00000354171", "ENST00000514985", "ENST00000525566"]
@@ -87,22 +86,19 @@ def test_translate_sequence_reads_listed_tga_as_selenocysteine():
 
 @pytest.mark.parametrize("transcript_id", SELENOPROTEINS)
 @pytest.mark.parametrize("case", ["sec_to_trp", "before_sec", "after_sec", "silent_after_sec"])
-@pytest.mark.parametrize("annotator", ["protein_diff", "transcript_model"])
-def test_annotators_agree_with_fast_on_selenoproteins(transcript_id, case, annotator):
+def test_dna_and_full_layout_agree_on_selenoproteins(transcript_id, case):
     t = _transcript(transcript_id)
     variant = _cases(t)[case]
-    expected = variant.effect_on_transcript(t, annotator="fast")
-    effect = variant.effect_on_transcript(t, annotator=annotator)
+    expected = predict_transcript_model_effect((variant,), t)
+    effect = variant.effect_on_transcript(t)
     assert (type(effect), effect.short_description) == (type(expected), expected.short_description)
+    assert effect.mutant_protein_sequence == expected.mutant_protein_sequence
 
 
 def test_gpx1_calls_are_pinned():
     t = _transcript("ENST00000419783")
-    for annotator in ("fast", "protein_diff", "transcript_model"):
-        assert _snv(t, 48, 2, "G").effect_on_transcript(
-            t, annotator=annotator).short_description == "p.U49W"
-        assert _snv(t, 53, 0, "T").effect_on_transcript(
-            t, annotator=annotator).short_description == "p.R54W"
+    assert _snv(t, 48, 2, "G").effect_on_transcript(t).short_description == "p.U49W"
+    assert _snv(t, 53, 0, "T").effect_on_transcript(t).short_description == "p.R54W"
 
 
 @pytest.mark.parametrize("transcript_id", SELENOPROTEINS)
@@ -135,10 +131,9 @@ def test_insertion_disrupting_sec_codon_creates_a_stop():
     product = realize_exon_path(t, layout.apply_point_variant(variant))
     # The new TGA retains only the annotated Sec codon's first base.
     assert product.protein_sequence == t.protein_sequence[:72]
-    for annotator in ("fast", "protein_diff", "transcript_model"):
-        effect = variant.effect_on_transcript(t, annotator=annotator)
-        assert isinstance(effect, PrematureStop)
-        assert effect.short_description == "p.U73*"
+    effect = variant.effect_on_transcript(t)
+    assert isinstance(effect, PrematureStop)
+    assert effect.short_description == "p.U73*"
 
 
 @pytest.mark.parametrize("transcript_id", SELENOPROTEINS[:2])
@@ -208,10 +203,12 @@ def test_exon_skipping_keeps_selenocysteine(transcript_id, index):
     t = _transcript(transcript_id)
     exon = t.exons[index]
     variant = StructuralVariant(t.contig, exon.start, "DEL", end=exon.end, genome=t.genome)
-    mt = build_exon_skip_mutant_transcript(variant, t, exon)
+    effect = variant.effect_on_transcript(t)
     skipped = (exon.end - exon.start + 1) // 3
-    assert mt.mutant_protein_sequence.count("U") == t.protein_sequence.count("U")
-    assert len(mt.mutant_protein_sequence) == len(t.protein_sequence) - skipped
+    protein = effect.mutant_protein_sequence
+    assert protein is not None
+    assert protein.count("U") == t.protein_sequence.count("U")
+    assert len(protein) == len(t.protein_sequence) - skipped
 
 
 def _fusion(five_prime, five_prime_position, three_prime, three_prime_position):

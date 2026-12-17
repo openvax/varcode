@@ -12,19 +12,17 @@
 
 """Classify a MutationEffect from a reference/mutant protein pair.
 
-Shared classifier used by the splice-outcome builder
-(:mod:`varcode.splice_outcomes`), germline-aware prediction
-(:mod:`varcode.germline`), and :class:`ProteinDiffEffectAnnotator`.
-Reduces the protein pair to its differing region (shared prefix only
-for frameshifts, shared prefix and suffix otherwise) and dispatches to
-the standard Effect classes.
+Shared classifier used by the unified transcript-model / ``dna`` pipeline
+and structural-variant consequence builders. Reduces the protein pair to
+its differing region (shared prefix only for frameshifts, shared prefix
+and suffix otherwise) and dispatches to the standard Effect classes.
 
 This module deliberately does NOT handle:
 
 * Non-coding / incomplete transcripts — caller gates those before
   reaching the classifier.
-* Splice-class effects (SpliceDonor, etc.) — those come from the
-  position-based splice classifier, not from a protein diff.
+* Splice-boundary enumeration — handled upstream by the coordinate-aware
+  transcript model and splice graph before protein diffing.
 * ``AlternateStartCodon`` — requires inspecting the mutant cDNA's
   first codon, not just the protein strings. The caller (the
   annotator) special-cases that before calling this function.

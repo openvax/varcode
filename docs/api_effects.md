@@ -15,10 +15,6 @@ See [effect annotation](effect_annotation.md) for result access and the
     options:
       skip_local_inventory: true
 
-::: varcode.MultiOutcomeEffect
-    options:
-      skip_local_inventory: true
-
 ::: varcode.EffectCollection
 
 ::: varcode.GeneLike
@@ -56,7 +52,7 @@ reference anchors, and evidence provenance visible.
 See [traversing candidates](experimental_annotators.md#traversing-candidates)
 for terminal comparisons, provenance paths and unresolved states.
 
-Both annotators expose `candidate.has_enumerated_outcomes` when a wrapper
+Annotated effects expose `candidate.has_enumerated_outcomes` when a candidate
 contains paired comparisons. Use `candidate.effect.local_modifies_protein_sequence`
 to check that individual comparison. It returns `True`, `False`, or `None`
 when evidence is insufficient. Structural effects also retain the aggregate
@@ -90,66 +86,9 @@ count in cDNA order. Unmapped runs begin with null. Pass
 
 ## Splice effects and candidates
 
-See [splice variants](splice_variants.md) for exon-level splice discovery,
-dual rankings, and the distinction between signal disruption and candidate
-consequences. The scores below are sequence heuristics, not probabilities that
-a candidate is expressed.
-
-::: varcode.SpliceEventCollection
-
-::: varcode.SpliceEvent
-
-::: varcode.ExonRef
-
-::: varcode.SpliceJunctionRef
-
-::: varcode.AffectedSpliceSite
-
-::: varcode.splice_events.discover_splice_events
-
-::: varcode.SpliceSite
-    options:
-      skip_local_inventory: true
-
-::: varcode.SpliceDonor
-    options:
-      skip_local_inventory: true
-
-::: varcode.SpliceAcceptor
-    options:
-      skip_local_inventory: true
-
-::: varcode.IntronicSpliceSite
-    options:
-      skip_local_inventory: true
-
-::: varcode.ExonicSpliceSite
-    options:
-      skip_local_inventory: true
-
-::: varcode.SpliceMechanismEffect
-    options:
-      skip_local_inventory: true
-
-::: varcode.NormalSplicing
-    options:
-      skip_local_inventory: true
-
-::: varcode.ExonSkipping
-    options:
-      skip_local_inventory: true
-
-::: varcode.IntronRetention
-    options:
-      skip_local_inventory: true
-
-::: varcode.CrypticDonor
-    options:
-      skip_local_inventory: true
-
-::: varcode.CrypticAcceptor
-    options:
-      skip_local_inventory: true
+See [splice variants](splice_variants.md) for splice-disruption candidate
+access, junction reporting, and bounded cryptic-site discovery. The scores
+below are sequence heuristics, not probabilities that a candidate is expressed.
 
 ::: varcode.CrypticSplicePolicy
 

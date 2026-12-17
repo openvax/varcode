@@ -336,14 +336,13 @@ def test_primary_effect_references_match_the_selected_transcripts(
     )
 
 
-@pytest.mark.parametrize("annotator", ["fast", "protein_diff", "transcript_model"])
-def test_ntf3_cis_rna_phase_predicts_compound_codon(effect_references, annotator):
+def test_ntf3_cis_rna_phase_predicts_compound_codon(effect_references):
     variants = tuple(
         Variant(*allele, genome=cached_release(81))
         for allele in (NTF3, NTF3_COMPOUND_PARTNER)
     )
     collection = VariantCollection(variants)
-    baseline = individual_signatures(collection.effects(annotator=annotator))
+    baseline = individual_signatures(collection.effects())
     source = _AuditedRNAPhaseSource(supported=variants, cis_groups=(variants,))
     assert isinstance(source, ReadPhasingSource)
     resolver = MolecularPhaseResolver(source)
@@ -352,17 +351,15 @@ def test_ntf3_cis_rna_phase_predicts_compound_codon(effect_references, annotator
     assert tuple(resolver.phased_partners(variants[0])) == (variants[1],)
     assert tuple(resolver.phased_partners(variants[1])) == (variants[0],)
 
-    effects = collection.effects(annotator=annotator, phase_resolver=resolver)
+    effects = collection.effects(phase_resolver=resolver)
     assert individual_signatures(effects) == baseline
 
     transcript_id = effect_references["references"]["NTF3"]["transcript_id"]
     (joint,) = transcript_effects(effects, transcript_id, joint=True)
-    assert isinstance(
-        joint, Substitution if annotator == "transcript_model" else HaplotypeEffect
-    )
+    assert isinstance(joint, Substitution)
     assert joint.variants == variants
     assert joint.phase_source == "rna_reads"
-    assert joint.annotator == effects.annotator == annotator
+    assert joint.annotator == effects.annotator == "dna"
     assert joint.annotator_version == effects.annotator_version
     assert_primary_protein(joint, "NTF3_compound", effect_references)
     assert_primary_cdna(joint, "NTF3_compound", effect_references)
@@ -379,16 +376,12 @@ def test_ntf3_cis_rna_phase_predicts_compound_codon(effect_references, annotator
     assert restored_joint.variants == variants
     assert restored_joint.phase_source == joint.phase_source
     assert_primary_protein(restored_joint, "NTF3_compound", effect_references)
-    if annotator == "transcript_model":
-        from .test_transcript_model_serialization import (
-            assert_realized_annotation_equal,
-        )
+    from .test_transcript_model_serialization import assert_realized_annotation_equal
 
-        assert_realized_annotation_equal(joint, restored_joint)
-        assert_primary_cdna(restored_joint, "NTF3_compound", effect_references)
+    assert_realized_annotation_equal(joint, restored_joint)
+    assert_primary_cdna(restored_joint, "NTF3_compound", effect_references)
 
 
-@pytest.mark.parametrize("annotator", ["fast", "protein_diff", "transcript_model"])
 @pytest.mark.parametrize(
     "alleles,cases,phase",
     [
@@ -399,11 +392,11 @@ def test_ntf3_cis_rna_phase_predicts_compound_codon(effect_references, annotator
     ],
 )
 def test_ntf3_trans_and_unknown_rna_phase_keep_separate_predictions(
-    effect_references, annotator, alleles, cases, phase
+    effect_references, alleles, cases, phase
 ):
     variants = tuple(Variant(*allele, genome=cached_release(81)) for allele in alleles)
     collection = VariantCollection(variants)
-    baseline = individual_signatures(collection.effects(annotator=annotator))
+    baseline = individual_signatures(collection.effects())
     source = _AuditedRNAPhaseSource(
         supported=variants if phase is False else (),
         trans_pairs=(variants,) if phase is False else (),
@@ -413,7 +406,7 @@ def test_ntf3_trans_and_unknown_rna_phase_keep_separate_predictions(
     assert resolver.in_cis(*reversed(variants)) is phase
     assert all(not resolver.phased_partners(variant) for variant in variants)
 
-    effects = collection.effects(annotator=annotator, phase_resolver=resolver)
+    effects = collection.effects(phase_resolver=resolver)
     assert individual_signatures(effects) == baseline
     assert not any(len(getattr(effect, "variants", ())) > 1 for effect in effects)
     transcript_id = effect_references["references"]["NTF3"]["transcript_id"]
@@ -426,8 +419,7 @@ def test_ntf3_trans_and_unknown_rna_phase_keep_separate_predictions(
         assert_primary_protein(individuals[variant], case, effect_references)
 
 
-@pytest.mark.parametrize("annotator", ["fast", "protein_diff", "transcript_model"])
-def test_exoc4_unresolved_rna_phase_preserves_dna_predictions(annotator):
+def test_exoc4_unresolved_rna_phase_preserves_dna_predictions():
     # Audited ONT EXOC4 pair has individual expression (19 and 3 alt templates)
     # but only 1 shared alt fragment, leaving phase unresolved (None).
     variants = tuple(
@@ -435,22 +427,21 @@ def test_exoc4_unresolved_rna_phase_preserves_dna_predictions(annotator):
         for allele in (EXOC4, EXOC4_COMPANION)
     )
     collection = VariantCollection(variants)
-    baseline = individual_signatures(collection.effects(annotator=annotator))
+    baseline = individual_signatures(collection.effects())
     source = _AuditedRNAPhaseSource(supported=variants)
     resolver = MolecularPhaseResolver(source)
     assert all(resolver.has_evidence(variant) for variant in variants)
     assert resolver.in_cis(*variants) is None
     assert resolver.in_cis(*reversed(variants)) is None
 
-    effects = collection.effects(annotator=annotator, phase_resolver=resolver)
+    effects = collection.effects(phase_resolver=resolver)
     assert individual_signatures(effects) == baseline
     assert not any(len(getattr(effect, "variants", ())) > 1 for effect in effects)
 
 
-@pytest.mark.parametrize("annotator", ["fast", "protein_diff"])
 @pytest.mark.parametrize("phase", [True, None])
 def test_map2_cis_and_unknown_rna_phase_for_complex_allele(
-    effect_references, annotator, phase
+    effect_references, phase
 ):
     # Bulk T1 (4 templates) and T2 (2 templates) support the 3-part MAP2 allele
     # in cis; single ONT T2 witness (1 template) leaves phase unknown.
@@ -458,7 +449,7 @@ def test_map2_cis_and_unknown_rna_phase_for_complex_allele(
         Variant(*allele, genome=cached_release(81)) for allele in MAP2_PARTS
     )
     collection = VariantCollection(variants)
-    baseline = individual_signatures(collection.effects(annotator=annotator))
+    baseline = individual_signatures(collection.effects())
     source = _AuditedRNAPhaseSource(
         supported=variants if phase is True else (),
         cis_groups=(variants,) if phase is True else (),
@@ -467,7 +458,7 @@ def test_map2_cis_and_unknown_rna_phase_for_complex_allele(
     for left, right in ((0, 1), (0, 2), (1, 2)):
         assert resolver.in_cis(variants[left], variants[right]) is phase
 
-    effects = collection.effects(annotator=annotator, phase_resolver=resolver)
+    effects = collection.effects(phase_resolver=resolver)
     assert individual_signatures(effects) == baseline
     transcript_id = effect_references["references"]["MAP2"]["transcript_id"]
     individuals = {
@@ -485,7 +476,7 @@ def test_map2_cis_and_unknown_rna_phase_for_complex_allele(
         (joint,) = transcript_effects(effects, transcript_id, joint=True)
         assert joint.variants == variants
         assert joint.phase_source == "rna_reads"
-        assert joint.annotator == effects.annotator == annotator
+        assert joint.annotator == effects.annotator == "dna"
         assert_primary_protein(joint, "MAP2_compound", effect_references)
         assert_primary_cdna(joint, "MAP2_compound", effect_references)
         (restored_joint,) = transcript_effects(
@@ -497,16 +488,13 @@ def test_map2_cis_and_unknown_rna_phase_for_complex_allele(
         assert_primary_cdna(restored_joint, "MAP2_compound", effect_references)
 
 
-@pytest.mark.parametrize("annotator", ["fast", "protein_diff"])
-def test_map2_rna_support_does_not_conflate_competing_dna_alleles(
-    effect_references, annotator
-):
+def test_map2_rna_support_does_not_conflate_competing_dna_alleles(effect_references):
     variants = tuple(
         Variant(*allele, genome=cached_release(81))
         for allele in (MAP2_COMPOUND, MAP2_PARTS[-1], MAP2_HISTORICAL)
     )
     collection = VariantCollection(variants)
-    baseline = individual_signatures(collection.effects(annotator=annotator))
+    baseline = individual_signatures(collection.effects())
     # Only the corrected compound allele has RNA witnesses; zero matches for
     # the other two hypotheses must not merge or drop their DNA predictions.
     source = _AuditedRNAPhaseSource(supported=(variants[0],))
@@ -517,7 +505,7 @@ def test_map2_rna_support_does_not_conflate_competing_dna_alleles(
     assert resolver.in_cis(variants[0], variants[1]) is None
     assert resolver.in_cis(variants[0], variants[2]) is None
 
-    effects = collection.effects(annotator=annotator, phase_resolver=resolver)
+    effects = collection.effects(phase_resolver=resolver)
     assert individual_signatures(effects) == baseline
     assert not any(len(getattr(effect, "variants", ())) > 1 for effect in effects)
     transcript_id = effect_references["references"]["MAP2"]["transcript_id"]

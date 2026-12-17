@@ -14,9 +14,8 @@ import pytest
 from pyensembl import ensembl_grch37
 from varcode import Variant
 from varcode.effects import (
-    ExonicSpliceSite,
     Substitution,
-    TranscriptMutationEffect
+    TranscriptMutationEffect,
 )
 import pandas as pd
 
@@ -80,9 +79,6 @@ def test_dbnsfp_validation_set_transcript_mutation(
     assert ensembl_transcript_id in transcript_id_dict, \
         "%s not found in %s" % (ensembl_transcript_id, transcript_id_dict)
     effect = transcript_id_dict[ensembl_transcript_id]
-
-    if isinstance(effect, ExonicSpliceSite):
-        effect = effect.alternate_effect
 
     assert isinstance(effect, Substitution), \
         "Expected substitution (aa_pos=%d, aa_alt=%s) but got %s" % (

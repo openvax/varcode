@@ -7,10 +7,7 @@ import pytest
 
 from varcode import EffectCollection, Variant, load_vcf
 from varcode.cli.effects_script import main as effects_main
-from varcode.effects import ExonicSpliceSite, effect_priority
-
-# Legacy annotator contract; the default composition path has separate regression tests.
-pytestmark = pytest.mark.usefixtures("legacy_annotator")
+from varcode.effects import Substitution, classification_priority, effect_priority
 
 
 @pytest.fixture
@@ -20,19 +17,18 @@ def splice_set():
     return variant.effect_on_transcript(transcript)
 
 
-def test_priority_selection_retains_splice_alternatives_without_materializing(splice_set):
+def test_priority_selection_retains_splice_alternatives(splice_set):
     collection = EffectCollection([splice_set])
-    assert "candidates" not in splice_set.__dict__
     assert collection.top_priority_effect() is splice_set
     assert collection.top_priority_effect_per_variant()[splice_set.variant] is splice_set
     assert collection.top_priority_effect_per_transcript_id()[splice_set.transcript_id] is splice_set
     assert collection.top_priority_effect_per_gene_id()[splice_set.gene_id] is splice_set
-    assert effect_priority(splice_set) == effect_priority(splice_set.effect_if_splicing_unchanged)
-    assert "candidates" not in splice_set.__dict__
+    assert effect_priority(splice_set) == classification_priority(splice_set)
+    assert any("exon_skip" in c.mechanisms for c in splice_set.candidates)
 
 
-def test_splice_dataframe_and_csv_preserve_splice_signal(splice_set, tmp_path):
-    assert isinstance(splice_set, ExonicSpliceSite)
+def test_splice_dataframe_and_csv_preserve_primary_and_candidates(splice_set, tmp_path):
+    assert isinstance(splice_set, Substitution)
     collection = EffectCollection([splice_set])
     frame = collection.to_dataframe()
     path = tmp_path / "effects.csv"
@@ -40,21 +36,22 @@ def test_splice_dataframe_and_csv_preserve_splice_signal(splice_set, tmp_path):
     csv = pd.read_csv(path, comment="#")
     for table in (frame, csv):
         row = table.iloc[0]
-        assert row.effect_type == "ExonicSpliceSite"
-        assert row.effect == "exonic-splice-site"
+        assert row.effect_type == "Substitution"
+        assert row.effect == "p.D490A"
     restored = EffectCollection.from_csv(path)
     assert restored[0].short_description == splice_set.short_description
+    assert len(restored[0].candidates) == len(splice_set.candidates)
 
 
-def test_one_per_variant_cli_keeps_exonic_splice_site(tmp_path):
+def test_one_per_variant_cli_preserves_exonic_splice_boundary_substitution(tmp_path):
     path = tmp_path / "one.csv"
     effects_main(["--genome", "GRCh37:75", "--variant", "1", "53513530", "A", "C",
                   "--one-per-variant", "--only-coding", "--output-csv", str(path)])
     table = pd.read_csv(path)
     assert len(table) == 1
     row = table.iloc[0]
-    assert row.effect_type == "ExonicSpliceSite"
-    assert row.effect == "exonic-splice-site"
+    assert row.effect_type == "Substitution"
+    assert row.effect == "p.D490A"
 
 
 def test_reference_identical_alts_do_not_consume_limit_or_change_allele_indices(tmp_path):

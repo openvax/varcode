@@ -27,8 +27,8 @@ import pytest
 from pyensembl import cached_release
 
 from varcode import (
+    DNAEffectAnnotator,
     EffectCandidate,
-    FastEffectAnnotator,
     StructuralVariant,
     get_annotator,
 )
@@ -40,12 +40,19 @@ from varcode.effects import (
     StartLoss,
     StructuralVariantEffect,
     Unresolved,
-    MultiOutcomeEffect,
     TranslocationToIntergenic,
 )
+from varcode.effects.structural import predict_structural_variant_effect
 
 ensembl_grch38 = cached_release(81)
-_ANNOTATOR = FastEffectAnnotator()
+
+
+class _StructuralAnnotator:
+    def annotate_on_transcript(self, variant, transcript):
+        return predict_structural_variant_effect(variant, transcript)
+
+
+_ANNOTATOR = _StructuralAnnotator()
 
 CFTR_ID = "ENST00000003084"   # chr7, + strand, 1480 aa
 BRCA1_ID = "ENST00000357654"  # chr17, - strand
@@ -61,7 +68,7 @@ def _cftr():
 
 
 def test_default_annotator_registered_by_name():
-    assert isinstance(get_annotator("fast"), FastEffectAnnotator)
+    assert isinstance(get_annotator("dna"), DNAEffectAnnotator)
 
 
 def test_internal_structural_helper_declines_point_variants():
@@ -90,7 +97,6 @@ def test_sv_large_deletion_spans_cftr_exons():
     )
     effect = _ANNOTATOR.annotate_on_transcript(sv, transcript)
     assert isinstance(effect, StructuralVariantEffect)
-    assert isinstance(effect, MultiOutcomeEffect)
     assert len(effect.affected_exons) >= 1
     assert isinstance(effect.most_likely_effect, StartLoss)
 
@@ -1008,11 +1014,10 @@ def test_deletion_between_two_genes_is_fusion_on_both_partners():
 
 
 def test_sv_breakpoint_at_acceptor_attaches_splice_outcomes():
-    """A DEL whose 5' breakpoint sits at intronic −1 of CFTR exon 2
+    """A DEL whose 5' breakpoint sits at intronic -1 of CFTR exon 2
     disrupts the canonical acceptor. The SV effect should carry
-    ``varcode_splice`` candidates for ExonSkipping and IntronRetention
+    ``varcode_splice`` candidates for exon_skip and intron_retention
     alongside the conditional protein consequence."""
-    from varcode import ExonSkipping, IntronRetention, NormalSplicing
     transcript = _cftr()
     # CFTR exon 2: 117504253-117504363 (forward strand). Acceptor
     # -1 is 117504252 (last intronic base before the exon).
@@ -1026,20 +1031,20 @@ def test_sv_breakpoint_at_acceptor_attaches_splice_outcomes():
     assert isinstance(effect, StructuralVariantEffect)
     splice = [o for o in effect.candidates if o.source == "varcode_splice"]
     assert splice, "Expected at least one varcode_splice candidate"
-    splice_kinds = {type(o.effect) for o in splice}
-    assert ExonSkipping in splice_kinds
-    assert IntronRetention in splice_kinds
-    # NormalSplicing is filtered — the primary SV outcome covers it.
-    assert NormalSplicing not in splice_kinds
+    mechanisms = {m for o in splice for m in o.mechanisms}
+    assert "exon_skip" in mechanisms
+    assert "intron_retention" in mechanisms
+    assert "normal" not in mechanisms
     # sv_type flows into evidence on attached splice candidates.
     for o in splice:
         assert o.evidence["sv_type"] == "DEL"
+        assert o.evidence["splice_side"] == "acceptor"
+        assert o.evidence["strength"] == "lost"
 
 
 def test_sv_breakpoint_at_donor_attaches_splice_outcomes():
     """A DEL whose breakpoint sits at intronic +1 of CFTR exon 2
     disrupts the canonical donor."""
-    from varcode import ExonSkipping
     transcript = _cftr()
     # CFTR exon 2 ends at 117504363. Donor +1 = 117504364.
     sv = StructuralVariant(
@@ -1050,10 +1055,11 @@ def test_sv_breakpoint_at_donor_attaches_splice_outcomes():
         genome=ensembl_grch38)
     effect = _ANNOTATOR.annotate_on_transcript(sv, transcript)
     assert isinstance(effect, StructuralVariantEffect)
-    splice_kinds = {
-        type(o.effect) for o in effect.candidates
-        if o.source == "varcode_splice"}
-    assert ExonSkipping in splice_kinds
+    mechanisms = {
+        m for o in effect.candidates
+        if o.source == "varcode_splice"
+        for m in o.mechanisms}
+    assert "exon_skip" in mechanisms
 
 
 def test_sv_breakpoint_away_from_splice_sites_has_no_splice_outcomes():
@@ -1095,11 +1101,7 @@ def test_sv_splice_outcome_effects_are_mutation_effects():
 def test_sv_breakpoint_in_intronic_splice_window_donor_side():
     """A DEL whose breakpoint sits 4 bp into the intron after an
     exon end (donor-side intronic splice window, distance 3-6)
-    synthesizes :class:`IntronicSpliceSite`, not :class:`SpliceDonor`.
-    The splice-outcome set reflects the lower-prior intronic
-    table (#341)."""
-    from varcode.effects import IntronicSpliceSite, SpliceDonor
-    from varcode import ExonSkipping
+    records weak_intronic donor disruption (#341)."""
     transcript = _cftr()
     # CFTR exon 2 ends at 117504363. Donor +4 = 117504367 (intronic,
     # within the 3-6 window).
@@ -1112,36 +1114,27 @@ def test_sv_breakpoint_in_intronic_splice_window_donor_side():
     effect = _ANNOTATOR.annotate_on_transcript(sv, transcript)
     splice = [o for o in effect.candidates if o.source == "varcode_splice"]
     assert splice, "Expected at least one intronic-splice-site outcome"
-    splice_kinds = {type(o.effect) for o in splice}
-    # IntronicSpliceSite donor-side table carries ExonSkipping.
-    assert ExonSkipping in splice_kinds
-    # Sanity: the class used for synthesis was IntronicSpliceSite.
-    # Inspect via the internal helper directly.
-    from varcode.effects.structural import (
-        breakpoint_splice_window,
-    )
+    assert any("exon_skip" in o.mechanisms for o in splice)
+    assert all(o.evidence["strength"] == "weak_intronic" for o in splice)
+    from varcode.effects.structural import breakpoint_splice_window
+
     window = breakpoint_splice_window(transcript, 117_504_367)
     assert window is not None
-    cls, _, dist = window
-    assert cls is IntronicSpliceSite
-    assert cls is not SpliceDonor
+    side, _, dist = window
+    assert side == "donor"
     assert dist == 4
 
 
 def test_sv_breakpoint_in_intronic_splice_window_acceptor_side():
-    """Distance 3 bp on the acceptor side → IntronicSpliceSite (not
-    SpliceAcceptor). Acceptor-side intronic window is tighter (only
-    distance 3 is counted)."""
-    from varcode.effects.structural import (
-        breakpoint_splice_window,
-    )
-    from varcode.effects import IntronicSpliceSite
+    """Distance 3 bp on the acceptor side falls in the acceptor window."""
+    from varcode.effects.structural import breakpoint_splice_window
+
     transcript = _cftr()
     # CFTR exon 2 starts at 117504253. Acceptor -3 = 117504250.
     window = breakpoint_splice_window(transcript, 117_504_250)
     assert window is not None
-    cls, _, dist = window
-    assert cls is IntronicSpliceSite
+    side, _, dist = window
+    assert side == "acceptor"
     assert dist == 3
     # Distance 4 on the acceptor side falls OUTSIDE the window.
     assert breakpoint_splice_window(transcript, 117_504_249) is None
@@ -1185,38 +1178,32 @@ def test_sv_two_breakpoints_in_same_exon_window_are_deduped():
 def test_reverse_strand_splice_window_donor_side():
     """BRCA1 exon 2 is on the reverse strand (43124017-43124115).
     A breakpoint at genomic 43124013 sits 4 bp transcript-3' of the
-    exon (donor-side intronic window). The reverse-strand branch of
-    ``best_before`` must flip the genomic inequality correctly."""
-    from varcode.effects.structural import (
-        breakpoint_splice_window,
-    )
-    from varcode.effects import IntronicSpliceSite
+    exon (donor-side intronic window)."""
+    from varcode.effects.structural import breakpoint_splice_window
+
     brca1 = ensembl_grch38.transcript_by_id(BRCA1_ID)
     # BRCA1 exon 2: 43124017-43124115 (reverse strand). Donor +4 on
     # reverse strand = exon.start - 4 = 43124013.
     window = breakpoint_splice_window(brca1, 43_124_013)
     assert window is not None, (
         "Expected reverse-strand donor-side intronic match")
-    cls, exon, dist = window
-    assert cls is IntronicSpliceSite
+    side, exon, dist = window
+    assert side == "donor"
     assert dist == 4
     assert exon.start == 43_124_017 and exon.end == 43_124_115
 
 
 def test_reverse_strand_splice_window_acceptor_side():
     """Acceptor -1 on a reverse-strand transcript: breakpoint at
-    genomic exon.end + 1 = transcript-5' adjacent base. Must return
-    :class:`SpliceAcceptor` with distance 1."""
-    from varcode.effects.structural import (
-        breakpoint_splice_window,
-    )
-    from varcode.effects import SpliceAcceptor
+    genomic exon.end + 1 = transcript-5' adjacent base."""
+    from varcode.effects.structural import breakpoint_splice_window
+
     brca1 = ensembl_grch38.transcript_by_id(BRCA1_ID)
     # Acceptor -1 on reverse strand = exon.end + 1.
     window = breakpoint_splice_window(brca1, 43_124_116)
     assert window is not None
-    cls, _, dist = window
-    assert cls is SpliceAcceptor
+    side, _, dist = window
+    assert side == "acceptor"
     assert dist == 1
 
 

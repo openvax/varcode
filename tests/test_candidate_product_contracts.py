@@ -56,10 +56,9 @@ def test_declared_completeness_survives_an_effect_archive(cftr, label):
     )
 
 
-@pytest.mark.parametrize("annotator", ["dna", "transcript_model"])
-def test_paired_candidate_exports_and_archive_round_trip(cftr, annotator):
+def test_paired_candidate_exports_and_archive_round_trip(cftr):
     variant = Variant("7", 117531115, "G", "A", genome=cftr.genome)
-    effect = variant.effect_on_transcript(cftr, annotator=annotator)
+    effect = variant.effect_on_transcript(cftr)
     candidate = next(c for c in effect.candidates if isinstance(c.effect, Deletion))
     assert candidate.has_enumerated_outcomes
     assert (
@@ -138,7 +137,7 @@ def test_restore_product_fields_rejects_malformed_evidence():
 
 def test_splice_outcome_builders_populate_protein_completeness(cftr):
     variant = Variant("7", 117531115, "G", "A", genome=cftr.genome)
-    effect = variant.effect_on_transcript(cftr, annotator="fast")
+    effect = variant.effect_on_transcript(cftr)
     skip = next(c for c in effect.candidates if c.effect.mutant_transcript is not None)
     assert skip.effect.mutant_transcript.protein_completeness is ProteinCompleteness.START_TO_STOP
 

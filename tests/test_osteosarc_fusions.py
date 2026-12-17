@@ -44,9 +44,10 @@ records and the paired event must still come out as fusions.
 import pytest
 from pyensembl import cached_release
 
-from varcode import StructuralVariant, FastEffectAnnotator, load_vcf
+from varcode import StructuralVariant, load_vcf
 from varcode.effects.structural import (
     build_fusion_mutant_transcript,
+    predict_structural_variant_effect,
 )
 from varcode.effects import GeneFusion, Intronic, StructuralVariantEffect
 from varcode.transforms import pair_breakends
@@ -56,7 +57,14 @@ from .data import data_path
 # Release 95 rather than the suite's usual 81: LINX's FAM193A
 # transcript (ENST00000637812) isn't in 81. CI installs both.
 ensembl_grch38 = cached_release(95)
-_ANNOTATOR = FastEffectAnnotator()
+
+
+class _StructuralAnnotator:
+    def annotate_on_transcript(self, variant, transcript):
+        return predict_structural_variant_effect(variant, transcript)
+
+
+_ANNOTATOR = _StructuralAnnotator()
 
 
 def _sum_exon_lengths(transcript, exon_numbers):

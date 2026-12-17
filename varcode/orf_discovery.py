@@ -316,10 +316,10 @@ def discover_created_orfs(effect, *, policy=None):
                 and node.reference_transcript is not None
                 and not getattr(node.variant, "is_structural", False)
             ):
-                from .transcript_model import TranscriptModelEffectAnnotator
+                from .transcript_model import predict_transcript_model_effect
 
-                realized = TranscriptModelEffectAnnotator().annotate_on_transcript(
-                    node.variant, node.reference_transcript
+                realized = predict_transcript_model_effect(
+                    (node.variant,), node.reference_transcript
                 )
                 realized_cands = getattr(realized, "realized_candidates", None) or ()
                 outcomes = tuple(

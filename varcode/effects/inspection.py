@@ -10,21 +10,19 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""Presentation-free lazy inspection and refinement delegators for :class:`~varcode.MutationEffect`."""
+"""Presentation-free lazy inspection and summary delegators for :class:`~varcode.MutationEffect`."""
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, cast
 
 if TYPE_CHECKING:
-    from ..prediction_refinement import OutcomeQueryResult, PhaseSummary
-    from ..splice_events import SpliceEventCollection
     from ..summary.models import EffectSummary, EquivalenceUnit, SummaryStyle
     from .base import MutationEffect
 
 
 class EffectInspectionMixin:
-    """Lazy inspection, summary, and refinement methods mixed onto :class:`~varcode.MutationEffect`.
+    """Lazy inspection and summary methods mixed onto :class:`~varcode.MutationEffect`.
 
     Does not import summary, text, or HTML rendering modules at class-definition time.
     """
@@ -101,56 +99,6 @@ class EffectInspectionMixin:
         from ..summary.html import render_effect_html
 
         return render_effect_html(self.summary())
-
-    @property
-    def splice_events(self) -> SpliceEventCollection:
-        """Discoverable exon-level splice sites and dual-ranked splice events."""
-        from ..splice_events import discover_splice_events
-
-        return discover_splice_events(cast("MutationEffect", self))
-
-    @property
-    def phase_summary(self) -> PhaseSummary:
-        """Structured summary of resolved, locally unphased, and open distant phase blocks."""
-        from ..prediction_refinement import summarize_phase
-
-        return summarize_phase(cast("MutationEffect", self))
-
-    def query_outcomes(
-        self,
-        *,
-        max_outcomes: int = 3,
-        max_work: int = 64,
-        equivalence: EquivalenceUnit = "effect",
-    ) -> OutcomeQueryResult:
-        """Request bounded ranked outcomes without exhaustive enumeration of distant blocks."""
-        from ..prediction_refinement import query_effect_outcomes
-
-        return query_effect_outcomes(
-            cast("MutationEffect", self),
-            max_outcomes=max_outcomes,
-            max_work=max_work,
-            equivalence=equivalence,
-        )
-
-    def refine(
-        self,
-        *,
-        phase_resolver: Any = None,
-        rna_resolver: Any = None,
-        germline: Any = None,
-        max_work: int = 64,
-    ) -> MutationEffect:
-        """Return a fresh, serializable effect refined with phased DNA or RNA evidence."""
-        from ..prediction_refinement import refine_effect
-
-        return refine_effect(
-            cast("MutationEffect", self),
-            phase_resolver=phase_resolver,
-            rna_resolver=rna_resolver,
-            germline=germline,
-            max_work=max_work,
-        )
 
 
 __all__ = ["EffectInspectionMixin"]

@@ -33,7 +33,6 @@ import pytest
 from pyensembl import cached_release
 
 from varcode import (
-    get_annotator,
     Completeness,
     EffectCollection,
     GenomeBuildMismatchError,
@@ -42,20 +41,14 @@ from varcode import (
     Unresolved,
     Variant,
     VariantCollection,
+    annotate_transcript_with_context,
     apply_germline_to_transcript,
     detect_germline_overlap,
     effect_priority,
     enumerate_phase_hypotheses,
-    load_vcf,
     partition_germline_by_phase,
-    predict_germline_aware_effect,
-)
-from varcode.annotators.registry import get_default_annotator
-from varcode.effects.effect_ordering import (
-    select_between_exonic_splice_site_and_alternate_effect,
 )
 from varcode.effects.effect_classes import (
-    ExonicSpliceSite,
     IncompleteTranscript,
     Substitution,
     ThreePrimeUTR,
@@ -129,13 +122,13 @@ class TestBackCompat:
         v = _somatic()
         ctx = GermlineContext.empty()
         without = list(v.effects(raise_on_error=False))
-        with_empty = list(v.effects(raise_on_error=False, germline=ctx, annotator="fast"))
+        with_empty = list(v.effects(raise_on_error=False, germline=ctx))
         assert [type(e).__name__ for e in without] == [
             type(e).__name__ for e in with_empty]
 
 
 # --------------------------------------------------------------------
-# Same-codon overlap, unknown phase → PhaseCandidateSet
+# Same-codon overlap, unknown phase → phasing candidates
 # --------------------------------------------------------------------
 
 
@@ -148,48 +141,33 @@ class TestSameCodonOverlap:
             [_same_codon_germline()], reference_name="GRCh38")
 
     def test_produces_phase_candidates(self):
-        ann = get_default_annotator()
-        e = predict_germline_aware_effect(
-            _somatic(), _cftr(), self._ctx(), ann)
+        e = _somatic().effect_on_transcript(_cftr(), germline=self._ctx())
         assert e.germline_phase_state == "unknown"
         assert len(e.candidates) == 2
 
-    def test_outcomes_carry_haplotype_evidence(self):
-        ann = get_default_annotator()
-        e = predict_germline_aware_effect(
-            _somatic(), _cftr(), self._ctx(), ann)
-        haps = {o.evidence.get("haplotype") for o in e.candidates}
-        # The opaque tags from the enumerator: A (all-cis), B (all-trans).
-        assert haps == {"A", "B"}
+    def test_outcomes_carry_phase_assignments(self):
+        e = _somatic().effect_on_transcript(_cftr(), germline=self._ctx())
+        states = {state for o in e.candidates for _, state in o.phase}
+        assert states == {"cis", "trans"}
 
-    def test_outcomes_carry_phase_state_unknown(self):
-        ann = get_default_annotator()
-        e = predict_germline_aware_effect(
-            _somatic(), _cftr(), self._ctx(), ann)
-        states = {o.evidence.get("phase_state") for o in e.candidates}
-        assert states == {"unknown"}
+    def test_outcomes_carry_phasing_uncertainty(self):
+        e = _somatic().effect_on_transcript(_cftr(), germline=self._ctx())
+        assert all("phasing" in o.uncertainty for o in e.candidates)
 
-    def test_outcomes_carry_germline_variants(self):
-        ann = get_default_annotator()
-        e = predict_germline_aware_effect(
-            _somatic(), _cftr(), self._ctx(), ann)
+    def test_outcomes_carry_germline_variant_in_phase(self):
+        e = _somatic().effect_on_transcript(_cftr(), germline=self._ctx())
+        germ = _same_codon_germline()
         for o in e.candidates:
-            germ = o.evidence.get("germline_variants")
-            # Cis hypothesis carries the germline variant; trans
-            # carries an empty tuple. Either way it's a tuple, not
-            # ``None`` (so consumers can iterate uniformly).
-            assert isinstance(germ, tuple)
+            assert any(v == germ for v, _ in o.phase)
 
     def test_trans_hypothesis_yields_reference_relative_effect(self):
         """The trans hypothesis (germline on the OTHER haplotype) is
         the somatic on the reference codon — should match what
         reference-relative annotation produces today."""
-        ann = get_default_annotator()
-        ref_relative = ann.annotate_on_transcript(_somatic(), _cftr())
-        e = predict_germline_aware_effect(
-            _somatic(), _cftr(), self._ctx(), ann)
+        ref_relative = _somatic().effect_on_transcript(_cftr())
+        e = _somatic().effect_on_transcript(_cftr(), germline=self._ctx())
         trans_outcome = next(
-            o for o in e.candidates if o.evidence["haplotype"] == "B")
+            o for o in e.candidates if all(s == "trans" for _, s in o.phase))
         assert (trans_outcome.effect.short_description
                 == ref_relative.short_description)
 
@@ -197,19 +175,15 @@ class TestSameCodonOverlap:
         """The cis hypothesis should produce a different effect than
         reference-relative (otherwise why bother). For the CFTR
         117531100/117531101 pair: ref is L→M, cis is S→T."""
-        ann = get_default_annotator()
-        ref_relative = ann.annotate_on_transcript(_somatic(), _cftr())
-        e = predict_germline_aware_effect(
-            _somatic(), _cftr(), self._ctx(), ann)
+        ref_relative = _somatic().effect_on_transcript(_cftr())
+        e = _somatic().effect_on_transcript(_cftr(), germline=self._ctx())
         cis_outcome = next(
-            o for o in e.candidates if o.evidence["haplotype"] == "A")
+            o for o in e.candidates if any(s == "cis" for _, s in o.phase))
         assert (cis_outcome.effect.short_description
                 != ref_relative.short_description)
 
     def test_uncertainty_axes_mark_phasing_ambiguity(self):
-        ann = get_default_annotator()
-        e = predict_germline_aware_effect(
-            _somatic(), _cftr(), self._ctx(), ann)
+        e = _somatic().effect_on_transcript(_cftr(), germline=self._ctx())
         assert "phasing" in e.uncertainty_axes
         assert e.germline_phase_state == "unknown"
 
@@ -221,12 +195,11 @@ class TestSameCodonOverlap:
 
 class TestNoOverlap:
     def test_distant_germline_yields_standard_effect(self):
-        ann = get_default_annotator()
         ctx = GermlineContext.from_variants([
             Variant(contig="7", start=DISTANT_GERMLINE_POS,
                     ref="C", alt="T", genome=ensembl_grch38),
         ], reference_name="GRCh38")
-        e = predict_germline_aware_effect(_somatic(), _cftr(), ctx, ann)
+        e = _somatic().effect_on_transcript(_cftr(), germline=ctx)
         # Single Substitution effect — patient transcript == reference transcript at this locus.
         assert isinstance(e, Substitution)
         assert e.uncertainty_axes == ()
@@ -251,26 +224,26 @@ class _StubPhaseResolver:
 
 class TestPhaseResolverCollapses:
     def test_resolver_says_cis_yields_single_hypothesis(self):
-        ann = get_default_annotator()
         ctx = GermlineContext.from_variants(
             [_same_codon_germline()], reference_name="GRCh38")
-        e = predict_germline_aware_effect(
-            _somatic(), _cftr(), ctx, ann,
+        e = _somatic().effect_on_transcript(
+            _cftr(), germline=ctx,
             phase_resolver=_StubPhaseResolver(in_cis_answer=True))
         # Single resolved hypothesis; cis-applied classification surfaces as primary effect.
-        assert not e.candidates
-        # Phase metadata still attached for downstream filtering.
-        assert getattr(e, "germline_phase_state", None) == "phased"
+        assert len(e.candidates) == 1
+        assert e.uncertainty_axes == ()
+        assert (_same_codon_germline(), "cis") in e.candidates[0].phase
+        assert e.short_description == "p.S159T"
 
     def test_resolver_says_trans_yields_single_hypothesis(self):
-        ann = get_default_annotator()
         ctx = GermlineContext.from_variants(
             [_same_codon_germline()], reference_name="GRCh38")
-        ref_relative = ann.annotate_on_transcript(_somatic(), _cftr())
-        e = predict_germline_aware_effect(
-            _somatic(), _cftr(), ctx, ann,
+        ref_relative = _somatic().effect_on_transcript(_cftr())
+        e = _somatic().effect_on_transcript(
+            _cftr(), germline=ctx,
             phase_resolver=_StubPhaseResolver(in_cis_answer=False))
         # Trans resolved → effect should match reference-relative.
+        assert len(e.candidates) == 1
         assert e.short_description == ref_relative.short_description
 
 
@@ -297,12 +270,11 @@ class TestGermlineOverlap:
         assert detect_germline_overlap(s, []) is False
 
     def test_matching_germline_is_not_a_new_somatic_allele_or_loh(self):
-        ann = get_default_annotator()
         ctx = GermlineContext.from_variants(
             [Variant(contig="7", start=SOMATIC_POS, ref=SOMATIC_REF,
                      alt=SOMATIC_ALT, genome=ensembl_grch38)],
             reference_name="GRCh38")
-        e = predict_germline_aware_effect(_somatic(), _cftr(), ctx, ann)
+        e = _somatic().effect_on_transcript(_cftr(), germline=ctx)
         from varcode import GermlineAlleleOverlap
         assert isinstance(e, GermlineAlleleOverlap)
         assert e.is_germline_overlap is True
@@ -311,13 +283,12 @@ class TestGermlineOverlap:
         assert e.modifies_protein_sequence is False
 
     def test_loh_flag_not_set_when_alt_differs(self):
-        ann = get_default_annotator()
         ctx = GermlineContext.from_variants(
             [Variant(contig="7", start=SOMATIC_POS, ref=SOMATIC_REF,
                      alt="G",  # different alt
                      genome=ensembl_grch38)],
             reference_name="GRCh38")
-        e = predict_germline_aware_effect(_somatic(), _cftr(), ctx, ann)
+        e = _somatic().effect_on_transcript(_cftr(), germline=ctx)
         assert getattr(e, "is_loh", False) is False
 
 
@@ -327,30 +298,13 @@ class TestGermlineOverlap:
 
 
 class TestSparsenessPropagation:
-    def test_sparse_context_no_overlap_flags_germline_unknown(self):
-        """When the context is SPARSE and no germline overlaps the
-        somatic's window, we don't know if the patient is ref/ref —
-        the somatic caller may not have queried the position.
-        Annotate normally but flag the effect."""
-        ann = get_default_annotator()
-        ctx = GermlineContext.from_variants(
-            [],  # no germline calls — SPARSE means absence is unknown
-            completeness=Completeness.SPARSE,
-            reference_name="GRCh38")
-        e = predict_germline_aware_effect(_somatic(), _cftr(), ctx, ann)
-        # Empty context is falsy → predict_germline_aware_effect's
-        # short-circuit hits before the SPARSE flag matters. We test
-        # the SPARSE-with-distant-germline case where the context is
-        # truthy but the window is empty.
-
     def test_sparse_with_distant_germline_flags_unknown(self):
-        ann = get_default_annotator()
         ctx = GermlineContext.from_variants(
             [Variant(contig="7", start=DISTANT_GERMLINE_POS,
                      ref="C", alt="T", genome=ensembl_grch38)],
             completeness=Completeness.SPARSE,
             reference_name="GRCh38")
-        e = predict_germline_aware_effect(_somatic(), _cftr(), ctx, ann)
+        e = _somatic().effect_on_transcript(_cftr(), germline=ctx)
         # Distant germline = no overlap = patient germline state unknown
         # at the somatic's window because SPARSE.
         assert getattr(e, "germline_unknown", False) is True
@@ -358,13 +312,12 @@ class TestSparsenessPropagation:
     def test_complete_context_no_overlap_does_not_flag(self):
         """COMPLETE: absence at this position implies ref/ref. No
         flag — there's no uncertainty."""
-        ann = get_default_annotator()
         ctx = GermlineContext.from_variants(
             [Variant(contig="7", start=DISTANT_GERMLINE_POS,
                      ref="C", alt="T", genome=ensembl_grch38)],
             completeness=Completeness.COMPLETE,
             reference_name="GRCh38")
-        e = predict_germline_aware_effect(_somatic(), _cftr(), ctx, ann)
+        e = _somatic().effect_on_transcript(_cftr(), germline=ctx)
         assert getattr(e, "germline_unknown", False) is False
 
 
@@ -613,13 +566,12 @@ class TestHypothesisLimit:
             max_phase_hypotheses=max_phase_hypotheses)
 
     def _predict(self, ctx, transcript=None, **kwargs):
-        return predict_germline_aware_effect(
-            _somatic(), transcript or _cftr(), ctx, get_default_annotator(),
-            **kwargs)
+        return annotate_transcript_with_context(
+            _somatic(), transcript or _cftr(), ctx, **kwargs)
 
     def test_under_cap_keeps_both_alternatives(self):
         e = self._predict(self._ctx())
-        assert e.germline_phase_state == "unknown"
+        assert "phasing" in e.uncertainty_axes
         assert {c.effect.short_description for c in e.candidates} == {
             "p.L159M", "p.S159T"}
 
@@ -642,8 +594,8 @@ class TestHypothesisLimit:
         assert e.mechanism == "hypothesis_limit"
 
     def test_explicit_cap_overrides_the_context(self):
-        e = self._predict(self._ctx(max_phase_hypotheses=1), max_hypotheses=2)
-        assert e.germline_phase_state == "unknown"
+        e = self._predict(self._ctx(max_phase_hypotheses=1), max_phase_hypotheses=2)
+        assert "phasing" in e.uncertainty_axes
         assert len(e.candidates) == 2
 
     def test_known_phase_under_small_cap_still_classifies(self):
@@ -651,27 +603,28 @@ class TestHypothesisLimit:
             self._ctx(max_phase_hypotheses=1),
             phase_resolver=_StubPhaseResolver(in_cis_answer=True))
         assert e.short_description == "p.S159T"
-        assert e.germline_phase_state == "phased"
+        assert e.uncertainty_axes == ()
 
     def test_phase_independent_transcript_ignores_the_cap(self):
         incomplete = ensembl_grch38.transcript_by_id("ENST00000426809")
         e = self._predict(self._ctx(max_phase_hypotheses=1), incomplete)
         assert isinstance(e, IncompleteTranscript)
 
-    def test_four_unphased_variants_exceed_default_cap(self):
-        germline = [
-            Variant(contig="7", start=pos, ref="A", alt="G",
-                    genome=ensembl_grch38)
-            for pos in (117_480_100, 117_500_100, 117_540_100, 117_600_100)]
+    def test_four_unphased_local_variants_exceed_default_cap(self):
+        tx = _cftr()
+        exon4 = tx.exons[3]
+        germline = []
+        pos = SOMATIC_POS - 21
+        while len(germline) < 4:
+            if pos != SOMATIC_POS and exon4.start + 5 < pos < exon4.end - 5:
+                ref = tx.sequence[tx.spliced_offset(pos)]
+                alt = "A" if ref != "A" else "G"
+                germline.append(Variant("7", pos, ref, alt, genome=ensembl_grch38))
+            pos += 6
         ctx = GermlineContext.from_variants(germline, reference_name="GRCh38")
-
-        def whole_transcript(variant, transcript):
-            return transcript.contig, transcript.start, transcript.end
-
-        e = self._predict(ctx, window_fn=whole_transcript)
+        e = self._predict(ctx, local_aa_flank=None)
         assert type(e) is Unresolved
         assert e.mechanism == "hypothesis_limit"
-        assert e.details["phase"].unphased == tuple(germline)
 
     def test_ranks_like_the_reference_effect(self):
         e = self._predict(self._ctx(max_phase_hypotheses=1))
@@ -688,21 +641,18 @@ class TestHypothesisLimit:
             _somatic(), ensembl_grch38.transcript_by_id("ENST00000426809"))
         assert EffectCollection([sibling, e]).top_priority_effect() is e
 
-    def test_splice_reference_is_wrapped_and_ranked_as_selected(self):
+    def test_splice_reference_is_ranked_by_reference_effect(self):
         splice_variant = Variant(
             "7", 117_531_114, "G", "T", genome=ensembl_grch38)
         germline = Variant("7", 117_531_113, "A", "G", genome=ensembl_grch38)
         ctx = dataclasses.replace(
             GermlineContext.from_variants([germline], reference_name="GRCh38"),
             max_phase_hypotheses=1)
-        e = predict_germline_aware_effect(
-            splice_variant, _cftr(), ctx, get_annotator("fast"))
+        e = annotate_transcript_with_context(splice_variant, _cftr(), ctx)
         assert type(e) is Unresolved
         assert e.mechanism == "hypothesis_limit"
-        assert isinstance(e.reference_effect, ExonicSpliceSite)
-        assert effect_priority(e) == effect_priority(
-            select_between_exonic_splice_site_and_alternate_effect(
-                e.reference_effect))
+        assert e.reference_effect is not None
+        assert effect_priority(e) == effect_priority(e.reference_effect)
 
     def test_homozygous_germline_resolves_phase(self):
         ctx = GermlineContext.from_germline_vcf(
@@ -710,7 +660,7 @@ class TestHypothesisLimit:
         assert ctx.homozygous(ctx.variants) == tuple(ctx.variants)
         e = self._predict(dataclasses.replace(ctx, max_phase_hypotheses=1))
         assert e.short_description == "p.S159T"
-        assert e.germline_phase_state == "phased"
+        assert e.uncertainty_axes == ()
 
     def test_heterozygous_germline_is_not_homozygous(self):
         ctx = GermlineContext.from_germline_vcf(
@@ -777,9 +727,9 @@ class TestEffectsKwargWiring:
         v = _somatic()
         ctx = GermlineContext.from_variants(
             [_same_codon_germline()], reference_name="GRCh38")
-        effects = list(v.effects(raise_on_error=False, germline=ctx, annotator="fast"))
+        effects = list(v.effects(raise_on_error=False, germline=ctx))
         assert any(
-            getattr(e, "germline_phase_state", None) == "unknown" and len(e.candidates) > 1
+            "phasing" in e.uncertainty_axes and len(e.candidates) > 1
             for e in effects
         )
 
@@ -787,16 +737,12 @@ class TestEffectsKwargWiring:
         somatic = VariantCollection([_somatic()])
         ctx = GermlineContext.from_variants(
             [_same_codon_germline()], reference_name="GRCh38")
-        effects = somatic.effects(germline=ctx, raise_on_error=False, annotator="fast")
+        effects = somatic.effects(germline=ctx, raise_on_error=False)
         assert any(
-            getattr(e, "germline_phase_state", None) == "unknown" and len(e.candidates) > 1
+            "phasing" in e.uncertainty_axes and len(e.candidates) > 1
             for e in effects
         )
-        # Annotator metadata still tracks the underlying annotator,
-        # not "germline" (germline is a transcript modifier, not an
-        # annotator). The collection-level annotator name is
-        # preserved.
-        assert effects.annotator is not None
+        assert effects.annotator == "dna"
 
 
 # --------------------------------------------------------------------
@@ -849,25 +795,13 @@ class TestApplyGermlineToTranscript:
 
 
 class TestComposesWithRNAEvidence:
-    """The whole point of the design is that germline + RNA + phase
-    compose. An RNA outcome with ``evidence={"haplotype": "B"}``
-    should align with the haplotype B germline-aware outcome via the
-    shared evidence dict shape."""
-
-    def test_phase_ambiguous_outcomes_carry_alignable_haplotype_keys(self):
-        """The germline-aware Outcomes carry ``haplotype`` keys with
-        opaque tags ("A", "B"); the RNA-evidence Outcomes from #259
-        use the same key. Cross-axis matching is just a dict lookup
-        — pin that the keys are present and match the EffectCandidate
-        evidence-dict convention."""
-        ann = get_default_annotator()
+    def test_phase_ambiguous_outcomes_carry_phase_and_uncertainty(self):
         ctx = GermlineContext.from_variants(
             [_same_codon_germline()], reference_name="GRCh38")
-        e = predict_germline_aware_effect(
-            _somatic(), _cftr(), ctx, ann)
+        e = _somatic().effect_on_transcript(_cftr(), germline=ctx)
         for outcome in e.candidates:
-            assert "haplotype" in outcome.evidence
-            assert "phase_state" in outcome.evidence
+            assert outcome.phase
+            assert "phasing" in outcome.uncertainty
 
 
 class TestMultiAllelicOverlappingGermlinePhasing:
@@ -1015,13 +949,11 @@ class TestSomaticGermlineCompositionConflict:
         germline = Variant("7", 117_531_100, "T", "C", genome=ensembl_grch38)
         return somatic, germline
 
-    @pytest.mark.parametrize("annotator", [None, "transcript_model"])
-    def test_known_cis_same_site_conflict_returns_unresolved(self, annotator):
+    def test_known_cis_same_site_conflict_returns_unresolved(self):
         somatic, germline = self._conflicting_snv_pair()
         tx = _cftr()
         result = somatic.effect_on_transcript(
             tx,
-            annotator=annotator,
             germline=GermlineContext.from_variants([germline]),
             phase_resolver=_StubPhaseResolver(in_cis_answer=True),
         )
@@ -1039,8 +971,7 @@ class TestSomaticGermlineCompositionConflict:
         assert result.short_description == "unresolved-germline-composition"
         assert "[unresolved]" in result.format_summary()
 
-    @pytest.mark.parametrize("annotator", [None, "transcript_model"])
-    def test_homozygous_germline_same_site_conflict_returns_unresolved(self, annotator, tmp_path):
+    def test_homozygous_germline_same_site_conflict_returns_unresolved(self, tmp_path):
         somatic, germline = self._conflicting_snv_pair()
         tx = _cftr()
         vcf_path = tmp_path / "hom_conflict.vcf"
@@ -1051,7 +982,7 @@ class TestSomaticGermlineCompositionConflict:
             "7\t117531100\t.\tT\tC\t.\tPASS\t.\tGT\t1/1\n"
         )
         ctx = GermlineContext.from_germline_vcf(str(vcf_path), genome=ensembl_grch38)
-        result = somatic.effect_on_transcript(tx, annotator=annotator, germline=ctx)
+        result = somatic.effect_on_transcript(tx, germline=ctx)
         assert isinstance(result, Unresolved)
         assert result.mechanism == "germline_composition"
         assert result.modifies_protein_sequence is None
@@ -1061,13 +992,11 @@ class TestSomaticGermlineCompositionConflict:
         assert isinstance(result.reference_effect, Substitution)
         assert result.reference_effect.short_description == "p.L159M"
 
-    @pytest.mark.parametrize("annotator", [None, "transcript_model"])
-    def test_known_trans_same_site_conflict_returns_resolved_substitution(self, annotator):
+    def test_known_trans_same_site_conflict_returns_resolved_substitution(self):
         somatic, germline = self._conflicting_snv_pair()
         tx = _cftr()
         result = somatic.effect_on_transcript(
             tx,
-            annotator=annotator,
             germline=GermlineContext.from_variants([germline]),
             phase_resolver=_StubPhaseResolver(in_cis_answer=False),
         )
@@ -1077,14 +1006,10 @@ class TestSomaticGermlineCompositionConflict:
         assert result.germline_phase_state == "phased"
         assert result.germline_variants_in_window == (germline,)
 
-    @pytest.mark.parametrize("annotator", [None, "transcript_model"])
-    def test_unknown_phase_same_site_conflict_keeps_unresolved_cis_and_resolved_trans(
-        self, annotator
-    ):
+    def test_unknown_phase_same_site_conflict_keeps_unresolved_cis_and_resolved_trans(self):
         somatic, germline = self._conflicting_snv_pair()
         tx = _cftr()
         effects = somatic.effects(
-            annotator=annotator,
             germline=GermlineContext.from_variants([germline]),
             transcript_filter=lambda t: t.id == tx.id,
             raise_on_error=True,
@@ -1135,12 +1060,10 @@ class TestSomaticGermlineCompositionConflict:
             assert r_cis.effect.reference_effect.short_description == "p.L159M"
             assert r_trans.effect.short_description == "p.L159M"
 
-    @pytest.mark.parametrize("annotator", [None, "transcript_model"])
-    def test_known_cis_conflict_survives_json_and_pickle_roundtrip(self, annotator):
+    def test_known_cis_conflict_survives_json_and_pickle_roundtrip(self):
         somatic, germline = self._conflicting_snv_pair()
         tx = _cftr()
         effects = somatic.effects(
-            annotator=annotator,
             germline=GermlineContext.from_variants([germline]),
             phase_resolver=_StubPhaseResolver(in_cis_answer=True),
             transcript_filter=lambda t: t.id == tx.id,
@@ -1160,7 +1083,6 @@ class TestSomaticGermlineCompositionConflict:
             assert r.modifies_protein_sequence is None
             assert r.mutant_protein_sequence is None
 
-    @pytest.mark.parametrize("annotator", [None, "transcript_model"])
     @pytest.mark.parametrize(
         "case,somatic_args,germline_args",
         [
@@ -1185,14 +1107,13 @@ class TestSomaticGermlineCompositionConflict:
         ],
     )
     def test_overlapping_indel_conflicts_return_unresolved_in_cis(
-        self, annotator, case, somatic_args, germline_args
+        self, case, somatic_args, germline_args
     ):
         tx = _cftr()
         somatic = Variant(*somatic_args, genome=ensembl_grch38)
         germline = Variant(*germline_args, genome=ensembl_grch38)
         cis_result = somatic.effect_on_transcript(
             tx,
-            annotator=annotator,
             germline=GermlineContext.from_variants([germline]),
             phase_resolver=_StubPhaseResolver(in_cis_answer=True),
         )
@@ -1207,7 +1128,6 @@ class TestSomaticGermlineCompositionConflict:
 
         trans_result = somatic.effect_on_transcript(
             tx,
-            annotator=annotator,
             germline=GermlineContext.from_variants([germline]),
             phase_resolver=_StubPhaseResolver(in_cis_answer=False),
         )
@@ -1215,7 +1135,6 @@ class TestSomaticGermlineCompositionConflict:
 
         unknown_result = somatic.effect_on_transcript(
             tx,
-            annotator=annotator,
             germline=GermlineContext.from_variants([germline]),
         )
         assert unknown_result.germline_phase_state == "unknown"
@@ -1226,15 +1145,13 @@ class TestSomaticGermlineCompositionConflict:
         )
         assert any(not isinstance(c.effect, Unresolved) for c in unknown_result.candidates)
 
-    @pytest.mark.parametrize("annotator", [None, "transcript_model"])
-    def test_reverse_strand_same_site_conflict_returns_unresolved(self, annotator):
+    def test_reverse_strand_same_site_conflict_returns_unresolved(self):
         brca1 = ensembl_grch38.transcript_by_id("ENST00000357654")
         pos = sorted(brca1.start_codon_positions, reverse=True)[0]
         somatic = Variant("17", pos, "T", "A", genome=ensembl_grch38)
         germline = Variant("17", pos, "T", "G", genome=ensembl_grch38)
         result = somatic.effect_on_transcript(
             brca1,
-            annotator=annotator,
             germline=GermlineContext.from_variants([germline]),
             phase_resolver=_StubPhaseResolver(in_cis_answer=True),
         )
@@ -1244,8 +1161,7 @@ class TestSomaticGermlineCompositionConflict:
         assert result.germline_variants_in_window == (germline,)
         assert result.reference_effect is not None
 
-    @pytest.mark.parametrize("annotator", [None, "transcript_model"])
-    def test_genuine_reference_mismatch_still_raises(self, annotator):
+    def test_genuine_reference_mismatch_still_raises(self):
         from varcode import ReferenceMismatchError
 
         tx = _cftr()
@@ -1255,7 +1171,6 @@ class TestSomaticGermlineCompositionConflict:
         with pytest.raises(ReferenceMismatchError):
             bad_somatic.effect_on_transcript(
                 tx,
-                annotator=annotator,
                 germline=GermlineContext.from_variants([other_germline]),
                 phase_resolver=_StubPhaseResolver(in_cis_answer=True),
             )
@@ -1265,7 +1180,6 @@ class TestSomaticGermlineCompositionConflict:
         with pytest.raises(ReferenceMismatchError):
             bad_somatic.effect_on_transcript(
                 tx,
-                annotator=annotator,
                 germline=GermlineContext.from_variants([same_pos_germline]),
                 phase_resolver=_StubPhaseResolver(in_cis_answer=True),
             )

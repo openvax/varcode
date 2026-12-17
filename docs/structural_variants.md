@@ -85,7 +85,8 @@ SV effects report `modifies_protein_sequence` and `modifies_coding_sequence` as
 still encode the same protein. Comparisons use the transcript being annotated;
 for a fusion, the 5′ partner supplies the initiation site.
 
-For `MultiOutcomeEffect` wrappers, these flags cover the whole candidate set.
+For structural effects with multiple candidates (such as
+`StructuralVariantEffect`), these flags cover the whole candidate set.
 For ordinary classified effects, they describe that particular comparison.
 The collection filter always considers all alternatives: any changed candidate
 wins, followed by unknown, followed by unchanged. It retains the original

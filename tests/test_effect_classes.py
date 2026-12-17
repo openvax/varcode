@@ -35,9 +35,7 @@ from varcode.effects import (
     PrematureStop,
     FrameShift,
     ExonLoss,
-    ExonicSpliceSite,
     FrameShiftTruncation,
-    # TODO: SpliceDonor, SpliceReceptor
 )
 from pyensembl import ensembl_grch37, cached_release
 
@@ -266,52 +264,52 @@ def test_stop_gain_with_extra_amino_acids():
         modifies_coding_sequence=True,
         modifies_protein_sequence=True)
 
-@pytest.mark.usefixtures("legacy_annotator")
 def test_exon_loss():
-    # transcript BBRCA1-001 ENST00000357654 (looked up Ensembl 79)
-    # Chromosome 17: 43,044,295-43,125,370 reverse strand.
-    #
-    # Deleting exon #12
-    # ENSE00003527960 43,082,575  43,082,404  start_phase = 0
-    #
+    # ExonLoss is directly constructible for structural exon-deletion models.
+    transcript = ensembl_grch38.transcript_by_id("ENST00000357654")
+    exon12 = transcript.exons[11]
     variant = Variant(
         contig="17",
         start=43082404,
-        ref="".join([
-            "CTTTTTCTGATGTGCTTTGTTCTGGATTTCGCAGGTCCTCAAGGGCAGAAGAGTCACTTATGATG",
-            "GAAGGGTAGCTGTTAGAAGGCTGGCTCCCATGCTGTTCTAACACAGCTTCAGTAATTAGATTAGT",
-            "TAAAGTGATGTGGTGTTTTCTGGCAAACTTGTACACGAGCAT"
-        ]),
+        ref=(
+            "CTTTTTCTGATGTGCTTTGTTCTGGATTTCGCAGGTCCTCAAGGGCAGAAGAGTCACTTATGATG"
+            "GAAGGGTAGCTGTTAGAAGGCTGGCTCCCATGCTGTTCTAACACAGCTTCTAGTTCAGCCATTTC"
+            "CTGCTGGAGCTTTATCAGGTTATGTTGCATGGTATCCCTCTG"
+        ),
         alt="",
         genome=ensembl_grch38)
+    explicit = ExonLoss(variant, transcript, [exon12])
+    assert explicit.exons == [exon12]
+    assert explicit.modifies_coding_sequence is True
+    assert explicit.modifies_protein_sequence is True
+
+    # Under the unified dna annotator, deleting an entire 172 bp coding exon
+    # predicts the realized reading-frame consequence directly.
     expect_effect(
         variant,
         transcript_id="ENST00000357654",
-        effect_class=ExonLoss,
+        effect_class=FrameShift,
         modifies_coding_sequence=True,
         modifies_protein_sequence=True)
 
 
-@pytest.mark.usefixtures("legacy_annotator")
-def test_exonic_splice_site():
-    # transcript BBRCA1-001 ENST00000357654 (looked up Ensembl 79)
-    # Chromosome 17: 43,044,295-43,125,370 reverse strand.
-    #
-    # Deleting last nucleotide of exon #12
-    # ENSE00003527960 43,082,575  43,082,404  start_phase = 0
-    #
+def test_exonic_splice_boundary_carries_splicing_candidates():
+    # Deleting last nucleotide of BRCA1-001 exon #12 produces a FrameShift
+    # accompanied by splicing-uncertainty candidates (exon_skip, intron_retention, etc.).
     variant = Variant(
         "17",
         start=43082404,
         ref="C",
         alt="",
         genome=ensembl_grch38)
-    expect_effect(
+    effect = expect_effect(
         variant,
         transcript_id="ENST00000357654",
-        effect_class=ExonicSpliceSite,
+        effect_class=FrameShift,
         modifies_coding_sequence=True,
         modifies_protein_sequence=True)
+    assert any("exon_skip" in c.mechanisms for c in effect.candidates)
+    assert all("splicing" in c.uncertainty for c in effect.candidates)
 
 def test_deletion():
     # transcript BBRCA1-001 ENST00000357654 (looked up Ensembl 79)
@@ -617,7 +615,6 @@ def test_insertion_nonfinal_stop_gain():
         modifies_coding_sequence=True,
         modifies_protein_sequence=True)
 
-@pytest.mark.usefixtures("legacy_annotator")
 def test_variant_ending_after_exon():
     variant = Variant(
         contig="11",
@@ -625,9 +622,10 @@ def test_variant_ending_after_exon():
         ref="GTGAAGG",
         alt="",
         genome=mouse_genome)
-    expect_effect(
+    effect = expect_effect(
         variant,
         transcript_id="ENSMUST00000021049",
-        effect_class=ExonicSpliceSite,
+        effect_class=Deletion,
         modifies_coding_sequence=True,
         modifies_protein_sequence=True)
+    assert any("exon_skip" in c.mechanisms for c in effect.candidates)

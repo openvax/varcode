@@ -11,22 +11,16 @@
 # limitations under the License.
 
 from varcode import Variant
-from varcode.effects import ExonicSpliceSite, PrematureStop, effect_priority
-
-import pytest
-
-# Legacy annotator contract; the default composition path has separate regression tests.
-pytestmark = pytest.mark.usefixtures("legacy_annotator")
+from varcode.effects import PrematureStop, effect_priority
 
 
 def test_STAT1_stop_gain_at_exon_boundary():
     # Preserve the stop-gain ranking while retaining splice alternatives.
     stat1_variant = Variant("2", "191872291", "G", "A", "GRCh37")
     effects = stat1_variant.effects()
-    print(effects)
-    assert any(isinstance(e, ExonicSpliceSite) for e in effects)
     top_effect = effects.top_priority_effect()
-    print(top_effect)
-    assert isinstance(top_effect, ExonicSpliceSite)
-    assert isinstance(top_effect.effect_if_splicing_unchanged, PrematureStop)
-    assert effect_priority(top_effect) == effect_priority(top_effect.effect_if_splicing_unchanged)
+    assert isinstance(top_effect, PrematureStop)
+    assert any("exon_skip" in c.mechanisms for c in top_effect.candidates)
+    assert effect_priority(top_effect) == effect_priority(
+        PrematureStop(stat1_variant, top_effect.transcript, 0, "Q", "")
+    )

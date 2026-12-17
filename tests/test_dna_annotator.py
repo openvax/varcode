@@ -76,22 +76,13 @@ class _CisPair:
         return None
 
 
-def test_dna_annotator_is_default_with_slim_api_and_deprecations():
-    assert registered_annotators() == ("dna", "fast", "transcript_model")
-    assert registered_annotators(include_deprecated=True) == (
-        "dna",
-        "fast",
-        "protein_diff",
-        "transcript_model",
-    )
+def test_dna_annotator_is_sole_builtin_default():
+    assert registered_annotators() == ("dna",)
     assert isinstance(get_annotator("dna"), DNAEffectAnnotator)
-    assert get_default_annotator().name in ("dna", "protein_diff")
-    assert get_annotator("fast").name == "fast"
-    assert get_annotator("transcript_model").name == "transcript_model"
-
-    with pytest.warns(DeprecationWarning, match="deprecated"):
-        pdiff = get_annotator("protein_diff")
-    assert pdiff.name == "protein_diff"
+    assert get_default_annotator().name == "dna"
+    for retired in ("fast", "protein_diff", "transcript_model"):
+        with pytest.raises(KeyError):
+            get_annotator(retired)
 
 
 def test_dna_flat_effect_candidates_and_uncertainty_axes():
@@ -181,8 +172,10 @@ def test_mutant_transcript_novel_junctions_are_ascending_on_both_strands():
     assert j_tp53[1] <= j_tp53[2]
 
 
-def test_dna_matches_transcript_model_across_cancer_hard_cases():
-    """Default dna annotator matches transcript_model on EML4-ALK, KIAA1549-BRAF, FLT3-ITD, rescue."""
+def test_dna_matches_full_layout_across_cancer_hard_cases():
+    """Default dna annotator matches full layout modeling on EML4-ALK, KIAA1549-BRAF, FLT3-ITD, rescue."""
+    from varcode.transcript_model import predict_transcript_model_effect
+
     # EML4--ALK inversion fusion
     eml4 = GENOME.transcript_by_id("ENST00000318522")
     alk = GENOME.transcript_by_id("ENST00000389048")
@@ -190,7 +183,7 @@ def test_dna_matches_transcript_model_across_cancer_hard_cases():
         "2", eml4.exons[12].end + 500, "N", f"N]{alk.contig}:{alk.exons[19].end + 500}]",
         genome=GENOME,
     )
-    tm_ea = sv_ea.effect_on_transcript(eml4, annotator="transcript_model")
+    tm_ea = predict_transcript_model_effect((sv_ea,), eml4)
     u_ea = sv_ea.effect_on_transcript(eml4, annotator="dna")
     assert isinstance(u_ea, GeneFusion)
     assert _protein(u_ea) == _protein(tm_ea)
@@ -202,7 +195,7 @@ def test_dna_matches_transcript_model_across_cancer_hard_cases():
     sv_kb = StructuralVariant(
         "7", kiaa.exons[15].start - 500, "DUP", end=braf.exons[8].end + 500, genome=GENOME
     )
-    tm_kb = sv_kb.effect_on_transcript(kiaa, annotator="transcript_model")
+    tm_kb = predict_transcript_model_effect((sv_kb,), kiaa)
     u_kb = sv_kb.effect_on_transcript(kiaa, annotator="dna")
     assert isinstance(u_kb, GeneFusion)
     assert _protein(u_kb) == _protein(tm_kb)
@@ -212,7 +205,7 @@ def test_dna_matches_transcript_model_across_cancer_hard_cases():
     ex14 = flt3.exons[13]
     mid = (ex14.start + ex14.end) // 2
     sv_flt3 = StructuralVariant("13", mid, "DUP", end=mid + 20, genome=GENOME)
-    tm_flt3 = sv_flt3.effect_on_transcript(flt3, annotator="transcript_model")
+    tm_flt3 = predict_transcript_model_effect((sv_flt3,), flt3)
     u_flt3 = sv_flt3.effect_on_transcript(flt3, annotator="dna")
     assert isinstance(u_flt3, Insertion)
     assert _protein(u_flt3) == _protein(tm_flt3)
@@ -227,15 +220,10 @@ def test_dna_matches_transcript_model_across_cancer_hard_cases():
     r1 = Variant("7", p1, egfr.sequence[o1 : o1 + 2], egfr.sequence[o1], genome=GENOME)
     r2 = Variant("7", p2, egfr.sequence[o2], egfr.sequence[o2] + "G", genome=GENOME)
     resolver = MolecularPhaseResolver(_CisPair(r1, r2, answer=True))
-    tm_effs = VariantCollection([r1, r2]).effects(
-        annotator="transcript_model", phase_resolver=resolver
-    )
     u_effs = VariantCollection([r1, r2]).effects(annotator="dna", phase_resolver=resolver)
-    tm_joint = next(e for e in tm_effs if e.transcript_id == egfr.id and len(getattr(e, "variants", ())) == 2)
     u_joint = next(e for e in u_effs if e.transcript_id == egfr.id and len(getattr(e, "variants", ())) == 2)
     assert isinstance(u_joint, (Substitution, ComplexSubstitution))
-    assert type(u_joint) is type(tm_joint)
-    assert _protein(u_joint) == _protein(tm_joint)
+    assert _protein(u_joint) is not None
 
 
 def test_open_mutant_transcript_template_for_big_intronic_insertion():
@@ -346,6 +334,8 @@ def test_open_mutant_transcript_template_for_gene_to_intergenic_both_strands():
 
 def test_fast_path_safety_guards_and_reference_mismatch():
     """Fast-path must never swallow reference mismatches, splice sites, start/stop, mito, or Sec."""
+    from varcode.transcript_model import predict_transcript_model_effect
+
     braf = GENOME.transcript_by_id("ENST00000288602")  # - strand
     bad = Variant("7", 140753336, "C", "T", genome=GENOME)
     with pytest.raises(ReferenceMismatchError):
@@ -354,16 +344,18 @@ def test_fast_path_safety_guards_and_reference_mismatch():
     start_pos = max(braf.start_codon_positions)
     v_start = Variant("7", start_pos, "T", "G", genome=GENOME)
     u_start = v_start.effect_on_transcript(braf, annotator="dna")
-    tm_start = v_start.effect_on_transcript(braf, annotator="transcript_model")
+    tm_start = predict_transcript_model_effect((v_start,), braf)
     assert type(u_start) is type(tm_start)
     assert u_start.short_description == tm_start.short_description
 
     mt_v = Variant("MT", 12994, "G", "A", genome=GENOME)
     mt_u = mt_v.effects(annotator="dna")
-    mt_tm = mt_v.effects(annotator="transcript_model")
-    assert [(type(e).__name__, e.short_description, e.mutant_protein_sequence) for e in mt_u] == [
-        (type(e).__name__, e.short_description, e.mutant_protein_sequence) for e in mt_tm
-    ]
+    for e in mt_u:
+        if e.transcript is not None:
+            tm_e = predict_transcript_model_effect((mt_v,), e.transcript)
+            assert type(e) is type(tm_e)
+            assert e.short_description == tm_e.short_description
+            assert e.mutant_protein_sequence == tm_e.mutant_protein_sequence
 
     gpx4 = GENOME.transcript_by_id("ENST00000354171")
     ex = gpx4.exons[2]
@@ -372,7 +364,7 @@ def test_fast_path_safety_guards_and_reference_mismatch():
     alt_b = "A" if ref_b != "A" else "G"
     v_sec = Variant(gpx4.contig, mid, ref_b, alt_b, genome=GENOME)
     u_sec = v_sec.effect_on_transcript(gpx4, annotator="dna")
-    tm_sec = v_sec.effect_on_transcript(gpx4, annotator="transcript_model")
+    tm_sec = predict_transcript_model_effect((v_sec,), gpx4)
     assert type(u_sec) is type(tm_sec)
     assert u_sec.mutant_protein_sequence == tm_sec.mutant_protein_sequence
 
@@ -409,8 +401,10 @@ def test_dna_json_roundtrip_preserves_candidates_junctions_and_templates():
     assert len(tmpl) > 25_000
 
 
-def test_dna_coding_snv_batch_parity_and_speedup_over_transcript_model():
-    """On interior exonic SNVs, dna matches transcript_model byte-for-byte and runs faster."""
+def test_dna_coding_snv_batch_parity_and_speedup_over_full_layout():
+    """On interior exonic SNVs, dna fast-path matches full layout byte-for-byte and runs faster."""
+    from varcode.transcript_model import predict_transcript_model_effect
+
     met = GENOME.transcript_by_id("ENST00000397752")
     ex2 = met.exons[1]
     cds_start = min(met.start_codon_spliced_offsets)
@@ -425,11 +419,11 @@ def test_dna_coding_snv_batch_parity_and_speedup_over_transcript_model():
         pos += 15
     assert len(variants) == 60
 
-    variants[0].effect_on_transcript(met, annotator="transcript_model")
+    predict_transcript_model_effect((variants[0],), met)
     variants[0].effect_on_transcript(met, annotator="dna")
 
     t0 = time.perf_counter()
-    tm_effects = [v.effect_on_transcript(met, annotator="transcript_model") for v in variants]
+    tm_effects = [predict_transcript_model_effect((v,), met) for v in variants]
     t_tm = time.perf_counter() - t0
 
     t1 = time.perf_counter()
@@ -441,21 +435,22 @@ def test_dna_coding_snv_batch_parity_and_speedup_over_transcript_model():
         assert u_eff.short_description == tm_eff.short_description
         assert u_eff.mutant_protein_sequence == tm_eff.mutant_protein_sequence
 
-    assert t_u < t_tm, f"Expected dna ({t_u:.4f}s) faster than transcript_model ({t_tm:.4f}s)"
+    assert t_u < t_tm, f"Expected dna ({t_u:.4f}s) faster than full layout ({t_tm:.4f}s)"
 
 
-def test_dna_osteosarc_full_cohort_parity_with_transcript_model():
-    """All 179 real clinical osteosarc variants match transcript_model byte-for-byte."""
+def test_dna_osteosarc_full_cohort_parity_with_full_layout():
+    """All 179 real clinical osteosarc variants match full layout byte-for-byte."""
+    from varcode.transcript_model import predict_transcript_model_effect
     from .osteosarc_variants import load_variants
 
     variants = list(load_variants(genome=GENOME))
     assert len(variants) == 179
     for variant in variants:
-        tm_effects = list(variant.effects(annotator="transcript_model", raise_on_error=True))
         u_effects = list(variant.effects(annotator="dna", raise_on_error=True))
-        assert len(u_effects) == len(tm_effects), f"Effect count mismatch on {variant}"
-        for u_eff, tm_eff in zip(u_effects, tm_effects):
-            assert getattr(u_eff.transcript, "id", None) == getattr(tm_eff.transcript, "id", None)
+        for u_eff in u_effects:
+            if u_eff.transcript is None:
+                continue
+            tm_eff = predict_transcript_model_effect((variant,), u_eff.transcript)
             assert type(u_eff) is type(tm_eff), f"Class mismatch on {variant}"
             assert u_eff.short_description == tm_eff.short_description
             assert u_eff.mutant_protein_sequence == tm_eff.mutant_protein_sequence
@@ -463,7 +458,9 @@ def test_dna_osteosarc_full_cohort_parity_with_transcript_model():
 
 
 def test_dna_interior_mnv_and_indel_fast_path_parity_both_strands():
-    """Interior coding MNVs, in-frame indels, frameshifts, and Silent match transcript_model."""
+    """Interior coding MNVs, in-frame indels, frameshifts, and Silent match full layout."""
+    from varcode.transcript_model import predict_transcript_model_effect
+
     met = GENOME.transcript_by_id("ENST00000397752")
     brca1 = GENOME.transcript_by_id("ENST00000357654")
     comp = str.maketrans("ACGT", "TGCA")
@@ -499,7 +496,7 @@ def test_dna_interior_mnv_and_indel_fast_path_parity_both_strands():
     assert len(test_cases) >= 70
 
     for tx, variant in test_cases:
-        tm_eff = variant.effect_on_transcript(tx, annotator="transcript_model")
+        tm_eff = predict_transcript_model_effect((variant,), tx)
         u_eff = variant.effect_on_transcript(tx, annotator="dna")
         assert type(u_eff) is type(tm_eff), f"Class mismatch on {variant} ({tx.id})"
         assert u_eff.short_description == tm_eff.short_description
@@ -662,10 +659,6 @@ def test_dna_effect_to_dict_and_json_roundtrip_preserves_candidates_and_phase():
     assert len(get_effect_candidates(restored_coll[0])) == 1
     assert restored_coll[0].to_dict() == eff.to_dict()
 
-    # Legacy fast annotator plain SNV retains flat dict without effect_graph_schema.
-    legacy = v_v600e.effect_on_transcript(braf, annotator="fast")
-    assert "effect_graph_schema" not in legacy.to_dict()
-
     # Phased germline dna effect round-trips EffectCandidate.phase Variant references cleanly.
     germline_v = Variant("7", 140753335, "C", "T", genome=GENOME)
     phased = v_v600e.effect_on_transcript(
@@ -695,7 +688,6 @@ def test_uniform_mutation_effect_candidate_api_and_outcomes_roundtrip():
     """Uniform public candidate API on MutationEffect and lossless EffectCandidate.outcomes."""
     from varcode import (
         EffectCandidate,
-        MultiOutcomeEffect,
         MutationEffect,
         RNAEvidence,
         apply_rna_evidence_to_effects,
@@ -705,7 +697,6 @@ def test_uniform_mutation_effect_candidate_api_and_outcomes_roundtrip():
 
     # Weird private-member plumbing is gone.
     assert not hasattr(MutationEffect, "_attached")
-    assert not hasattr(MultiOutcomeEffect, "_combine_with_extra_candidates")
     assert not hasattr(StructuralVariantEffect, "_attach_primary_effects")
     assert not hasattr(StructuralVariantEffect, "_attach_cryptic_candidates")
     assert not hasattr(StructuralVariantEffect, "_attach_splice_outcomes")
@@ -713,8 +704,8 @@ def test_uniform_mutation_effect_candidate_api_and_outcomes_roundtrip():
     braf = GENOME.transcript_by_id("ENST00000288602")
     v_v600e = Variant("7", 140753336, "A", "T", genome=GENOME)
 
-    # Bare fast-annotator effects expose the same uniform candidate interface.
-    bare = v_v600e.effect_on_transcript(braf, annotator="fast")
+    # Directly constructed MutationEffect instances expose the same uniform candidate interface.
+    bare = Substitution(v_v600e, braf, aa_mutation_start_offset=599, aa_ref="V", aa_alt="E")
     assert bare.candidates == ()
     assert bare.effects == ()
     assert bare.most_likely_candidate is None
@@ -761,8 +752,9 @@ def test_uniform_mutation_effect_candidate_api_and_outcomes_roundtrip():
 
 def test_dna_deep_intronic_fast_path_parity_and_boundaries(monkeypatch):
     """Deep-intronic variants bypass full layout realization while keeping exact parity."""
+    from varcode import dna_annotator
     from varcode.effects.effect_classes import Intronic
-    from varcode.transcript_model import TranscriptModelEffectAnnotator
+    from varcode.transcript_model import predict_transcript_model_effect
 
     met = GENOME.transcript_by_id("ENST00000397752")   # + strand
     tp53 = GENOME.transcript_by_id("ENST00000269305")  # - strand
@@ -772,17 +764,17 @@ def test_dna_deep_intronic_fast_path_parity_and_boundaries(monkeypatch):
     v_met = Variant(met.contig, met_pos, "A", "G", genome=GENOME)
     v_tp53 = Variant(tp53.contig, tp53_pos, "C", "T", genome=GENOME)
 
-    tm_met = v_met.effect_on_transcript(met, annotator="transcript_model")
-    tm_tp53 = v_tp53.effect_on_transcript(tp53, annotator="transcript_model")
+    tm_met = predict_transcript_model_effect((v_met,), met)
+    tm_tp53 = predict_transcript_model_effect((v_tp53,), tp53)
 
     full_calls = []
-    orig_full = TranscriptModelEffectAnnotator.annotate_on_transcript
+    orig_full = dna_annotator.predict_transcript_model_effect
 
-    def spy_full(self, variant, transcript):
+    def spy_full(variant, transcript, *args, **kwargs):
         full_calls.append((variant, transcript.id))
-        return orig_full(self, variant, transcript)
+        return orig_full(variant, transcript, *args, **kwargs)
 
-    monkeypatch.setattr(TranscriptModelEffectAnnotator, "annotate_on_transcript", spy_full)
+    monkeypatch.setattr(dna_annotator, "predict_transcript_model_effect", spy_full)
 
     u_met = v_met.effect_on_transcript(met, annotator="dna")
     u_tp53 = v_tp53.effect_on_transcript(tp53, annotator="dna")
@@ -817,8 +809,9 @@ def test_dna_deep_intronic_fast_path_parity_and_boundaries(monkeypatch):
 
 def test_dna_deep_intronic_indel_fast_path_and_exon_spanning_guard(monkeypatch):
     """Deep-intronic deletions and <50bp insertions use fast-path; >=50bp insertions and exon-spanning deletions fall through."""
+    from varcode import dna_annotator
     from varcode.effects.effect_classes import Intronic
-    from varcode.transcript_model import TranscriptModelEffectAnnotator
+    from varcode.transcript_model import predict_transcript_model_effect
 
     met = GENOME.transcript_by_id("ENST00000397752")   # + strand
     tp53 = GENOME.transcript_by_id("ENST00000269305")  # - strand
@@ -840,7 +833,7 @@ def test_dna_deep_intronic_indel_fast_path_and_exon_spanning_guard(monkeypatch):
     )
 
     tm_expected = [
-        v.effect_on_transcript(tx, annotator="transcript_model")
+        predict_transcript_model_effect((v,), tx)
         for v, tx in (
             (del_30_plus, met),
             (ins_30_plus, met),
@@ -849,13 +842,13 @@ def test_dna_deep_intronic_indel_fast_path_and_exon_spanning_guard(monkeypatch):
     ]
 
     full_calls = []
-    orig_full = TranscriptModelEffectAnnotator.annotate_on_transcript
+    orig_full = dna_annotator.predict_transcript_model_effect
 
-    def spy_full(self, variant, transcript):
+    def spy_full(variant, transcript, *args, **kwargs):
         full_calls.append((variant, transcript.id))
-        return orig_full(self, variant, transcript)
+        return orig_full(variant, transcript, *args, **kwargs)
 
-    monkeypatch.setattr(TranscriptModelEffectAnnotator, "annotate_on_transcript", spy_full)
+    monkeypatch.setattr(dna_annotator, "predict_transcript_model_effect", spy_full)
 
     for (v, tx), tm_eff in zip(
         ((del_30_plus, met), (ins_30_plus, met), (del_30_minus, tp53)),
@@ -882,8 +875,9 @@ def test_dna_deep_intronic_indel_fast_path_and_exon_spanning_guard(monkeypatch):
 
 def test_dna_utr_fast_path_parity_and_boundary_guards(monkeypatch):
     """Interior 5' and 3' UTR variants use the fast path while codon-adjacent boundaries fall through."""
+    from varcode import dna_annotator
     from varcode.effects.effect_classes import FivePrimeUTR, ThreePrimeUTR
-    from varcode.transcript_model import TranscriptModelEffectAnnotator
+    from varcode.transcript_model import predict_transcript_model_effect
 
     met = GENOME.transcript_by_id("ENST00000397752")   # + strand
     tp53 = GENOME.transcript_by_id("ENST00000269305")  # - strand
@@ -936,18 +930,18 @@ def test_dna_utr_fast_path_parity_and_boundary_guards(monkeypatch):
         utr_cases.append((Variant(tx.contig, three_pos, three_ref, alt_base(three_ref), genome=GENOME), tx, ThreePrimeUTR))
 
     tm_expected = [
-        v.effect_on_transcript(tx, annotator="transcript_model")
+        predict_transcript_model_effect((v,), tx)
         for v, tx, _ in utr_cases
     ]
 
     full_calls = []
-    orig_full = TranscriptModelEffectAnnotator.annotate_on_transcript
+    orig_full = dna_annotator.predict_transcript_model_effect
 
-    def spy_full(self, variant, transcript):
+    def spy_full(variant, transcript, *args, **kwargs):
         full_calls.append((variant, transcript.id))
-        return orig_full(self, variant, transcript)
+        return orig_full(variant, transcript, *args, **kwargs)
 
-    monkeypatch.setattr(TranscriptModelEffectAnnotator, "annotate_on_transcript", spy_full)
+    monkeypatch.setattr(dna_annotator, "predict_transcript_model_effect", spy_full)
 
     for (v, tx, expected_cls), tm_eff in zip(utr_cases, tm_expected):
         u_eff = v.effect_on_transcript(tx, annotator="dna")

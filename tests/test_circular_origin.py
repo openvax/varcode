@@ -37,7 +37,7 @@ CODONS = {
     for j, b in enumerate(BASES)
     for k, c in enumerate(BASES)}
 SENSE_CODONS = sorted(codon for codon, aa in CODONS.items() if aa != "*")
-ANNOTATORS = ["transcript_model", "fast"]
+ANNOTATORS = ["dna"]
 
 LENGTH = 400
 # Forward strand, transcript order: exon 1 and exon 2 are spliced across
@@ -340,7 +340,7 @@ def test_germline_between_the_ends_is_outside_the_layout(circle):
     alt = "ACGT".replace(ref, "")[0]
     classes, description = expected_snv(circle, position, alt)
     effect = on_transcript(Variant("C", position, ref, alt, circle.genome),
-                           "transcript_model", germline=context)
+                           "dna", germline=context)
     assert type(effect).__name__ in classes, effect
 
 
@@ -395,7 +395,7 @@ def test_fusion_from_the_circle(circle):
     # reverse complement of the partner's right side.
     alt = "N[D:27[" if circle.strand == "+" else "[D:27[N"
     record = StructuralVariant("C", position, "BND", alt=alt, genome=circle.genome)
-    effects = record.effects(annotator="fast")
+    effects = record.effects()
     fusions = [e for e in effects
                if type(e).__name__ == "GeneFusion" and e.transcript.id == "T"]
     assert fusions, list(effects)
@@ -408,7 +408,7 @@ def test_breakend_between_the_ends_finds_no_partner_on_the_circle(circle):
         "D", 30, "BND", alt="N[C:%d[" % to_strand(circle, 200), genome=circle.genome)
     assert not any(
         getattr(getattr(effect, "partner_transcript", None), "id", None) == "T"
-        for effect in record.effects(annotator="fast"))
+        for effect in record.effects())
 
 
 def test_frame_of_an_origin_join():

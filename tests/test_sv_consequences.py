@@ -9,9 +9,7 @@ from varcode.effects import (
     StructuralVariantEffect, ThreePrimeUTR, Unresolved, effect_priority,
 )
 from varcode.effects import structural_candidates, structural_fusions
-
-# Legacy wrapper contract; the default composition path has separate regression tests.
-pytestmark = pytest.mark.usefixtures("legacy_annotator")
+from varcode.effects.structural import predict_structural_variant_effect
 
 
 @pytest.fixture
@@ -30,7 +28,7 @@ def local_model(monkeypatch):
 
 def _annotate(tx, kind, start, end, **kwargs):
     variant = StructuralVariant(tx.contig, start, kind, end=end, genome=tx.genome, **kwargs)
-    return variant.effect_on_transcript(tx)
+    return predict_structural_variant_effect(variant, tx)
 
 
 @pytest.mark.parametrize("first,last,cls,protein_length", [
@@ -153,7 +151,7 @@ def test_local_paired_deletion_does_not_drop_inserted_bases(cftr, local_model, t
          "60", "PASS", "SVTYPE=DEL;MATEID=a"),
     ])
     variant, = pair_breakends(variants)
-    effect = variant.effect_on_transcript(cftr)
+    effect = predict_structural_variant_effect(variant, cftr)
     assert isinstance(effect.most_likely_effect, FrameShift)
     expected = (cftr.sequence[:cftr.spliced_offset(low) + 1] + insert
                 + cftr.sequence[cftr.spliced_offset(high):])

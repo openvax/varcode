@@ -17,12 +17,13 @@ from pyensembl import cached_release
 
 import varcode
 from varcode import (
+    DNAEffectAnnotator,
     EffectAnnotator,
-    FastEffectAnnotator,
     Variant,
     get_annotator,
     get_default_annotator,
     register_annotator,
+    registered_annotators,
     set_default_annotator,
 )
 
@@ -35,8 +36,9 @@ ensembl_grch38 = cached_release(81)
 # ====================================================================
 
 
-def test_fast_annotator_annotator_is_registered():
-    assert get_annotator("fast").__class__ is FastEffectAnnotator
+def test_dna_annotator_is_registered():
+    assert registered_annotators() == ("dna",)
+    assert get_annotator("dna").__class__ is DNAEffectAnnotator
 
 
 def test_default_annotator_matches_active_configuration(request):
@@ -92,21 +94,17 @@ def test_set_default_annotator_rejects_unknown_name():
 
 
 # ====================================================================
-# FastEffectAnnotator end-to-end — byte-for-byte match with the
-# existing Variant.effect_on_transcript API.
+# DNAEffectAnnotator end-to-end
 # ====================================================================
 
 
-def test_fast_annotator_annotator_matches_effect_on_transcript():
-    """FastEffectAnnotator returns the raw splice-signal class;
-    Variant.effect_on_transcript attaches splice mechanism candidates onto the
-    same splice-signal class."""
+def test_dna_annotator_matches_effect_on_transcript():
     variant = Variant("7", 117531115, "G", "A", ensembl_grch38)
     transcript = ensembl_grch38.transcript_by_id("ENST00000003084")
-    direct = variant.effect_on_transcript(transcript, annotator="fast")
-    annotated = FastEffectAnnotator().annotate_on_transcript(
-        variant, transcript)
+    direct = variant.effect_on_transcript(transcript, annotator="dna")
+    annotated = DNAEffectAnnotator().annotate_on_transcript(variant, transcript)
     assert type(annotated) is type(direct)
+    assert direct.short_description == annotated.short_description
     assert direct.candidates
 
 
@@ -117,7 +115,7 @@ def test_fast_annotator_annotator_matches_effect_on_transcript():
 
 def test_annotator_types_exported_at_package_level():
     assert varcode.EffectAnnotator is EffectAnnotator
-    assert varcode.FastEffectAnnotator is FastEffectAnnotator
+    assert varcode.DNAEffectAnnotator is DNAEffectAnnotator
     # Registry functions too
     assert varcode.get_annotator is get_annotator
     assert varcode.get_default_annotator is get_default_annotator
@@ -130,24 +128,23 @@ def test_annotator_types_exported_at_package_level():
 # ====================================================================
 
 
-def test_variant_effects_default_uses_transcript_model():
+def test_variant_effects_default_uses_dna():
     variant = Variant("7", 117531115, "G", "A", ensembl_grch38)
-    # Ordinary calls use the shared pipeline.
     default_effects = variant.effects()
-    explicit_model = variant.effects(annotator="transcript_model")
+    explicit_dna = variant.effects(annotator="dna")
     assert [type(e).__name__ for e in default_effects] == \
-           [type(e).__name__ for e in explicit_model]
+           [type(e).__name__ for e in explicit_dna]
 
 
 def test_variant_effects_accepts_annotator_name_string():
     variant = Variant("7", 117531115, "G", "A", ensembl_grch38)
-    effects = variant.effects(annotator="fast")
+    effects = variant.effects(annotator="dna")
     assert len(effects) > 0
 
 
 def test_variant_effects_accepts_annotator_instance():
     variant = Variant("7", 117531115, "G", "A", ensembl_grch38)
-    effects = variant.effects(annotator=FastEffectAnnotator())
+    effects = variant.effects(annotator=DNAEffectAnnotator())
     assert len(effects) > 0
 
 
@@ -156,7 +153,7 @@ def test_variant_effects_rejects_unknown_annotator_name():
     with pytest.raises(KeyError) as exc_info:
         variant.effects(annotator="nonexistent_annotator")
     # Error message lists known annotators so the caller can fix the typo.
-    assert "fast" in str(exc_info.value)
+    assert "dna" in str(exc_info.value)
 
 
 def test_variant_collection_effects_accepts_annotator():
@@ -166,7 +163,7 @@ def test_variant_collection_effects_accepts_annotator():
         Variant("7", 117531114, "G", "T", ensembl_grch38),
     ])
     default_effects = vc.effects()
-    with_annotator = vc.effects(annotator="fast")
+    with_annotator = vc.effects(annotator="dna")
     assert len(default_effects) == len(with_annotator)
 
 
@@ -177,8 +174,8 @@ def test_variant_collection_effects_preserves_annotator_provenance():
         Variant("7", 117531115, "G", "A", ensembl_grch38),
     ])
 
-    effects = vc.effects(annotator="protein_diff")
-    assert effects.annotator == "protein_diff"
+    effects = vc.effects(annotator="dna")
+    assert effects.annotator == "dna"
     assert effects.annotator_version is not None
     assert effects.annotated_at is not None
 
@@ -232,7 +229,7 @@ def test_use_annotator_affects_variant_effects_default():
     from varcode import use_annotator
     variant = Variant("7", 117531115, "G", "A", ensembl_grch38)
 
-    # Capture fast output inside the context via a wrapping annotator
+    # Capture dna output inside the context via a wrapping annotator
     # that records the calls.
     calls = []
     class Recording:
@@ -240,7 +237,7 @@ def test_use_annotator_affects_variant_effects_default():
         supports = frozenset({"snv", "indel", "mnv"})
         def annotate_on_transcript(self, variant, transcript):
             calls.append((variant, transcript))
-            return FastEffectAnnotator().annotate_on_transcript(
+            return DNAEffectAnnotator().annotate_on_transcript(
                 variant, transcript)
     with use_annotator(Recording()):
         variant.effects()  # no annotator= kwarg → uses scoped default
@@ -262,7 +259,7 @@ def test_use_annotator_rejects_instance_without_name():
 
 def test_resolve_annotator_passes_through_instance():
     from varcode import resolve_annotator
-    instance = FastEffectAnnotator()
+    instance = DNAEffectAnnotator()
     assert resolve_annotator(instance) is instance
 
 
@@ -272,94 +269,6 @@ def test_resolve_annotator_resolves_none_to_default():
     assert resolved is get_default_annotator()
 
 
-# ====================================================================
-# ProteinDiffEffectAnnotator
-# ====================================================================
-
-
-def test_protein_diff_annotator_is_registered():
-    from varcode.annotators import ProteinDiffEffectAnnotator
-    annotator = get_annotator("protein_diff")
-    assert isinstance(annotator, ProteinDiffEffectAnnotator)
-
-
-def test_protein_diff_usable_via_kwarg():
-    variant = Variant("7", 117531095, "T", "A", ensembl_grch38)
-    effects = variant.effects(annotator="protein_diff")
-    assert len(effects) > 0
-
-
-def test_protein_diff_parity_on_coding_snv():
-    variant = Variant("7", 117531095, "T", "A", ensembl_grch38)
-    fast_effects = list(variant.effects(annotator="fast"))
-    sdiff = list(variant.effects(annotator="protein_diff"))
-    assert len(fast_effects) == len(sdiff)
-    for le, se in zip(fast_effects, sdiff):
-        assert type(le).__name__ == type(se).__name__, (
-            "Class mismatch: %s vs %s" % (type(le).__name__, type(se).__name__))
-        assert le.short_description == se.short_description, (
-            "short_description mismatch: %r vs %r" % (
-                le.short_description, se.short_description))
-
-
-def test_protein_diff_parity_on_splice_donor():
-    # SpliceDonor: pure-intronic → fast-only path. Both annotators
-    # should agree because protein_diff delegates to fast.
-    variant = Variant("7", 117531115, "G", "A", ensembl_grch38)
-    fast_effects = list(variant.effects(annotator="fast"))
-    sdiff = list(variant.effects(annotator="protein_diff"))
-    for le, se in zip(fast_effects, sdiff):
-        assert type(le).__name__ == type(se).__name__
-        assert le.short_description == se.short_description
-
-
-def test_protein_diff_parity_on_exonic_splice_site():
-    from varcode.annotators import ProteinDiffEffectAnnotator
-    from varcode.effects import ExonicSpliceSite
-    variant = Variant("7", 117531114, "G", "T", ensembl_grch38)
-    transcript = ensembl_grch38.transcript_by_id("ENST00000003084")
-    direct = variant.effect_on_transcript(transcript, annotator="fast")
-    sdiff = ProteinDiffEffectAnnotator().annotate_on_transcript(
-        variant, transcript)
-    assert isinstance(direct, ExonicSpliceSite)
-    assert isinstance(sdiff, ExonicSpliceSite)
-    assert sdiff.alternate_effect is not None
-    assert direct.alternate_effect is not None
-    assert (
-        type(sdiff.alternate_effect).__name__
-        == type(direct.alternate_effect).__name__)
-
-
-def test_protein_diff_parity_on_reverse_strand_mnv():
-    # BRCA1 reverse-strand MNV — exercises the strand-flip path.
-    variant = Variant("17", 43082570, "CCT", "GGG", ensembl_grch38)
-    fast_effects = list(variant.effects(annotator="fast"))
-    sdiff = list(variant.effects(annotator="protein_diff"))
-    for le, se in zip(fast_effects, sdiff):
-        assert type(le).__name__ == type(se).__name__
-        assert le.short_description == se.short_description
-
-
-def test_protein_diff_parity_on_mt_codon_table():
-    # MT-CO1 TCA→TGA: Substitution to Trp under mt table.
-    variant = Variant("MT", 6739, "C", "G", ensembl_grch38)
-    fast_effects = list(variant.effects(annotator="fast"))
-    sdiff = list(variant.effects(annotator="protein_diff"))
-    for le, se in zip(fast_effects, sdiff):
-        assert type(le).__name__ == type(se).__name__
-        assert le.short_description == se.short_description
-
-
-def test_protein_diff_parity_on_mt_premature_stop():
-    # MT-CO1 CGA→AGA: PrematureStop under mt table.
-    variant = Variant("MT", 6015, "C", "A", ensembl_grch38)
-    fast_effects = list(variant.effects(annotator="fast"))
-    sdiff = list(variant.effects(annotator="protein_diff"))
-    for le, se in zip(fast_effects, sdiff):
-        assert type(le).__name__ == type(se).__name__
-        assert le.short_description == se.short_description
-
-
 @pytest.mark.parametrize(
     ("variant", "expected_aa_ref", "expected_aa_alt", "expected_start", "expected_end"),
     [
@@ -367,24 +276,18 @@ def test_protein_diff_parity_on_mt_premature_stop():
         (Variant("chr1", 99772782, "A", "ACCCTGA", "mm10"), "", "P", 6, 7),
     ],
 )
-def test_protein_diff_matches_fast_on_premature_stop_insertions(
+def test_premature_stop_insertions_preserve_aa_offsets(
         variant,
         expected_aa_ref,
         expected_aa_alt,
         expected_start,
         expected_end):
-    fast_effect = variant.effects(annotator="fast").top_priority_effect()
-    protein_diff_effect = variant.effects(
-        annotator="protein_diff").top_priority_effect()
+    effect = variant.effects().top_priority_effect()
 
-    assert type(fast_effect).__name__ == "PrematureStop"
-    assert type(protein_diff_effect) is type(fast_effect)
-    assert fast_effect.aa_ref == protein_diff_effect.aa_ref == expected_aa_ref
-    assert fast_effect.aa_alt == protein_diff_effect.aa_alt == expected_aa_alt
+    assert type(effect).__name__ == "PrematureStop"
+    assert effect.aa_ref == expected_aa_ref
+    assert effect.aa_alt == expected_aa_alt
     assert (
-        fast_effect.aa_mutation_start_offset,
-        fast_effect.aa_mutation_end_offset,
-    ) == (
-        protein_diff_effect.aa_mutation_start_offset,
-        protein_diff_effect.aa_mutation_end_offset,
+        effect.aa_mutation_start_offset,
+        effect.aa_mutation_end_offset,
     ) == (expected_start, expected_end)

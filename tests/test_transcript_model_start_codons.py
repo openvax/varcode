@@ -19,7 +19,6 @@ from .test_splice_graph import point
 from .test_transcript_layout import Transcript, provider, structural
 
 
-@pytest.mark.parametrize("annotator", ["fast", "protein_diff", "transcript_model"])
 @pytest.mark.parametrize("transcript_id,alt_codon", [
     ("ENST00000003084", "CTG"),
     ("ENST00000003084", "TTG"),
@@ -30,8 +29,7 @@ from .test_transcript_layout import Transcript, provider, structural
     ("ENST00000361624", "ATA"),
     ("ENST00000361624", "GTG"),
 ])
-def test_recognized_alternate_start_preserves_protein(
-        annotator, transcript_id, alt_codon):
+def test_recognized_alternate_start_preserves_protein(transcript_id, alt_codon):
     genome = cached_release(81)
     transcript = genome.transcript_by_id(transcript_id)
     ref, alt = "ATG", alt_codon
@@ -41,19 +39,18 @@ def test_recognized_alternate_start_preserves_protein(
         transcript.contig, min(transcript.start_codon_positions), ref, alt,
         genome=genome)
 
-    effect = variant.effect_on_transcript(transcript, annotator=annotator)
+    effect = variant.effect_on_transcript(transcript)
 
     assert type(effect) is AlternateStartCodon
     assert effect.ref_codon == "ATG"
     assert effect.alt_codon == alt_codon
     assert effect.modifies_coding_sequence is True
     assert effect.modifies_protein_sequence is False
-    if annotator == "transcript_model":
-        outcome = effect.candidates[0].outcomes[0]
-        assert outcome.baseline.start_codon_present is True
-        assert outcome.mutant.start_codon_present is True
-        assert outcome.baseline.protein_sequence == str(transcript.protein_sequence)
-        assert outcome.mutant.protein_sequence == str(transcript.protein_sequence)
+    outcome = effect.candidates[0].outcomes[0]
+    assert outcome.baseline.start_codon_present is True
+    assert outcome.mutant.start_codon_present is True
+    assert outcome.baseline.protein_sequence == str(transcript.protein_sequence)
+    assert outcome.mutant.protein_sequence == str(transcript.protein_sequence)
 
 
 @pytest.mark.parametrize("transcript_id,alt_codon", [
@@ -73,7 +70,7 @@ def test_start_recognition_uses_the_transcripts_codon_table(
         transcript.contig, min(transcript.start_codon_positions), ref, alt,
         genome=genome)
 
-    effect = variant.effect_on_transcript(transcript, annotator="transcript_model")
+    effect = variant.effect_on_transcript(transcript)
 
     assert type(effect) is StartLoss
     assert effect.modifies_protein_sequence is True

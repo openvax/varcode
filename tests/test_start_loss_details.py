@@ -8,17 +8,16 @@ from varcode.effects import EffectCollection, StartLoss
 from varcode.nucleotides import reverse_complement
 
 
-@pytest.mark.parametrize("annotator", ["fast", "protein_diff", "transcript_model"])
 @pytest.mark.parametrize("transcript_id", ["ENST00000003084", "ENST00000357654"])
 @pytest.mark.parametrize("alternate", ["ACG", "TAC"])
-def test_start_loss_retains_oriented_codons_and_sequence(annotator, transcript_id, alternate):
+def test_start_loss_retains_oriented_codons_and_sequence(transcript_id, alternate):
     genome = cached_release(81)
     transcript = genome.transcript_by_id(transcript_id)
     ref, alt = "ATG", alternate
     if transcript.on_backward_strand:
         ref, alt = reverse_complement(ref), reverse_complement(alt)
     variant = Variant(transcript.contig, min(transcript.start_codon_positions), ref, alt, genome)
-    effect = variant.effect_on_transcript(transcript, annotator=annotator)
+    effect = variant.effect_on_transcript(transcript)
     assert type(effect) is StartLoss
     assert effect.ref_codon == "ATG"
     assert effect.alt_codon == alternate
@@ -42,12 +41,11 @@ def test_start_loss_retains_oriented_codons_and_sequence(annotator, transcript_i
     assert restored.mutant_protein_sequence is None
 
 
-@pytest.mark.parametrize("annotator", ["fast", "protein_diff", "transcript_model"])
-def test_deleted_start_keeps_edit_without_reading_the_next_triplet_as_its_replacement(annotator):
+def test_deleted_start_keeps_edit_without_reading_the_next_triplet_as_its_replacement():
     genome = cached_release(81)
     transcript = genome.transcript_by_id("ENST00000003084")
     variant = Variant("7", 117480094, "CATG", "C", genome)
-    effect = variant.effect_on_transcript(transcript, annotator=annotator)
+    effect = variant.effect_on_transcript(transcript)
     assert type(effect) is StartLoss
     assert effect.ref_codon == "ATG"
     assert effect.alt_codon is None
@@ -83,13 +81,12 @@ def test_original_mouse_example_has_a_pinned_reference():
     assert effect.mutant_protein_sequence is None
 
 
-@pytest.mark.parametrize("annotator", ["fast", "protein_diff", "transcript_model"])
 @pytest.mark.parametrize("ref,alt,codon", [("A", "AA", "AAT"), ("AT", "A", "AGC")])
-def test_start_overlapping_indels_retain_the_mapped_triplet(annotator, ref, alt, codon):
+def test_start_overlapping_indels_retain_the_mapped_triplet(ref, alt, codon):
     genome = cached_release(81)
     transcript = genome.transcript_by_id("ENST00000003084")
     variant = Variant("7", 117480095, ref, alt, genome)
-    effect = variant.effect_on_transcript(transcript, annotator=annotator)
+    effect = variant.effect_on_transcript(transcript)
     assert type(effect) is StartLoss
     assert (effect.ref_codon, effect.alt_codon) == ("ATG", codon)
     assert effect.codon_change_status == "mapped"
@@ -108,20 +105,18 @@ def test_literal_codon_decoding_uses_the_transcripts_genetic_code(
     transcript = genome.transcript_by_id(transcript_id)
     variant = Variant(transcript.contig, min(transcript.start_codon_positions),
                       "ATG", alternate, genome)
-    effect = variant.effect_on_transcript(transcript, annotator="transcript_model")
+    effect = variant.effect_on_transcript(transcript)
     assert type(effect) is StartLoss
     assert effect.alt_codon == alternate
     assert effect.alt_codon_amino_acid == amino_acid
     assert effect.mutant_protein_sequence is None
 
 
-@pytest.mark.parametrize("annotator", ["fast", "transcript_model"])
-def test_csv_retains_saved_start_loss_without_reannotation(annotator, tmp_path, monkeypatch):
+def test_csv_retains_saved_start_loss_without_reannotation(tmp_path, monkeypatch):
     genome = cached_release(81)
     transcript = genome.transcript_by_id("ENST00000003084")
-    effect = Variant("7", 117480096, "T", "C", genome).effect_on_transcript(
-        transcript, annotator=annotator)
-    collection = EffectCollection([effect], annotator=annotator)
+    effect = Variant("7", 117480096, "T", "C", genome).effect_on_transcript(transcript)
+    collection = EffectCollection([effect], annotator="dna")
     path = tmp_path / "start-loss.csv"
     collection.to_csv(path)
 
@@ -130,7 +125,7 @@ def test_csv_retains_saved_start_loss_without_reannotation(annotator, tmp_path, 
 
     monkeypatch.setattr(Variant, "effect_on_transcript", unavailable)
     restored = EffectCollection.from_csv(path)
-    assert restored.annotator == annotator
+    assert restored.annotator == "dna"
     assert restored[0].to_dict() == effect.to_dict()
     assert restored.to_dataframe().iloc[0]["alt_codon"] == "ACG"
 

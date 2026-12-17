@@ -61,8 +61,8 @@ per call; `use_annotator()` temporarily changes the process-wide default.
 Public APIs convert `NotImplemented` into
 `Unresolved(mechanism="unsupported_annotation", reason=...)`, preserving the
 selected annotator's provenance. They do not silently fall back to the default.
-For example, selecting `protein_diff` for an SV returns `Unresolved`, including
-inside `use_annotator("protein_diff")`.
+For example, selecting a custom SNV-only annotator for an SV returns
+`Unresolved`, including inside `use_annotator("my_model")`.
 
 Returning `None` directly is a plugin error. Exceptions retain the ordinary
 `raise_on_error` behavior; do not turn unexpected failures into unsupported inputs.
@@ -103,12 +103,11 @@ JSON round trips retain this group context and any attached observed RNA models.
 The phase resolver may also supply observed mutant transcripts, whose source and
 coverage must remain distinguishable from inferred sequences.
 
-The default uses its multi-variant engine and returns an ordinary classified
-effect with alternatives in `candidates`. Germline lookup covers the transcript
-span. Supplied RNA models refine the same candidates, preserving partial or
-unmatched models as unresolved comparisons. No observation sidecar is needed.
-The explicit `fast` and `protein_diff` selections retain the legacy point-edit
-builder and `HaplotypeEffect` result type.
+The built-in `dna` annotator uses its multi-variant engine and returns an
+ordinary classified effect with alternatives in `candidates`. Germline lookup
+covers the transcript span. Supplied RNA models refine the same candidates,
+preserving partial or unmatched models as unresolved comparisons. No
+observation sidecar is needed.
 
 ## Default implementation
 

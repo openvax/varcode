@@ -31,11 +31,7 @@ from varcode import (
     apply_phase_resolver_to_effects,
     query_in_cis,
 )
-
-import pytest
-
-# Compatibility tests for the legacy observed-model overwrite contract.
-pytestmark = pytest.mark.usefixtures("legacy_annotator")
+from varcode.effects import Unresolved
 
 
 ensembl_grch38 = cached_release(81)
@@ -207,17 +203,13 @@ def test_effect_gets_observed_mutant_transcript_attached():
     effects = variant.effects(phase_resolver=resolver)
     target = next(e for e in effects if getattr(e, "transcript", None) is
                   transcript)
-    assert target.mutant_transcript is stub_mt
-    assert target.mutant_transcript.annotator_name == "upstream_rna_tool"
-
-
-def test_effects_without_resolver_have_no_mutant_transcript_attached():
-    transcript = _cftr()
-    variant = Variant("7", 117531100, "T", "A", ensembl_grch38)
-    effects = variant.effects()
-    target = next(e for e in effects if getattr(e, "transcript", None) is
-                  transcript)
-    assert target.mutant_transcript is None
+    obs = [
+        c for c in target.candidates
+        if isinstance(c.effect, Unresolved)
+        and getattr(c.effect.mutant_transcript, "cdna_sequence", None) == stub_mt.cdna_sequence
+    ]
+    assert len(obs) == 1
+    assert obs[0].effect.mutant_transcript.annotator_name == "upstream_rna_tool"
 
 
 def test_variant_collection_effects_accepts_phase_resolver():
@@ -234,27 +226,42 @@ def test_variant_collection_effects_accepts_phase_resolver():
     collection = VariantCollection([v1, v2])
     effects = collection.effects(phase_resolver=resolver)
 
-    v1_effects = [e for e in effects if e.variant == v1
-                  and getattr(e, "transcript", None) is transcript]
+    v1_effects = [
+        e for e in effects
+        if e.variant == v1 and len(getattr(e, "variants", ())) <= 1
+        and getattr(e, "transcript", None) is transcript
+    ]
     assert v1_effects
-    assert v1_effects[0].mutant_transcript is mt1
-    v2_effects = [e for e in effects if e.variant == v2
-                  and getattr(e, "transcript", None) is transcript]
-    for e in v2_effects:
-        assert e.mutant_transcript is None
+    assert any(
+        getattr(c.effect.mutant_transcript, "cdna_sequence", None) == mt1.cdna_sequence
+        for c in v1_effects[0].candidates
+    )
+    v2_effects = [
+        e for e in effects
+        if e.variant == v2 and len(getattr(e, "variants", ())) <= 1
+        and getattr(e, "transcript", None) is transcript
+    ]
+    assert v2_effects
+    assert not any(
+        getattr(c.effect.mutant_transcript, "annotator_name", None) == "upstream_rna_tool"
+        for e in v2_effects for c in e.candidates
+    )
 
 
 def test_resolver_without_evidence_leaves_effects_alone():
     transcript = _cftr()
     variant = Variant("7", 117531100, "T", "A", ensembl_grch38)
     resolver = ReadPhaseResolver(StubReadPhasingSource())
+    baseline = variant.effect_on_transcript(transcript)
     effects = variant.effects(phase_resolver=resolver)
     target = next(e for e in effects if getattr(e, "transcript", None) is
                   transcript)
-    assert target.mutant_transcript is None
+    assert type(target) is type(baseline)
+    assert target.short_description == baseline.short_description
+    assert len(target.candidates) == len(baseline.candidates)
 
 
-def test_apply_phase_resolver_helper_is_idempotent():
+def test_apply_phase_resolver_helper_attaches_observation():
     transcript = _cftr()
     variant = Variant("7", 117531100, "T", "A", ensembl_grch38)
     mt = _stub_mutant_transcript(transcript)
@@ -263,12 +270,13 @@ def test_apply_phase_resolver_helper_is_idempotent():
         mutant_transcripts={(variant, transcript.id): mt},
     )
     resolver = ReadPhaseResolver(source)
-    effects = variant.effects()
-    apply_phase_resolver_to_effects(effects, resolver)
-    apply_phase_resolver_to_effects(effects, resolver)
+    effects = apply_phase_resolver_to_effects(variant.effects(), resolver)
     target = next(e for e in effects if getattr(e, "transcript", None) is
                   transcript)
-    assert target.mutant_transcript is mt
+    assert any(
+        getattr(c.effect.mutant_transcript, "cdna_sequence", None) == mt.cdna_sequence
+        for c in target.candidates
+    )
 
 
 def test_user_example_shape_works():
@@ -288,8 +296,10 @@ def test_user_example_shape_works():
     for e in effects:
         t = getattr(e, "transcript", None)
         if t is transcript and source.has_evidence(variant):
-            found_protein = e.mutant_transcript.mutant_protein_sequence
-            break
+            for c in e.candidates:
+                if getattr(c.effect.mutant_transcript, "annotator_name", None) == "upstream_rna_tool":
+                    found_protein = c.effect.mutant_transcript.mutant_protein_sequence
+                    break
     assert found_protein == stub_mt.mutant_protein_sequence
 
 

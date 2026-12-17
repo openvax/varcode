@@ -433,13 +433,6 @@ def summarize_effect(
                 ref_effect = o.effect
                 break
         if ref_effect is None:
-            from ..effects.splice_effects import NormalSplicing
-
-            for o in all_outcomes:
-                if isinstance(o.effect, NormalSplicing):
-                    ref_effect = o.effect.coding_effect or o.effect
-                    break
-        if ref_effect is None:
             ref_effect = effect
     elif has_phase_uncertainty:
         for o in all_outcomes:

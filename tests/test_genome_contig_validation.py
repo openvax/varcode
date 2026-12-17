@@ -74,13 +74,13 @@ def test_invalid_contig_effects_preserve_collection_contract(make_genome, caplog
     with pytest.raises(ValueError, match="Invalid contig name '99'"):
         variant.effects(raise_on_error=True)
 
-    effects = variant.effects(raise_on_error=False, annotator="fast")
+    effects = variant.effects(raise_on_error=False, annotator="dna")
     assert isinstance(effects, EffectCollection)
     assert len(effects) == 1
     assert isinstance(effects[0], Failure)
     assert effects[0].transcript is None
     assert "Invalid contig name '99'" in effects[0].error
-    assert effects.annotator == "fast"
+    assert effects.annotator == "dna"
     assert effects.annotator_version
     assert effects.annotated_at
     assert isinstance(effects.clone_with_new_elements([]), EffectCollection)

@@ -109,13 +109,6 @@ jobs:
         if: matrix.python-version == '3.14'
         run: |
           ./test.sh --cov-report=xml:coverage.xml
-      # Experimental annotators may decline inputs. Compare protein_diff on
-      # the shared point-edit domain; the full suite above separately checks
-      # SV refusal, partial plugins, and explicit dual-annotator regressions.
-      - name: Cross-annotator parity gate (shared point-edit domain)
-        if: matrix.python-version == '3.12' && matrix.pandas == 'pandas>=3,<4'
-        run: |
-          ./test.sh --no-cov --annotator=protein_diff -m parity
       - name: Publish coverage to Coveralls
         if: matrix.python-version == '3.14'
         # Keep checksum validation enabled; never fail the test matrix or cancel

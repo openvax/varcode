@@ -112,95 +112,7 @@ class _MapPhaseResolver:
 
 
 # ---------------------------------------------------------------------------
-# 1. DNA-local certified_local -> RNA long-range phasing upgrade
-# ---------------------------------------------------------------------------
-
-
-def test_refine_resolves_open_phase_blocks_progressively_to_exhaustive(cftr):
-    """DNA-local certified_local effect upgrades seamlessly as RNA resolves open blocks."""
-    somatic = Variant("7", 117_531_100, "T", "A", genome=ensembl_grch38)
-    distant = _distant_coding_snvs(cftr, somatic.start, count=5)
-    ctx = replace(
-        GermlineContext.from_variants(distant, reference_name="GRCh38"),
-        max_phase_hypotheses=16,
-    )
-
-    # 2^5 = 32 > 16 with 0 local germline variants -> certified_local with 5 open blocks.
-    dna_effect = somatic.effect_on_transcript(cftr, germline=ctx)
-    assert isinstance(dna_effect, Substitution)
-    assert getattr(dna_effect, "search_status", None) == "certified_local"
-    assert dna_effect.phase_summary.n_open_distant_blocks == 5
-    base_protein = dna_effect.mutant_protein_sequence
-    assert base_protein is not None
-
-    # Step 1: Long-range RNA resolves distant[0] as cis and distant[1] as trans;
-    # distant[2..4] remain unphased.
-    rna_phase_1 = _MapPhaseResolver(
-        {(somatic, distant[0]): True, (somatic, distant[1]): False},
-        phase_source="isovar_rna",
-    )
-    step1 = dna_effect.refine(phase_resolver=rna_phase_1)
-
-    # Original effect is not mutated.
-    assert dna_effect.phase_summary.n_open_distant_blocks == 5
-    assert step1.search_status == "certified_local"
-    assert step1.phase_summary.n_open_distant_blocks == 3
-    assert distant[0] in step1.phase_summary.cis_variants
-    assert distant[1] in step1.phase_summary.trans_variants
-    # The newly cis distant coding SNP is actually applied to the patient baseline & mutant protein!
-    assert step1.mutant_protein_sequence != base_protein
-    assert step1.original_protein_sequence != str(cftr.protein_sequence)
-
-    # Step 2: A second resolver phases the remaining 3 blocks (returning None for distant[0..1]).
-    # Prior cis/trans states from step 1 must be preserved, and search_status upgrades to exhaustive.
-    rna_phase_2 = _MapPhaseResolver(
-        {
-            (somatic, distant[2]): False,
-            (somatic, distant[3]): True,
-            (somatic, distant[4]): False,
-        },
-        phase_source="exacto_long_read",
-    )
-    step2 = step1.refine(phase_resolver=rna_phase_2)
-    assert step2.search_status == "exhaustive"
-    assert step2.phase_summary.n_open_distant_blocks == 0
-    assert getattr(step2, "open_phase_blocks", ()) == ()
-    assert set(step2.phase_summary.cis_variants) == {distant[0], distant[3]}
-    assert set(step2.phase_summary.trans_variants) == {distant[1], distant[2], distant[4]}
-
-    # Survives JSON round-trip cleanly.
-    restored = effect_from_json(step2.to_json())
-    assert restored.summary().search_status == "exhaustive"
-    assert restored.phase_summary.n_open_distant_blocks == 0
-    assert len(restored.phase_summary.cis_variants) == 2
-    assert len(restored.phase_summary.trans_variants) == 3
-
-
-def test_refine_with_wgs_germline_context_filters_deep_intronic_snps(cftr):
-    """effect.refine(germline=GermlineContext) routes through annotate_transcript_with_context."""
-    somatic = Variant("7", 117_531_100, "T", "A", genome=ensembl_grch38)
-    same_codon = Variant("7", 117_531_101, "T", "C", genome=ensembl_grch38)
-
-    # Add 20 deep-intronic SNPs in intron 1 (far from splice sites) that would blow max_phase_hypotheses=16
-    # if refine_effect called raw germline.variants_in_window(contig, start, end).
-    intron_start = cftr.exons[0].end + 500
-    deep_intronic = [
-        Variant("7", intron_start + i * 20, "A", "G", genome=ensembl_grch38)
-        for i in range(20)
-    ]
-    ctx = replace(
-        GermlineContext.from_variants([same_codon, *deep_intronic], reference_name="GRCh38"),
-        max_phase_hypotheses=16,
-    )
-
-    base = somatic.effect_on_transcript(cftr)
-    refined = base.refine(germline=ctx, max_work=16)
-    assert isinstance(refined, Substitution)
-    assert {c.effect.short_description for c in refined.candidates} == {"p.L159M", "p.S159T"}
-
-
-# ---------------------------------------------------------------------------
-# 2. Unified RNA refinement across effect.refine and apply_rna_evidence_to_effects
+# 1. Unified RNA reconciliation via apply_rna_evidence_to_effects
 # ---------------------------------------------------------------------------
 
 
@@ -210,11 +122,11 @@ def test_junction_fragment_matches_splice_outcome_via_apply_rna_evidence(cftr):
     base = variant.effect_on_transcript(cftr)
     assert isinstance(base, Silent)
 
-    skip_event = base.splice_events.exon_skips()[0]
-    skip_junction = skip_event.predicted_junctions[0].as_tuple
+    skip_cand = next(c for c in base.candidates if "exon_skip" in c.mechanisms)
+    skip_junction = skip_cand.effect.mutant_transcript.novel_junctions[0]
 
     # A short RNA read spanning the novel skip junction (sequence_status="junction_fragment")
-    # must match the predicted exon-skip candidate via both apply_rna_evidence_to_effects and refine().
+    # must match the predicted exon-skip candidate via apply_rna_evidence_to_effects.
     partial_junction_obs = EffectCandidate(
         effect=Unresolved(variant, cftr, mechanism="rna_junction"),
         source="isovar",
@@ -228,22 +140,19 @@ def test_junction_fragment_matches_splice_outcome_via_apply_rna_evidence(cftr):
         mechanisms=("exon_skip",),
     )
 
-    via_collection = apply_rna_evidence_to_effects(
+    refined = apply_rna_evidence_to_effects(
         EffectCollection([base]), RNAEvidence([partial_junction_obs])
     )[0]
-    via_refine = base.refine(rna_resolver=[partial_junction_obs])
-
-    for refined in (via_collection, via_refine):
-        assert isinstance(refined, Deletion)
-        assert refined.format_short_description(deletion_notation="range") == "p.E92_K163del"
-        assert refined.summary().outcomes[0].label == "p.E92_K163del"
-        assert refined.candidates[0].evidence["rna_support"][0]["read_count"] == 9
-        assert refined.candidates[0].outcomes[0].mutant.evidence["rna_support"][0]["read_count"] == 9
-        assert refined.summary().evidence.rna_junction_observed is True
+    assert isinstance(refined, Deletion)
+    assert refined.format_short_description(deletion_notation="range") == "p.E92_K163del"
+    assert refined.summary().outcomes[0].label == "p.E92_K163del"
+    assert refined.candidates[0].evidence["rna_support"][0]["read_count"] == 9
+    assert refined.candidates[0].outcomes[0].mutant.evidence["rna_support"][0]["read_count"] == 9
+    assert refined.summary().evidence.rna_junction_observed is True
 
 
-def test_partial_without_junction_and_reference_completion_stay_unresolved_in_refine(cftr):
-    """effect.refine(rna_resolver=...) never falsely matches partial fragments or reference completions."""
+def test_partial_without_junction_and_reference_completion_stay_unresolved(cftr):
+    """apply_rna_evidence_to_effects never falsely matches partial fragments or reference completions."""
     variant = Variant("7", 117_531_115, "G", "A", genome=ensembl_grch38)
     base = variant.effect_on_transcript(cftr)
     assert isinstance(base, Deletion)
@@ -254,7 +163,9 @@ def test_partial_without_junction_and_reference_completion_stay_unresolved_in_re
         source="varcode_reference_completion",
         extra_evidence={"reference_completion": {"assumed_spans": (0, 20)}},
     )
-    refined_comp = base.refine(rna_resolver=[ref_completed])
+    refined_comp = apply_rna_evidence_to_effects(
+        EffectCollection([base]), RNAEvidence([ref_completed])
+    )[0]
     assert isinstance(refined_comp, Deletion)
     assert isinstance(refined_comp.candidates[-1].effect, Unresolved)
     assert not any(c.evidence.get("rna_support") for c in refined_comp.candidates)
@@ -268,14 +179,16 @@ def test_partial_without_junction_and_reference_completion_stay_unresolved_in_re
     )
     partial_eff = Unresolved(variant, cftr, "observed_rna")
     partial_eff.mutant_transcript = partial_model
-    refined_partial = base.refine(rna_resolver=[make_rna_outcome(partial_eff, source="isovar")])
+    refined_partial = apply_rna_evidence_to_effects(
+        EffectCollection([base]), RNAEvidence([make_rna_outcome(partial_eff, source="isovar")])
+    )[0]
     assert isinstance(refined_partial, Deletion)
     assert isinstance(refined_partial.candidates[-1].effect, Unresolved)
     assert refined_partial.candidates[-1].effect.original_protein_sequence is None
 
 
-def test_refine_on_joint_haplotype_queries_rna_on_nonprimary_members(cftr):
-    """joint.refine(rna_resolver=...) queries observed_outcomes across all cis members."""
+def test_rna_evidence_on_joint_haplotype_queries_nonprimary_members(cftr):
+    """apply_rna_evidence_to_effects queries observed_outcomes across all cis members."""
     v1 = Variant("7", 117_530_914, "G", "T", genome=ensembl_grch38)
     v2 = Variant("7", 117_530_915, "T", "A", genome=ensembl_grch38)
     effects = VariantCollection([v1, v2]).effects(
@@ -296,7 +209,7 @@ def test_refine_on_joint_haplotype_queries_rna_on_nonprimary_members(cftr):
         def observed_outcomes(self, variant, transcript):
             return (rna_obs,) if variant == v2 and transcript.id == cftr.id else ()
 
-    refined = joint.refine(rna_resolver=SecondMemberOnlyRNA())
+    refined = apply_rna_evidence_to_effects(EffectCollection([joint]), SecondMemberOnlyRNA())[0]
     assert refined.variants == (v1, v2)
     assert refined.candidates[0].evidence["rna_support"][0]["read_count"] == 17
     assert refined.candidates[0].evidence["rna_support"][0]["variant"] == v2
@@ -380,7 +293,7 @@ def test_collapse_cis_haplotypes_omits_single_snv_ghosts_and_keeps_singletons(cf
     )
     assert len(joint_with_germline) == 1
     assert joint_with_germline[0].variants == (cross_1, cross_2)
-    assert germline_near in joint_with_germline[0].phase_summary.cis_variants
+    assert (germline_near, "cis") in joint_with_germline[0].candidates[0].phase
 
 
 # ---------------------------------------------------------------------------
@@ -529,8 +442,7 @@ def test_member_aware_lookup_edge_cases_and_subclass_preservation(cftr):
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("annotator", ["transcript_model", "dna", "fast", "protein_diff"])
-def test_redundant_mnv_and_constituent_snvs_collapse_cis_forward_strand(cftr, annotator):
+def test_redundant_mnv_and_constituent_snvs_collapse_cis_forward_strand(cftr):
     """Redundant MNV + constituent SNVs in cis realize the coding effect instead of Failure (#836)."""
     v1 = Variant("7", 117_530_914, "G", "T", genome=ensembl_grch38)
     vm = Variant("7", 117_530_914, "GT", "TA", genome=ensembl_grch38)
@@ -541,7 +453,6 @@ def test_redundant_mnv_and_constituent_snvs_collapse_cis_forward_strand(cftr, an
     )
 
     solo_mnv = VariantCollection([vm]).effects(
-        annotator=annotator,
         transcript_filter=lambda t: t.id == cftr.id,
         raise_on_error=True,
     )
@@ -549,7 +460,6 @@ def test_redundant_mnv_and_constituent_snvs_collapse_cis_forward_strand(cftr, an
 
     for ordered in ([v1, vm, v2], [vm, v1, v2], [v2, vm, v1]):
         collapsed = VariantCollection(ordered).effects(
-            annotator=annotator,
             phase_resolver=resolver,
             transcript_filter=lambda t: t.id == cftr.id,
             collapse_cis=True,
@@ -568,8 +478,7 @@ def test_redundant_mnv_and_constituent_snvs_collapse_cis_forward_strand(cftr, an
         assert all(eff is joint for eff in per_var.values())
 
 
-@pytest.mark.parametrize("annotator", ["transcript_model", "dna", "fast", "protein_diff"])
-def test_redundant_mnv_and_constituent_snvs_collapse_cis_reverse_strand(annotator):
+def test_redundant_mnv_and_constituent_snvs_collapse_cis_reverse_strand():
     """Reverse-strand redundant MNV + constituent SNVs realize the coding effect (#836)."""
     brca1 = ensembl_grch38.transcript_by_id("ENST00000357654")
     assert brca1.on_backward_strand
@@ -593,13 +502,11 @@ def test_redundant_mnv_and_constituent_snvs_collapse_cis_reverse_strand(annotato
     )
 
     expected = VariantCollection([vm]).effects(
-        annotator=annotator,
         transcript_filter=lambda t: t.id == brca1.id,
         raise_on_error=True,
     ).top_priority_effect()
 
     collapsed = VariantCollection([v1, vm, v2]).effects(
-        annotator=annotator,
         phase_resolver=resolver,
         transcript_filter=lambda t: t.id == brca1.id,
         collapse_cis=True,
@@ -625,14 +532,12 @@ def test_redundant_mnv_conflicts_still_fail_closed_and_preserve_germline_composi
     )
     with pytest.raises(ValueError, match="does not match realized layout"):
         VariantCollection([v1, vm, v2_conflict]).effects(
-            annotator="transcript_model",
             phase_resolver=conflict_resolver,
             transcript_filter=lambda t: t.id == cftr.id,
             collapse_cis=True,
             raise_on_error=True,
         )
     failed = VariantCollection([v1, vm, v2_conflict]).effects(
-        annotator="transcript_model",
         phase_resolver=conflict_resolver,
         transcript_filter=lambda t: t.id == cftr.id,
         collapse_cis=True,
@@ -656,7 +561,6 @@ def test_redundant_mnv_conflicts_still_fail_closed_and_preserve_germline_composi
         phase_source="isovar_rna",
     )
     g_effects = VariantCollection([v1, vm, v2_ok]).effects(
-        annotator="transcript_model",
         germline=gctx,
         phase_resolver=ok_resolver,
         transcript_filter=lambda t: t.id == cftr.id,

@@ -38,11 +38,10 @@ error defaults, compatibility names, and current typing coverage.
 
 ## Effects
 
-<a id="varcodemutationeffect"></a><a id="varcodenonsilentcodingmutation"></a><a id="varcodemultioutcomeeffect"></a><a id="varcodeeffectcollection"></a><a id="varcodeeffectcandidate"></a><a id="priority-ordering"></a>[Effects reference](api_effects.md)
+<a id="varcodemutationeffect"></a><a id="varcodenonsilentcodingmutation"></a><a id="varcodeeffectcollection"></a><a id="varcodeeffectcandidate"></a><a id="priority-ordering"></a>[Effects reference](api_effects.md)
 
 - <a id="varcode.MutationEffect"></a><a id="varcode.MutationEffect.short_description"></a><a id="varcode.MutationEffect.original_protein_sequence"></a><a id="varcode.MutationEffect.candidates"></a><a id="varcode.MutationEffect.add_candidates"></a><a id="varcode.MutationEffect.effects"></a><a id="varcode.MutationEffect.most_likely_candidate"></a><a id="varcode.MutationEffect.most_likely_effect"></a><a id="varcode.MutationEffect.highest_priority_candidate"></a><a id="varcode.MutationEffect.highest_priority_effect"></a><a id="varcode.MutationEffect.__lt__"></a>[MutationEffect](api_effects.md#varcode.MutationEffect)
 - <a id="varcode.NonsilentCodingMutation"></a>[NonsilentCodingMutation](api_effects.md#varcode.NonsilentCodingMutation)
-- <a id="varcode.MultiOutcomeEffect"></a><a id="varcode.MultiOutcomeEffect.effects"></a><a id="varcode.MultiOutcomeEffect.most_likely_candidate"></a><a id="varcode.MultiOutcomeEffect.most_likely_effect"></a><a id="varcode.MultiOutcomeEffect.highest_priority_candidate"></a><a id="varcode.MultiOutcomeEffect.highest_priority_effect"></a>[MultiOutcomeEffect](api_effects.md#varcode.MultiOutcomeEffect)
 - <a id="varcode.EffectCollection"></a><a id="varcode.EffectCollection.gene_counts"></a><a id="varcode.EffectCollection.filter_by_transcript_expression"></a><a id="varcode.EffectCollection.filter_by_gene_expression"></a><a id="varcode.EffectCollection.filter_by_effect_priority"></a><a id="varcode.EffectCollection.drop_silent_and_noncoding"></a><a id="varcode.EffectCollection.detailed_string"></a><a id="varcode.EffectCollection.top_priority_effect"></a><a id="varcode.EffectCollection.top_priority_effect_per_variant"></a><a id="varcode.EffectCollection.top_priority_effect_per_transcript_id"></a><a id="varcode.EffectCollection.top_priority_effect_per_gene_id"></a><a id="varcode.EffectCollection.effect_expression"></a><a id="varcode.EffectCollection.top_expression_effect"></a><a id="varcode.EffectCollection.to_dataframe"></a><a id="varcode.EffectCollection.to_csv"></a><a id="varcode.EffectCollection.from_csv"></a>[EffectCollection](api_effects.md#varcode.EffectCollection)
 - <a id="varcode.EffectCandidate"></a><a id="varcode.EffectCandidate.short_description"></a><a id="varcode.EffectCandidate.outcomes"></a>[EffectCandidate](api_effects.md#varcode.EffectCandidate)
 - <a id="varcode.candidate_provenance"></a>[candidate_provenance](api_effects.md#varcode.candidate_provenance)
@@ -64,7 +63,6 @@ error defaults, compatibility names, and current typing coverage.
 - <a id="varcodeapply_phase_resolver_to_effects"></a><a id="varcode.apply_phase_resolver_to_effects"></a>[apply_phase_resolver_to_effects](api_phasing.md#varcode.apply_phase_resolver_to_effects)
 - <a id="varcode.GermlineContext"></a><a id="varcode.GermlineContext.from_germline_vcf"></a><a id="varcode.GermlineContext.from_multi_sample_vcf"></a><a id="varcode.GermlineContext.from_variants"></a><a id="varcode.GermlineContext.empty"></a><a id="varcode.GermlineContext.__bool__"></a><a id="varcode.GermlineContext.validate_against"></a><a id="varcode.GermlineContext.variants_in_window"></a>[GermlineContext](api_phasing.md#varcode.GermlineContext)
 - <a id="varcode.Completeness"></a>[Completeness](api_phasing.md#varcode.Completeness)
-- <a id="varcodepredict_germline_aware_effect"></a><a id="varcode.predict_germline_aware_effect"></a>[predict_germline_aware_effect](api_phasing.md#varcode.germline.predict_germline_aware_effect)
 - <a id="varcodeapply_germline_to_transcript"></a><a id="varcode.apply_germline_to_transcript"></a>[apply_germline_to_transcript](api_phasing.md#varcode.germline.apply_germline_to_transcript)
 - [partition_germline_by_phase](api_phasing.md#varcode.germline.partition_germline_by_phase)
 - <a id="varcodeenumerate_phase_hypotheses"></a><a id="varcode.enumerate_phase_hypotheses"></a>[enumerate_phase_hypotheses](api_phasing.md#varcode.germline.enumerate_phase_hypotheses)
@@ -89,18 +87,15 @@ error defaults, compatibility names, and current typing coverage.
 
 ## Annotators
 
-<a id="varcodeeffectannotator"></a><a id="varcodefasteffectannotator"></a><a id="varcodeproteindiffeffectannotator"></a><a id="registry"></a><a id="experimental-transcript-model"></a><a id="varcodetranscriptmodeleffectannotator"></a>[Annotators reference](api_annotators.md)
+<a id="varcodeeffectannotator"></a><a id="registry"></a><a id="experimental-transcript-model"></a>[Annotators reference](api_annotators.md)
 
 - <a id="varcode.EffectAnnotator"></a>[EffectAnnotator](api_annotators.md#varcode.EffectAnnotator)
-- <a id="varcode.FastEffectAnnotator"></a><a id="varcode.FastEffectAnnotator.version"></a><a id="varcode.FastEffectAnnotator.annotate_on_transcript"></a><a id="varcode.FastEffectAnnotator.annotate_with_context"></a>[FastEffectAnnotator](api_annotators.md#varcode.FastEffectAnnotator)
-- <a id="varcode.ProteinDiffEffectAnnotator"></a><a id="varcode.ProteinDiffEffectAnnotator.annotate_with_context"></a><a id="varcode.ProteinDiffEffectAnnotator.annotate_on_transcript"></a>[ProteinDiffEffectAnnotator](api_annotators.md#varcode.annotators.ProteinDiffEffectAnnotator)
+- <a id="varcode.DNAEffectAnnotator"></a>[DNAEffectAnnotator](api_annotators.md#varcode.DNAEffectAnnotator)
 - <a id="varcode.register_annotator"></a>[register_annotator](api_annotators.md#varcode.register_annotator)
 - <a id="varcode.get_annotator"></a>[get_annotator](api_annotators.md#varcode.get_annotator)
 - <a id="varcode.get_default_annotator"></a>[get_default_annotator](api_annotators.md#varcode.get_default_annotator)
 - [resolve_annotator](api_annotators.md#varcode.resolve_annotator)
 - <a id="varcode.set_default_annotator"></a>[set_default_annotator](api_annotators.md#varcode.set_default_annotator)
 - <a id="varcode.use_annotator"></a>[use_annotator](api_annotators.md#varcode.use_annotator)
-- <a id="varcode.TranscriptModelEffectAnnotator"></a><a id="varcode.TranscriptModelEffectAnnotator.annotate_with_context"></a>[TranscriptModelEffectAnnotator](api_annotators.md#varcode.TranscriptModelEffectAnnotator)
 - <a id="varcodeannotate_transcript_with_context"></a><a id="varcode.annotate_transcript_with_context"></a>[annotate_transcript_with_context](api_annotators.md#varcode.transcript_model.annotate_transcript_with_context)
 - <a id="varcodepredict_transcript_model_effect"></a><a id="varcode.predict_transcript_model_effect"></a>[predict_transcript_model_effect](api_annotators.md#varcode.transcript_model.predict_transcript_model_effect)
-- [DNAEffectAnnotator](api_annotators.md#varcode.DNAEffectAnnotator)

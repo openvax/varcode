@@ -16,9 +16,8 @@ def allele():
     return Variant("7", 117531101, "T", "C", genome=81)
 
 
-@pytest.mark.parametrize("backend", ["fast", "protein_diff", "transcript_model"])
 @pytest.mark.parametrize("normal_gt,tumor_gt", [("0/1", "0/1"), ("1/1", "1/1"), ("0/1", "1/1")])
-def test_genotype_calls_do_not_manufacture_loh(allele, backend, normal_gt, tumor_gt, tmp_path):
+def test_genotype_calls_do_not_manufacture_loh(allele, normal_gt, tumor_gt, tmp_path):
     # Fixture construction is shipped with the test, including both genotypes.
     path = tmp_path / "paired.vcf"
     path.write_text(
@@ -28,7 +27,7 @@ def test_genotype_calls_do_not_manufacture_loh(allele, backend, normal_gt, tumor
         f'7\t117531101\t.\tT\tC\t.\tPASS\t.\tGT\t{normal_gt}\t{tumor_gt}\n')
     context = GermlineContext.from_multi_sample_vcf(
         str(path), sample="NORMAL", completeness=Completeness.COMPLETE)
-    effect = next(e for e in allele.effects(annotator=backend, germline=context)
+    effect = next(e for e in allele.effects(germline=context)
                   if e.transcript_id == "ENST00000003084")
     assert isinstance(effect, GermlineAlleleOverlap)
     assert effect.is_germline_overlap
@@ -40,10 +39,9 @@ def test_genotype_calls_do_not_manufacture_loh(allele, backend, normal_gt, tumor
     assert restored.is_germline_overlap and restored.is_loh is None
 
 
-@pytest.mark.parametrize("backend", ["fast", "protein_diff", "transcript_model"])
-def test_missing_genotype_still_only_establishes_overlap(allele, backend):
+def test_missing_genotype_still_only_establishes_overlap(allele):
     context = GermlineContext.from_variants([allele])
-    effects = allele.effects(annotator=backend, germline=context)
+    effects = allele.effects(germline=context)
     assert effects
     assert all(isinstance(e, GermlineAlleleOverlap) for e in effects)
     assert all(e.is_loh is None for e in effects)

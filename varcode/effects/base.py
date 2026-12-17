@@ -81,7 +81,6 @@ class MutationEffect(EffectInspectionMixin, Serializable):
         from .structural_serialization import needs_effect_graph_serialization
 
         if (getattr(self.variant, "is_structural", False)
-                or isinstance(self, MultiOutcomeEffect)
                 or "source_evidence" in self.__dict__
                 or needs_effect_graph_serialization(self)):
             # Evidence contains dictionaries and candidates can point back
@@ -322,9 +321,8 @@ class MutationEffect(EffectInspectionMixin, Serializable):
         """Candidate outcomes in producer order, or ``()`` for bare effects.
 
         Every effect exposes the same candidate surface: default ``"dna"``
-        effects, ``"transcript_model"`` effects, and :class:`MultiOutcomeEffect`
-        containers return their candidate tuple here; bare ``"fast"`` effects
-        return ``()``. Use :meth:`add_candidates` to append RNA, splice, or
+        effects and structural/haplotype containers return their candidate
+        tuple here. Use :meth:`add_candidates` to append RNA, splice, or
         motif observations without touching private attributes.
         """
         if "candidates" in self.__dict__:
@@ -399,26 +397,6 @@ class MutationEffect(EffectInspectionMixin, Serializable):
         """Inner :class:`MutationEffect` of :attr:`highest_priority_candidate`, or ``None``."""
         candidate = self.highest_priority_candidate
         return candidate.effect if candidate is not None else None
-
-
-class MultiOutcomeEffect(MutationEffect):
-    """Marker base class for legacy container effects representing a set of
-    plausible outcomes rather than a single deterministic effect.
-
-    All candidate accessors (:attr:`candidates`, :attr:`effects`,
-    :attr:`most_likely_candidate`, :attr:`most_likely_effect`,
-    :attr:`highest_priority_candidate`, :attr:`highest_priority_effect`, and
-    :meth:`add_candidates`) live on :class:`MutationEffect` itself so ordinary
-    classified effects and legacy outcome containers share one uniform API.
-
-    Subclasses override ``_get_candidates()`` and expose ``priority_class``.
-    Downstream consumers can inspect ``effect.candidates`` directly or use
-    :func:`varcode.iter_candidate_paths` / :func:`varcode.iter_candidate_effects`.
-    """
-
-    def _get_candidates(self) -> tuple[Candidate, ...]:
-        raise NotImplementedError(
-            "%s must implement _get_candidates" % type(self).__name__)
 
 
 class Intergenic(MutationEffect):
@@ -607,13 +585,9 @@ class Unresolved(TranscriptMutationEffect):
     @property
     def priority_class(self) -> type[MutationEffect]:
         """Retain reference severity without asserting a patient consequence."""
-        from .effect_ordering import (
-            select_between_exonic_splice_site_and_alternate_effect)
         if self.reference_effect is None:
             return Unresolved
-        ranked = select_between_exonic_splice_site_and_alternate_effect(
-            self.reference_effect)
-        return getattr(ranked, "priority_class", None) or type(ranked)
+        return getattr(self.reference_effect, "priority_class", None) or type(self.reference_effect)
 
     @property
     def short_description(self):
@@ -700,10 +674,29 @@ class Exonic(TranscriptMutationEffect):
     pass
 
 
+class ExonLoss(Exonic):
+    """Deletion of one or more exons in a transcript."""
+
+    def __init__(self, variant, transcript, exons):
+        Exonic.__init__(self, variant, transcript)
+        self.exons = exons
+
+    def __str__(self):
+        return "ExonLoss(%s, %s, %s)" % (
+            self.variant,
+            self.transcript,
+            "+".join(str(exon) for exon in self.exons))
+
+    @property
+    def short_description(self) -> str:
+        return "exon-loss"
+
+    _default_modifies_protein_sequence = True
+    _default_modifies_coding_sequence = True
+
 
 __all__ = [
     "MutationEffect",
-    "MultiOutcomeEffect",
     "Intergenic",
     "Intragenic",
     "TranscriptMutationEffect",
@@ -716,4 +709,5 @@ __all__ = [
     "ThreePrimeUTR",
     "Intronic",
     "Exonic",
+    "ExonLoss",
 ]

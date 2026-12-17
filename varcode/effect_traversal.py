@@ -60,7 +60,7 @@ def iter_candidate_paths(
     Traversal does not split or merge those outcomes. Use
     :func:`iter_candidate_effects` only when provenance is unnecessary.
     """
-    from .effects.effect_classes import MultiOutcomeEffect
+    from .effects.effect_classes import StructuralVariantEffect
 
     pending: list[tuple[MutationEffect | None, CandidatePath, frozenset[int], bool]] = [
         (effect, (), frozenset(), False)]
@@ -74,9 +74,9 @@ def iter_candidate_paths(
             continue
         children = get_effect_candidates(current)
         if not children:
-            yield (None if isinstance(current, MultiOutcomeEffect) else current), path
+            yield (None if isinstance(current, StructuralVariantEffect) else current), path
             continue
-        if not isinstance(current, MultiOutcomeEffect) and not any(
+        if not isinstance(current, StructuralVariantEffect) and not any(
                 child.effect is current for child in children):
             yield current, path
         ancestors = ancestors | {id(current)}

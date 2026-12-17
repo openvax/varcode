@@ -8,7 +8,7 @@ from pyensembl import cached_release
 from varcode import Variant
 from varcode.effects import (
     Deletion, EffectCollection, FrameShift, FrameShiftTruncation, Insertion,
-    Intergenic, LargeDeletion, NormalSplicing, PrematureStop,
+    Intergenic, LargeDeletion, PrematureStop,
     StructuralVariantEffect, Substitution,
 )
 from varcode.effects.classify import classify_from_protein_diff
@@ -55,7 +55,6 @@ def test_repeat_normalization_keeps_the_most_c_terminal_equivalent_deletion(
     assert effect.mutant_protein_sequence == mutant
 
 
-@pytest.mark.parametrize("annotator", ["fast", "protein_diff", "transcript_model"])
 @pytest.mark.parametrize("tid,contig,pos,ref,alt,offset,deleted,description,range_description", [
     # The GOLGA5 KK repeat from #643; Ensembl 81 retains the same K405
     # deletion as the reported Ensembl 87 model and is provisioned in CI.
@@ -65,11 +64,11 @@ def test_repeat_normalization_keeps_the_most_c_terminal_equivalent_deletion(
     ("ENST00000269305", "17", 7676589, "CTC", "", 2, "E", "p.E3del", "p.E3del"),
 ])
 def test_native_deletion_labels_and_archives(
-        annotator, tid, contig, pos, ref, alt, offset, deleted, description, range_description):
+        tid, contig, pos, ref, alt, offset, deleted, description, range_description):
     genome = cached_release(81)
     transcript = genome.transcript_by_id(tid)
     variant = Variant(contig, pos, ref, alt, genome)
-    effect = variant.effect_on_transcript(transcript, annotator=annotator)
+    effect = variant.effect_on_transcript(transcript)
     effect = getattr(effect, "effect_if_splicing_unchanged", effect)
     assert type(effect) is Deletion
     assert effect.aa_mutation_start_offset == offset
@@ -103,23 +102,17 @@ def test_deletion_notation_does_not_change_other_consequences(make_effect, descr
 def test_deletion_notation_propagates_through_delegated_descriptions():
     transcript = transcript_for("MALKT")
     deletion = Deletion(None, transcript, 1, "AL")
-    normal = NormalSplicing(None, transcript, None, coding_effect=deletion)
     structural = StructuralVariantEffect(None, transcript, primary_effects=[deletion])
-    for effect, sequence, endpoints in [
-        (normal, "normal-splicing (p.AL2del)", "normal-splicing (p.A2_L3del)"),
-        (structural, "p.AL2del", "p.A2_L3del"),
-    ]:
-        assert effect.short_description == sequence
-        assert effect.format_short_description() == sequence
-        assert effect.format_short_description(deletion_notation="range") == endpoints
-        assert effect.short_description == sequence
+    assert structural.short_description == "p.AL2del"
+    assert structural.format_short_description() == "p.AL2del"
+    assert structural.format_short_description(deletion_notation="range") == "p.A2_L3del"
+    assert structural.short_description == "p.AL2del"
 
 
 def test_empty_and_specialized_wrappers_retain_their_labels():
     transcript = transcript_for("MALK")
     deletion = Deletion(None, transcript, 1, "AL")
     for effect, description in [
-        (NormalSplicing(None, transcript, None), "normal-splicing"),
         (StructuralVariantEffect(None, transcript), "unresolved-structural-transcript"),
         (LargeDeletion(None, transcript, affected_exons=[], primary_effects=[deletion]), "sv-deletion"),
     ]:

@@ -225,11 +225,9 @@ def test_germline_aware_mt_classification_uses_vertebrate_table():
     translation does, otherwise the same TGA->stop / AGA->Arg
     mis-classifications would resurface in the germline path.
     """
-    from varcode import GermlineContext, predict_germline_aware_effect
-    from varcode.annotators.registry import get_annotator
+    from varcode import GermlineContext
 
     transcript = ensembl_grch38.transcript_by_id(MT_CO1_TRANSCRIPT_ID)
-    annotator = get_annotator("protein_diff")
 
     # Somatic TCA->TGA at aa 279: Ser->Trp under mt (would be
     # PrematureStop under standard).
@@ -238,8 +236,7 @@ def test_germline_aware_mt_classification_uses_vertebrate_table():
     germline = Variant("MT", 6098, "A", "T", ensembl_grch38)
     gctx = GermlineContext.from_variants([germline])
 
-    effect = predict_germline_aware_effect(
-        somatic, transcript, gctx, annotator)
+    effect = somatic.effect_on_transcript(transcript, germline=gctx)
     assert type(effect).__name__ == "Substitution", (
         "Germline-aware mt classification regressed to nuclear table: "
         "got %s (%s). Expected Substitution S->W under mt table."

@@ -43,11 +43,11 @@ The wrapper is the cheapest answer.
 Where ``EffectCandidate`` appears
 ---------------------------------
 
-:attr:`MultiOutcomeEffect.candidates` returns
-``tuple[EffectCandidate, ...]`` on every subclass (#382). When
-callers only need the underlying Effects (no provenance), the
-:attr:`MultiOutcomeEffect.effects` convenience property unwraps:
-``tuple(c.effect for c in self.candidates)``.
+:attr:`MutationEffect.candidates` returns
+``tuple[EffectCandidate, ...]`` on every annotated effect (#382). When
+callers only need the underlying Effects (no provenance), unwrap via
+``tuple(c.effect for c in effect.candidates)`` (or
+:func:`~varcode.iter_candidate_effects`).
 
 External integrations (splice predictors, RNA-evidence callers,
 long-read assembly tools) construct :class:`EffectCandidate`

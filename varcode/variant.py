@@ -550,10 +550,10 @@ class Variant(Serializable):
     ) -> EffectCollection:
         """Predict the variant's effects on overlapping transcripts.
 
-        The default composes phase, splice and local structural edits into
-        baseline/mutant transcript comparisons. The ranked effect retains
-        alternatives in ``candidates``. Explicit ``annotator="fast"`` preserves
-        the legacy splice/phase/SV wrappers.
+        The default ``"dna"`` annotator composes phase, splice, and local
+        structural edits into baseline/mutant transcript comparisons, retaining
+        alternatives in flat :class:`~varcode.EffectCandidate` entries on
+        ``.candidates``.
 
         Parameters
         ----------
@@ -580,7 +580,6 @@ class Variant(Serializable):
             Optional source of observed outcomes. Exact full-cDNA matches
             support compatible hypotheses without discarding other baselines.
             Missing sequence remains unavailable; counts are not probabilities.
-            Legacy annotators retain their documented reconciliation behavior.
 
         germline : GermlineContext or None
             Supplied patient alleles across the transcript span. Unknown phase

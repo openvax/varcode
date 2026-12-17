@@ -41,9 +41,7 @@ local amino-acid changes match.
 
 The default considers supplied germline calls across the whole transcript span.
 Unknown phase produces alternatives or a hypothesis limit; missing germline
-calls cannot be recovered. The explicit compatibility selections `fast` and
-`protein_diff` retain their local germline lookup. See
-[annotation choices](experimental_annotators.md).
+calls cannot be recovered. See [annotation pipeline](experimental_annotators.md).
 
 ## Selenocysteine
 
@@ -91,8 +89,8 @@ junction coordinates and open rearrangement templates directly:
 
 ## Related objects
 
-Effects produced by `annotator="dna"` (the default) and
-`annotator="transcript_model"` retain their candidates, paired `outcomes`,
+Effects produced by `annotator="dna"` (the default) and direct
+`predict_transcript_model_effect` calls retain their candidates, paired `outcomes`,
 baseline and mutant products, evidence, and ranking through
 `EffectCollection.to_json()` / `from_json()` and individual effect
 serialization (`effect_to_json()` / `effect_from_json()`). Extra-ORF effects
@@ -109,7 +107,7 @@ reference annotation data.
 
 The [API reference](api_rna.md#mutant-transcripts) lists model fields and
 construction helpers; see [result access](experimental_annotators.md#transcript-model-results)
-for comparing `dna` and `transcript_model` outputs.
+for inspecting `EffectCandidate` and `MutantTranscript` outputs.
 
 
 Ambiguous reference codons retain their uniquely determined amino acid, or `X`

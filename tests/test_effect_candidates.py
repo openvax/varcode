@@ -14,18 +14,15 @@
 
 The type is deliberately minimal (dataclass + one helper), so tests
 focus on (a) the contract — defaults, frozen semantics — and (b) the
-``MultiOutcomeEffect.candidates`` harmonized accessor lifting existing
-``candidates`` into the new shape.
+unified ``MutationEffect.candidates`` accessor across point, splice,
+and structural effects.
 """
 
 import pytest
 from pyensembl import cached_release
 
-from varcode import EffectCandidate, Variant, candidates_from_effects
-from varcode.effects.effect_classes import (
-    ExonicSpliceSite,
-    MultiOutcomeEffect,
-)
+from varcode import DNAEffectAnnotator, EffectCandidate, Variant, candidates_from_effects
+from varcode.effects.structural import predict_structural_variant_effect
 
 ensembl_grch38 = cached_release(81)
 
@@ -75,30 +72,26 @@ def test_candidates_from_effects_tags_source():
     assert all(o.source == "test_source" for o in outcomes)
 
 
-@pytest.mark.usefixtures("legacy_annotator")
-def test_exonic_splice_site_exposes_outcomes():
-    """Real integration: an SNV at the last base of an exon yields an
-    ExonicSpliceSite with splicing mechanism candidates attached directly
-    to ``.candidates``."""
+def test_exonic_splice_boundary_exposes_candidates():
+    """Real integration: an SNV at the last base of an exon exposes flat
+    EffectCandidate outcomes directly on ``.candidates``."""
     # CFTR exon 3 ends at 117531114 (last exon base).
     variant = Variant("7", 117531114, "G", "A", ensembl_grch38)
     transcript = ensembl_grch38.transcript_by_id("ENST00000003084")
     effect = variant.effect_on_transcript(transcript)
-    assert isinstance(effect, MultiOutcomeEffect)
-    assert isinstance(effect, ExonicSpliceSite)
 
     outcomes = effect.candidates
-    assert len(outcomes) >= 2  # NormalSplicing + at least one mechanism
+    assert len(outcomes) >= 2
     assert all(isinstance(o, EffectCandidate) for o in outcomes)
-    # All candidates default to varcode-source.
-    assert all(o.source == "varcode" for o in outcomes)
+    assert all(o.source == "varcode.dna" for o in outcomes)
+    assert any("exon_skip" in o.mechanisms for o in outcomes)
 
 
 def test_sv_outcomes_carry_sv_type_in_evidence():
     """:class:`StructuralVariantEffect.candidates` attaches the
     ``sv_type`` to each outcome's evidence so consumers iterating
     outcomes can filter by SV kind uniformly (#339)."""
-    from varcode import StructuralVariant, FastEffectAnnotator
+    from varcode import StructuralVariant
     transcript = ensembl_grch38.transcript_by_id("ENST00000003084")
     sv = StructuralVariant(
         contig="7",
@@ -106,7 +99,7 @@ def test_sv_outcomes_carry_sv_type_in_evidence():
         end=transcript.start + 5_000,
         sv_type="DEL",
         genome=ensembl_grch38)
-    effect = FastEffectAnnotator().annotate_on_transcript(sv, transcript)
+    effect = predict_structural_variant_effect(sv, transcript)
     outcomes = effect.candidates
     assert len(outcomes) >= 1
     for o in outcomes:
@@ -117,7 +110,7 @@ def test_uniform_iteration_sv_and_splice_outcomes():
     """The point of #339: downstream code iterating
     ``outcome.effect.short_description`` works across SV and splice
     outcomes without any ``isinstance`` branching."""
-    from varcode import StructuralVariant, FastEffectAnnotator
+    from varcode import StructuralVariant
     from varcode.effects.effect_classes import MutationEffect
 
     transcript = ensembl_grch38.transcript_by_id("ENST00000003084")
@@ -128,8 +121,7 @@ def test_uniform_iteration_sv_and_splice_outcomes():
         end=transcript.start + 5_000,
         sv_type="DEL",
         genome=ensembl_grch38)
-    sv_effect = FastEffectAnnotator().annotate_on_transcript(
-        sv, transcript)
+    sv_effect = DNAEffectAnnotator().annotate_on_transcript(sv, transcript)
 
     splice_variant = Variant("7", 117531115, "G", "A", ensembl_grch38)
     splice_effects = splice_variant.effects()

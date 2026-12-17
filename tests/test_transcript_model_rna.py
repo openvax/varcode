@@ -26,10 +26,10 @@ def observation(effect, model_id="observed", read_count=7):
 
 def test_rna_support_selects_matching_normal_product_and_keeps_alternatives(inputs):
     transcript, variant = inputs
-    original = variant.effect_on_transcript(transcript, annotator="transcript_model")
+    original = variant.effect_on_transcript(transcript)
     normal = next(c.effect for c in original.candidates if isinstance(c.effect, Intronic))
     evidence = RNAEvidence([observation(normal)])
-    results = variant.effects(annotator="transcript_model", rna_resolver=evidence,
+    results = variant.effects(rna_resolver=evidence,
                               transcript_filter=lambda t: t.id == transcript.id)
     result, = results
     assert isinstance(original, Deletion)
@@ -53,10 +53,10 @@ def test_same_rna_support_preserves_distinct_patient_baselines(inputs):
     germline = Variant("7", 117531113, "A", "C", transcript.genome)
     context = GermlineContext.from_variants([germline])
     original = variant.effect_on_transcript(
-        transcript, annotator="transcript_model", germline=context)
+        transcript, germline=context)
     skipped = next(c.effect for c in original.candidates if isinstance(c.effect, Deletion))
     results = variant.effects(
-        annotator="transcript_model", germline=context,
+        germline=context,
         rna_resolver=RNAEvidence([observation(skipped)]),
         transcript_filter=lambda t: t.id == transcript.id)
     supported = [o for c in results[0].candidates for o in c.outcomes
@@ -75,7 +75,7 @@ def test_same_rna_support_preserves_distinct_patient_baselines(inputs):
 @pytest.mark.parametrize("status", ["junction_fragment", "partial_start"])
 def test_partial_rna_remains_an_observed_product_without_reference_completion(inputs, status):
     transcript, variant = inputs
-    original = variant.effect_on_transcript(transcript, annotator="transcript_model")
+    original = variant.effect_on_transcript(transcript)
     model = MutantTranscript.from_sequence(
         "ATGGCTTAA", reference_transcript=transcript, mutant_protein_sequence="MA",
         annotator_name="reads", evidence={"sequence_status": status})
@@ -108,7 +108,7 @@ def test_partial_rna_remains_an_observed_product_without_reference_completion(in
 
 def test_reference_completion_is_not_full_observed_rna_support(inputs):
     transcript, variant = inputs
-    original = variant.effect_on_transcript(transcript, annotator="transcript_model")
+    original = variant.effect_on_transcript(transcript)
     normal = next(c.effect for c in original.candidates if isinstance(c.effect, Intronic))
     assumed = make_rna_outcome(normal, source="varcode_reference_completion",
                               extra_evidence={"reference_completion": {"assumed_spans": (0, 10)}})
@@ -127,8 +127,7 @@ def test_joint_product_uses_rna_evidence_attached_to_nonprimary_member(inputs):
     transcript, _ = inputs
     variants = [Variant("7", 117530914, "G", "T", transcript.genome),
                 Variant("7", 117530915, "T", "A", transcript.genome)]
-    options = dict(annotator="transcript_model",
-                   phase_resolver=SimpleNamespace(in_cis=lambda *args, **kwargs: True),
+    options = dict(phase_resolver=SimpleNamespace(in_cis=lambda *args, **kwargs: True),
                    transcript_filter=lambda t: t.id == transcript.id)
     original, = [e for e in VariantCollection(variants).effects(**options)
                  if len(getattr(e, "variants", ())) == 2]
@@ -153,7 +152,6 @@ def test_phase_resolver_partial_model_uses_same_refinement_as_rna_resolver(input
         "ATGGCTTAA", reference_transcript=transcript, mutant_protein_sequence="MA",
         annotator_name="reads", evidence={"sequence_status": "junction_fragment"})
     effects = variant.effects(
-        annotator="transcript_model",
         phase_resolver=SimpleNamespace(mutant_transcript=lambda *args: model),
         transcript_filter=lambda t: t.id == transcript.id)
     result, = effects

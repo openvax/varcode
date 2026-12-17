@@ -32,7 +32,7 @@ splice hypothesis may retain. `effect.baseline_transcript` and
 `effect.mutant_transcript` retain the actual products compared. The baseline
 includes inherited alleles assigned in cis by each hypothesis. The same
 `germline=`, `phase_resolver=` and `rna_resolver=` inputs compose through the
-[shared transcript pipeline](experimental_annotators.md#comparing-annotators).
+[shared transcript pipeline](experimental_annotators.md#using-the-pipeline-and-direct-transcript-model).
 
 ## Constructing a `GermlineContext`
 
@@ -139,9 +139,10 @@ Each `EffectCandidate` retains its baseline and mutant products on
 `candidate.effect`, along with `candidate.phase`, `candidate.mechanisms`, and
 `candidate.uncertainty`. Missing intronic sequence, conflicting edits and
 unsupported rearrangements remain explicit unresolved results rather than
-reference-relative substitutes; inspect `candidate.effect.baseline_transcript`
-and `candidate.effect.mutant_transcript` (or `annotator="transcript_model"` for
-nested `candidate.outcomes` with explicit `baseline_splice_plan` objects).
+reference-relative substitutes; inspect `candidate.effect.baseline_transcript`,
+`candidate.effect.mutant_transcript`, and `candidate.outcomes` (which carry
+explicit `baseline_splice_plan` objects when splice/phase hypotheses are
+enumerated).
 
 A germline-disrupted site retains all compatible baseline mechanisms. An
 unchanged active site uses the same mechanism on both sides of the comparison;
@@ -152,12 +153,6 @@ When all inherited edits are in trans, the affected haplotype has the reference
 baseline. Missing germline information cannot establish that the patient has
 that baseline. For unavailable fields, see
 [sequence availability](transcript_models.md#sequence-access).
-
-The explicit `annotator="fast"` compatibility path retains local germline
-lookup, phase-tagged `.candidates` on effects when phase is unknown, and
-`Unresolved` with `mechanism="germline_composition"` for combinations it cannot
-compose. Its `reference_effect` is a diagnostic without germline context, not a
-patient consequence.
 
 ## Loss of heterozygosity (LOH)
 
@@ -210,10 +205,10 @@ and somatic alleles, applying each inherited allele once; see
 ## Lower-level helpers
 
 The high-level `effects(germline=...)` path uses the shared transcript model.
-`predict_transcript_model_effect` accepts an explicit known-cis group and
-supplied germline variants. The existing `predict_germline_aware_effect` and
-`apply_germline_to_transcript` helpers remain available for compatibility and
-custom small-edit annotators; they retain their local/cDNA-edit contracts.
+`predict_transcript_model_effect` and `annotate_transcript_with_context` accept
+an explicit known-cis group and supplied germline variants or context.
+`apply_germline_to_transcript` remains available for callers that want the
+germline-applied `MutantTranscript` directly.
 
 ## Related guides
 

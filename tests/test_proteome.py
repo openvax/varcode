@@ -18,8 +18,8 @@ from varcode.effect_hypotheses import (
     merge_classified_outcomes,
 )
 from varcode.effects import (
-    CrypticAcceptor, CrypticDonor, Deletion, Failure, GeneFusion, Intergenic, Intragenic, IntronRetention,
-    SpliceAcceptor, SpliceDonor, Substitution, Unresolved,
+    Deletion, Failure, GeneFusion, Intergenic, Intragenic,
+    Substitution, Unresolved,
 )
 from varcode.germline_phasing import PhasePartition
 from varcode.orf import ORFAnnotation, ORFOutcome, ORFProduct, annotate_orf_variants
@@ -262,44 +262,19 @@ def test_unknown_extension_fields_survive_and_nonportable_values_fail(effect, tm
 def test_splice_alternatives_and_added_rna_context_survive(effect):
     other = Deletion(effect.variant, effect.transcript, 1, "A")
     unresolved = Unresolved(effect.variant, effect.transcript, "retained_intron", "DNA unavailable")
-    splice = SpliceDonor(effect.variant, effect.transcript, effect.transcript.exons[0], 1)
-    splice.candidates = (
-        EffectCandidate(effect, source="varcode_splice", evidence={"rank": 0}),
-        EffectCandidate(other, source="varcode_splice", evidence={"rank": 1}),
-        EffectCandidate(unresolved, source="varcode_splice", evidence={"rank": 2}),
+    host = Substitution(effect.variant, effect.transcript, 1, "A", "T")
+    host.candidates = (
+        EffectCandidate(effect, source="varcode.dna", evidence={"rank": 0}),
+        EffectCandidate(other, source="varcode.dna", evidence={"rank": 1}),
+        EffectCandidate(unresolved, source="varcode.dna", evidence={"rank": 2}),
     )
-    splice.add_candidates((EffectCandidate(other, source="RNA", evidence={"reads": ["read1"]}),))
-    predicted = to_proteome([splice])
+    host.add_candidates((EffectCandidate(other, source="RNA", evidence={"reads": ["read1"]}),))
+    predicted = to_proteome([host])
     assert len(comparisons(predicted)) == 4
     assert {entry.sequence for entry in predicted} == {"MTK", "MK"}
     assert len(predicted.by_sequence()["MK"]) == 2
     assert next(r for r in comparisons(predicted) if r.status == "unresolved").payload["omission_reason"] == "DNA unavailable"
     assert any(r.payload["contexts"][-1].get("source") == "RNA" for r in comparisons(predicted))
-
-
-def test_cryptic_positions_distinguish_otherwise_identical_comparisons(effect, tmp_path):
-    signal = SpliceDonor(effect.variant, effect.transcript, effect.transcript.exons[0], 1)
-    candidates = tuple(EffectCandidate(CrypticDonor(
-        effect.variant, effect.transcript, signal, effect.transcript.exons[0],
-        cryptic_genomic_position=position)) for position in (15, 18))
-    splice = SpliceDonor(effect.variant, effect.transcript, effect.transcript.exons[0], 1)
-    splice.candidates = candidates
-    predicted = to_proteome(splice)
-    records = comparisons(predicted)
-    assert len(records) == 2
-    assert {r.status for r in records} == {"sequence_unavailable"}
-    assert {r.payload["effect_description"] for r in records} == {"cryptic-donor (predicted)"}
-    assert {r.payload["native"]["nodes"][0][1]["cryptic_genomic_position"] for r in records} == {15, 18}
-    reversed_splice = SpliceDonor(effect.variant, effect.transcript, effect.transcript.exons[0], 1)
-    reversed_splice.candidates = candidates[::-1]
-    assert {r.key for r in comparisons(to_proteome(reversed_splice))} == {r.key for r in records}
-    path = tmp_path / "cryptic.json.gz"
-    predicted.save(path)
-    assert graph(orfdata.Proteome.load(path)) == graph(predicted)
-    standalone = to_proteome(splice.candidates)
-    assert len(comparisons(standalone)) == 2
-    assert len({r.key for r in standalone.records if r.kind == "event"}) == 2
-    assert graph(standalone.merge(to_proteome(splice.candidates[::-1]))) == graph(standalone)
 
 
 def test_equal_fusion_sequences_retain_transcript_model_associations(effect, tmp_path):
@@ -338,54 +313,29 @@ def test_equal_fusion_sequences_retain_transcript_model_associations(effect, tmp
         to_proteome(observed)
 
 
-@pytest.mark.parametrize("mechanism,coordinates", [
-    (CrypticAcceptor, ({"cryptic_genomic_position": 15}, {"cryptic_genomic_position": 18})),
-    (IntronRetention, ({"retained_intron_start": 13, "retained_intron_end": 15},
-                      {"retained_intron_start": 13, "retained_intron_end": 18})),
-])
-def test_standalone_mechanism_coordinates_do_not_hide_output_conflicts(effect, mechanism, coordinates):
-    signal_class = SpliceAcceptor if mechanism is CrypticAcceptor else SpliceDonor
-    signal = signal_class(effect.variant, effect.transcript, effect.transcript.exons[0], 1)
-    extra = {"affected_exon": effect.transcript.exons[0]} if mechanism is CrypticAcceptor else {}
-
-    def candidate(position, protein):
-        return mechanism(effect.variant, effect.transcript, signal, **extra, **position,
-                         mutant_protein_sequence=protein)
-
-    first, second = [candidate(position, "MTK") for position in coordinates]
-    predicted = to_proteome([first, second])
-    assert len(predicted.proteins) == len(comparisons(predicted)) == 2
-    assert len(predicted.by_sequence()["MTK"]) == 2
-    with pytest.raises(ValueError, match="Conflicting producer record"):
-        to_proteome([first, candidate(coordinates[0], "MTR")])
-
-
 @pytest.mark.parametrize("in_cis", [False, True])
 def test_single_germline_hypothesis_preserves_provenance(in_cis, tmp_path):
-    from varcode import GermlineContext, predict_germline_aware_effect
-    from varcode.annotators.registry import get_default_annotator
+    from varcode import GermlineContext
     from .test_germline_effects import _cftr, _somatic, _same_codon_germline, _StubPhaseResolver
 
     variant, transcript, background = _somatic(), _cftr(), _same_codon_germline()
-    annotator = get_default_annotator()
-    plain = annotator.annotate_on_transcript(variant, transcript)
-    phased = predict_germline_aware_effect(
-        variant, transcript, GermlineContext.from_variants([background]), annotator,
-        phase_resolver=_StubPhaseResolver(in_cis_answer=in_cis))
-    assert phased.germline_phase_state == "phased"
-    assert phased.germline_variants_in_window == (background,)
+    plain = variant.effect_on_transcript(transcript)
+    phased = variant.effect_on_transcript(
+        transcript,
+        germline=GermlineContext.from_variants([background]),
+        phase_resolver=_StubPhaseResolver(in_cis_answer=in_cis),
+    )
+    expected_state = "cis" if in_cis else "trans"
+    assert (background, expected_state) in phased.candidates[0].phase
     if not in_cis:
         assert phased.mutant_protein_sequence == plain.mutant_protein_sequence
     predicted = to_proteome(phased)
     assert graph(predicted) != graph(to_proteome(plain))
     assert len(predicted.merge(to_proteome(plain)).proteins) == 2
     native = type(phased).from_json(phased.to_json())
-    assert native.germline_phase_state == phased.germline_phase_state
-    assert native.germline_variants_in_window == phased.germline_variants_in_window
+    assert native.candidates[0].phase == phased.candidates[0].phase
     assert graph(to_proteome(native)) == graph(predicted)
     assert len(EffectCollection([phased])) == 1  # graph serialization remains hashable
-    archive = json.dumps(graph(predicted))
-    assert "germline_phase_state" in archive and "germline_variants_in_window" in archive
     path = tmp_path / "single-phase.json.gz"
     predicted.save(path)
     assert graph(orfdata.Proteome.load(path)) == graph(predicted)
@@ -546,7 +496,7 @@ def test_optional_dependency_does_not_load_at_import():
 def test_collection_version_is_not_assigned_to_a_different_producer(effect):
     effect.annotator = "external_annotator"
     effect.annotator_version = None
-    entry, = to_proteome(EffectCollection([effect], annotator="fast", annotator_version="99"))
+    entry, = to_proteome(EffectCollection([effect], annotator="dna", annotator_version="99"))
     assert entry.producer.tool == "unknown"
     assert entry.producer.tool_version is None
     assert entry.producer.method == "external_annotator"
@@ -619,8 +569,7 @@ def test_exporter_version_does_not_change_native_prediction_identity(effect, mon
     assert len(first.merge(second).proteins) == 1
 
 
-@pytest.mark.usefixtures("legacy_annotator")
-def test_legacy_germline_phase_candidates_export_and_archive(tmp_path):
+def test_germline_phase_candidates_export_and_archive(tmp_path):
     from varcode import GermlineContext
     from varcode.effects.structural_serialization import structural_effect_from_dict, structural_effect_to_dict
     from .test_germline_effects import _somatic, _same_codon_germline, CFTR_ID
@@ -628,7 +577,6 @@ def test_legacy_germline_phase_candidates_export_and_archive(tmp_path):
     variant = _somatic()
     germline = GermlineContext.from_variants([_same_codon_germline()])
     effect, = [e for e in variant.effects(germline=germline) if e.transcript_id == CFTR_ID]
-    assert effect.germline_phase_state == "unknown"
     assert len(effect.candidates) == 2
     predicted = to_proteome([effect])
     assert {r.payload["effect_description"] for r in comparisons(predicted)} == {"p.L159M", "p.S159T"}
@@ -636,10 +584,10 @@ def test_legacy_germline_phase_candidates_export_and_archive(tmp_path):
     restored = structural_effect_from_dict(type(effect), state, schema="orf_effect_schema")
     assert [c.effect.short_description for c in restored.candidates] == [c.effect.short_description for c in effect.candidates]
     assert [
-        (c.evidence["phase_state"], c.evidence["haplotype"], tuple(v.short_description for v in c.evidence["germline_variants"]))
+        tuple((v.contig, v.start, v.ref, v.alt, state) for v, state in c.phase)
         for c in restored.candidates
     ] == [
-        (c.evidence["phase_state"], c.evidence["haplotype"], tuple(v.short_description for v in c.evidence["germline_variants"]))
+        tuple((v.contig, v.start, v.ref, v.alt, state) for v, state in c.phase)
         for c in effect.candidates
     ]
     path = tmp_path / "phase.json.gz"

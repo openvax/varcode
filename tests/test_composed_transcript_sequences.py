@@ -27,14 +27,13 @@ def edited(sequence, transcript, variant):
     return sequence[:offset] + variant.alt + sequence[offset + len(variant.ref):]
 
 
-@pytest.mark.parametrize("annotator", ["fast", "protein_diff", "transcript_model"])
-def test_patient_sequences_keep_inherited_residue_outside_somatic_codon(cftr, annotator):
+def test_patient_sequences_keep_inherited_residue_outside_somatic_codon(cftr):
     somatic = Variant("7", 117531100, "T", "A", cftr.genome)
     germline = Variant("7", 117531097, "A", "C", cftr.genome)
     baseline = edited(cftr.sequence, cftr, germline)
     mutant = edited(baseline, cftr, somatic)
     result = somatic.effect_on_transcript(
-        cftr, annotator=annotator,
+        cftr,
         germline=GermlineContext.from_variants([germline]),
         phase_resolver=SimpleNamespace(in_cis=lambda *args: True))
     assert result.short_description == "p.L159M"
@@ -54,7 +53,7 @@ def test_patient_sequences_keep_inherited_residue_outside_somatic_codon(cftr, an
 
 def test_unavailable_splice_product_does_not_borrow_canonical_sequence(cftr):
     somatic = Variant("7", 117531115, "G", "A", cftr.genome)
-    result = somatic.effect_on_transcript(cftr, annotator="transcript_model")
+    result = somatic.effect_on_transcript(cftr)
     unavailable = [outcome for candidate in result.candidates
                    for outcome in candidate.outcomes if isinstance(outcome.effect, Unresolved)]
     assert {outcome.effect.mechanism for outcome in unavailable} == {"intron_retention", "cryptic"}
@@ -69,7 +68,7 @@ def test_unavailable_splice_product_does_not_borrow_canonical_sequence(cftr):
 
 def test_resolved_splice_and_normal_products_use_standard_sequence_access(cftr):
     somatic = Variant("7", 117531115, "G", "A", cftr.genome)
-    result = somatic.effect_on_transcript(cftr, annotator="transcript_model")
+    result = somatic.effect_on_transcript(cftr)
     for candidate in result.candidates:
         for outcome in candidate.outcomes:
             if isinstance(outcome.effect, Unresolved):
@@ -85,7 +84,7 @@ def test_full_transcript_uses_distant_supplied_germline(cftr, cis):
     somatic = Variant("7", 117531100, "T", "A", cftr.genome)
     germline = Variant("7", 117587799, "A", "C", cftr.genome)
     result = somatic.effect_on_transcript(
-        cftr, annotator="transcript_model",
+        cftr,
         germline=GermlineContext.from_variants([germline]),
         phase_resolver=SimpleNamespace(in_cis=lambda *args: cis))
     baseline_sequences = ({cftr.sequence, edited(cftr.sequence, cftr, germline)}

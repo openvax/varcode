@@ -3,9 +3,8 @@
 Use `Variant.effects()` for all overlapping transcripts,
 `Variant.effect_on_transcript()` for one selected transcript, and
 `VariantCollection.effects()` for a batch. They share annotator selection
-rules. The default is `dna` (`DNAEffectAnnotator`); alternative
-implementations (`transcript_model`, `fast`) do not silently fall back to it
-for unsupported inputs.
+rules. The sole built-in annotator is `dna` (`DNAEffectAnnotator`); registered
+custom annotators do not silently fall back to it for unsupported inputs.
 
 ## Return shapes
 
@@ -67,13 +66,26 @@ The following legacy names were deprecated in 11.x and removed in 12.0 (#693):
 | `StopLoss.extended_protein_sequence` | `aa_alt` |
 | `load_vcf_fast` | `load_vcf` |
 | `detect_loh` | `detect_germline_overlap` for allele matching |
-| `"realized"`, `RealizedEffectAnnotator`, `predict_realized_effect` (`varcode.realized_effects`) | `"transcript_model"`, `TranscriptModelEffectAnnotator`, `predict_transcript_model_effect` |
+| `"realized"`, `RealizedEffectAnnotator`, `predict_realized_effect` (`varcode.realized_effects`) | Default `"dna"` (`DNAEffectAnnotator`) and `predict_transcript_model_effect` |
 | `varcode.uorf` (`UORFAnnotation`, `ORFTranscript`, `load_uorf_catalog`, `annotate_uorf_variants`, `annotate_uorf_product`, `predict_uorf_effects`) | `varcode.orf` (`ORFAnnotation`, `record.bind(transcript)`, `orfdata.load_uorf_catalog` / `load_orf_catalog`, `annotate_orf_variants`, `annotate_orf_rna_product`, `predict_orf_effects`) |
 
 Saved Variant JSON that stores the genome under its old `"ensembl"` key and
 saved CSV/proteome metadata referencing `"realized"` still load cleanly
 without warning. Pre-14 native effect-graph JSON archives are not supported in
-Varcode 14+; re-serialize archives with canonical Varcode 14 class paths.
+Varcode 14+; re-serialize archives with canonical Varcode 15 class paths.
+
+### Consolidated core (15.0)
+
+Version 15.0 consolidated around the single built-in `dna` annotator and flat
+`EffectCandidate` model, removing the duplicate annotator stacks and legacy
+wrapper hierarchies:
+
+| Removed in 15.0 | Use instead |
+|---|---|
+| `annotator="fast"`, `"protein_diff"`, `"transcript_model"`, `FastEffectAnnotator`, `ProteinDiffEffectAnnotator`, `TranscriptModelEffectAnnotator` | Default `"dna"` (`DNAEffectAnnotator`), or `predict_transcript_model_effect` / `annotate_transcript_with_context` |
+| `MultiOutcomeEffect` | `MutationEffect` (exposes `.candidates`, `.effects`, `.most_likely_candidate`, `.highest_priority_candidate` directly) |
+| Legacy splice wrapper/mechanism classes (`SpliceSite`, `SpliceDonor`, `SpliceAcceptor`, `IntronicSpliceSite`, `ExonicSpliceSite`, `SpliceMechanismEffect`, `NormalSplicing`, `ExonSkipping`, `IntronRetention`, `CrypticDonor`, `CrypticAcceptor`) and `varcode.splice_outcomes` / `varcode.splice_events` | Concrete classified consequences (`Deletion`, `FrameShift`, `Intronic`, `Unresolved`, etc.) with splice mechanisms and junctions on `.candidates` (`EffectCandidate`) and `MutantTranscript` |
+| `predict_germline_aware_effect`, `varcode.prediction_refinement` (`.refine()`, `.query_outcomes()`, `.phase_summary`) | `effects(germline=..., phase_resolver=..., rna_resolver=...)`, `annotate_transcript_with_context`, `apply_rna_evidence_to_effects`, and `partition_local_phase_blocks` |
 
 ### Removed out-of-scope modules (12.2)
 
@@ -120,7 +132,7 @@ refusal into Unresolved. See the [annotator contract](annotator_contract.md).
 Varcode ships a `py.typed` marker and adopts annotations gradually. File-loading
 inputs, chromosome resolution, core annotation return paths, collection
 iteration/indexing/filtering/cloning/grouping (`VariantCollection`,
-`EffectCollection`), the effect class modules (`base.py`, `splice_effects.py`,
+`EffectCollection`), the effect class modules (`base.py`,
 `coding_effects.py`, `structural_effects.py`), candidate traversal, and the
 annotator protocol/registry are checked with static consumer examples (#653).
 `register_annotator()` preserves the concrete type of the registered object.

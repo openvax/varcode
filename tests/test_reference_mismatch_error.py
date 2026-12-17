@@ -162,14 +162,12 @@ def test_kras_minus_strand_mismatch_reports_forward_alleles():
     assert "reference genome has 'C'" in str(error)
 
 
-def test_coding_helper_mismatch_reports_forward_alleles():
-    from varcode.effects.effect_prediction_coding import predict_variant_coding_effect_on_transcript
-
-    variant = Variant("12", 100, "GG", "TT", genome=81)
-    transcript = SimpleNamespace(id="ENST_TEST", name="test", strand="-",
-                                 on_backward_strand=True, complete=True, sequence="ATGAGTAA")
+def test_multibase_minus_strand_mismatch_reports_forward_alleles():
+    # KRAS (- strand) chr12:25245350-25245351 has forward reference CC.
+    variant = Variant("12", 25245350, "GG", "TT", genome=81)
+    transcript = variant.genome.transcript_by_id("ENST00000256078")
     with pytest.raises(ReferenceMismatchError) as caught:
-        predict_variant_coding_effect_on_transcript(variant, transcript, "CC", "AA", 3)
-    assert "12:100-101" in str(caught.value)
+        variant.effect_on_transcript(transcript)
+    assert "12:25245350-25245351" in str(caught.value)
     assert "variant ref='GG'" in str(caught.value)
-    assert "reference genome has 'CT'" in str(caught.value)
+    assert "reference genome has 'CC'" in str(caught.value)

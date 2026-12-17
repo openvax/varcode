@@ -31,30 +31,10 @@ all hypotheses. JSON preserves the full products and evidence.
 
 Mechanisms include `normal`, `exon_skip`, `intron_retention`, and `cryptic`.
 The effect class describes the resulting protein change, not the mechanism:
-exon skipping can produce a `Deletion` or a frameshift, for example.
-
-To discover affected splice sites and ranked exon-level events directly from
-the variant without knowing an exon ID or ordinal beforehand, read
-`effect.splice_events`:
-
-```python
-skips = effect.splice_events.exon_skips()
-for skip in skips:
-    print(skip.exons[0].display_label, skip.exons[0].interval_label)
-    print(skip.within_mechanism_rank, skip.overall_rank, skip.evidence.short_tag)
-    print(skip.protein_candidates[0].effect.mutant_protein_sequence)
-```
-
-Each `SpliceEvent` carries two orthogonal rankings: `within_mechanism_rank`
-(which exon(s) are most likely to be skipped conditional on skipping) and
-`overall_rank` (how skipping compares with preserved splicing, retention, and
-cryptic paths). Multiple phased protein candidates collapse onto one
-exon-level event without inflating its weight. Secondary filtering accepts a
-returned `ExonRef`, an annotation exon ID (such as `"ENSE00000718611"`), a
-1-based inclusive locus `(contig, start, end)`, or a transcript-local ordinal
-(`effect.splice_events.exon_skips(exon=...)`). Novel RNA junctions without an
-annotated exon report explicit observed boundaries with `exon_id=None` and
-`is_novel=True`.
+exon skipping can produce a `Deletion` or a frameshift, for example. Each
+candidate on `effect.candidates` carries its splice mechanisms in
+`candidate.mechanisms` and any novel splice junctions on
+`candidate.effect.mutant_transcript.novel_junctions`:
 
 ```python
 for candidate in effect.candidates:
@@ -127,15 +107,6 @@ RNA tool. Varcode consumes models via `rna_resolver=` or a phase resolver; it
 does not fill missing observed sequence with reference exons. See
 [combining evidence](phasing.md#combining-evidence) and the
 [RNA evidence API](api_rna.md#rna-evidence).
-
-## Compatibility with `annotator="fast"`
-
-Explicit `annotator="fast"` returns the concrete `SpliceSite` class
-(`SpliceDonor`, `SpliceAcceptor`, `ExonicSpliceSite`, or `IntronicSpliceSite`)
-with mechanism-specific `EffectCandidate` entries attached to `.candidates` and
-`effect_if_splicing_unchanged` available directly on the effect. See the
-[splice effects reference](effect_types.md#splice-outcome-container) and
-[migration guide](experimental_annotators.md#migrating-from-varcode-10).
 
 ## Bounded cryptic-site search
 

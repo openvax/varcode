@@ -29,12 +29,18 @@ def _forbid_db_property():
     return unavailable
 
 
-@pytest.mark.parametrize("annotator", ["fast", "transcript_model"])
-def test_saved_substitution_defers_gene_lookup(monkeypatch, annotator):
+@pytest.mark.parametrize("mode", ["dna", "full_layout"])
+def test_saved_substitution_defers_gene_lookup(monkeypatch, mode):
+    from varcode import predict_transcript_model_effect
+
     genome = cached_release(81)
     transcript = genome.transcript_by_id("ENST00000003084")
     variant = Variant("7", 117531100, "T", "A", genome)
-    effect = variant.effect_on_transcript(transcript, annotator=annotator)
+    effect = (
+        predict_transcript_model_effect((variant,), transcript)
+        if mode == "full_layout"
+        else variant.effect_on_transcript(transcript)
+    )
     serialized = EffectCollection([effect]).to_json()
     expected_gene = transcript.gene
 
@@ -50,7 +56,7 @@ def test_saved_substitution_defers_gene_lookup(monkeypatch, annotator):
         assert restored.gene_id == expected_gene.id
         assert list(restored_collection.groupby_gene_id()) == [expected_gene.id]
         assert transcript.id in str(restored)
-        if annotator == "transcript_model":
+        if mode == "full_layout":
             assert restored.candidates[0].effect is restored
             assert restored.candidates[0].outcomes[0].mutant == effect.candidates[0].outcomes[0].mutant
             assert restored.original_protein_sequence == effect.original_protein_sequence
@@ -91,13 +97,12 @@ def test_failure_restore_does_not_resolve_gene(monkeypatch, with_transcript):
     assert restored.gene == expected_gene
 
 
-@pytest.mark.parametrize("annotator", ["fast", "transcript_model"])
-def test_saved_start_loss_and_alternate_start_restore_without_db(monkeypatch, annotator):
+def test_saved_start_loss_and_alternate_start_restore_without_db(monkeypatch):
     genome = cached_release(81)
     transcript = genome.transcript_by_id("ENST00000003084")
     start_pos = min(transcript.start_codon_positions)
     start_loss = Variant(transcript.contig, start_pos, "A", "G", genome).effect_on_transcript(
-        transcript, annotator=annotator)
+        transcript)
     assert isinstance(start_loss, StartLoss)
     alt_start = AlternateStartCodon(
         Variant(transcript.contig, start_pos, "A", "C", genome),
@@ -169,17 +174,17 @@ def test_relocated_unindexed_custom_bundle_roundtrip(tmp_path):
     t1 = genome.transcript_by_id("T1")
     v_sub = Variant("1", 13, "G", "A", genome)
     v_sub2 = Variant("1", 16, "A", "G", genome)
-    sub_eff = v_sub.effect_on_transcript(t1, annotator="transcript_model")
-    sub_eff2 = v_sub2.effect_on_transcript(t1, annotator="transcript_model")
+    sub_eff = v_sub.effect_on_transcript(t1)
+    sub_eff2 = v_sub2.effect_on_transcript(t1)
     effects = [
-        *Variant("1", 10, "A", "G", genome).effects(annotator="transcript_model"),  # StartLoss
-        *v_sub.effects(annotator="transcript_model"),                               # Substitution
-        *Variant("1", 12, "GGCT", "G", genome).effects(annotator="transcript_model"),  # Deletion
-        *Variant("1", 16, "A", "T", genome).effects(annotator="transcript_model"),  # PrematureStop
-        *Variant("1", 16, "AA", "A", genome).effects(annotator="transcript_model"),  # FrameShift
-        *Variant("1", 66, "T", "C", genome).effects(annotator="transcript_model"),  # StopLoss
-        *Variant("1", 31, "G", "A", genome).effects(annotator="fast"),              # SpliceDonor with candidates
-        *Variant("1", 210, "A", "G", genome).effects(annotator="transcript_model"), # NoncodingTranscript
+        *Variant("1", 10, "A", "G", genome).effects(),  # StartLoss
+        *v_sub.effects(),                               # Substitution
+        *Variant("1", 12, "GGCT", "G", genome).effects(),  # Deletion
+        *Variant("1", 16, "A", "T", genome).effects(),  # PrematureStop
+        *Variant("1", 16, "AA", "A", genome).effects(),  # FrameShift
+        *Variant("1", 66, "T", "C", genome).effects(),  # StopLoss
+        *Variant("1", 31, "G", "A", genome).effects(),  # Splice donor with candidates
+        *Variant("1", 210, "A", "G", genome).effects(), # NoncodingTranscript
         *StructuralVariant(
             contig="1", start=25, end=25, sv_type="BND", alt="G[1:210[", ref="G",
             mate_contig="1", mate_start=210, mate_orientation="[[", genome=genome,

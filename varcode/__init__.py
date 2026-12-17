@@ -14,8 +14,7 @@
 """Predict variant consequences with explicit transcript and evidence context.
 
 Start with :class:`Variant`, :func:`load_vcf`, and :meth:`Variant.effects`.
-The default annotator is ``dna`` (:class:`DNAEffectAnnotator`); ``transcript_model`` and ``fast`` remain explicit opt-in options.
-Public imports below include compatibility names retained for existing callers.
+The unified built-in annotator is ``dna`` (:class:`DNAEffectAnnotator`).
 """
 
 from __future__ import annotations
@@ -30,8 +29,6 @@ if _TYPE_CHECKING:
     from .protein_completeness import ProteinCompleteness as ProteinCompleteness
     from .annotators import (
         EffectAnnotator as EffectAnnotator,
-        FastEffectAnnotator as FastEffectAnnotator,
-        TranscriptModelEffectAnnotator as TranscriptModelEffectAnnotator,
         get_annotator as get_annotator,
         get_default_annotator as get_default_annotator,
         register_annotator as register_annotator,
@@ -58,17 +55,6 @@ if _TYPE_CHECKING:
         ProteinPreview as ProteinPreview,
         ReferenceAnchor as ReferenceAnchor,
     )
-    from .splice_events import (
-        AffectedSpliceSite as AffectedSpliceSite,
-        ExonRef as ExonRef,
-        SpliceEvent as SpliceEvent,
-        SpliceEventCollection as SpliceEventCollection,
-        SpliceJunctionRef as SpliceJunctionRef,
-    )
-    from .prediction_refinement import (
-        OutcomeQueryResult as OutcomeQueryResult,
-        PhaseSummary as PhaseSummary,
-    )
     from .effect_traversal import (
         Candidate as Candidate,
         CandidatePath as CandidatePath,
@@ -80,7 +66,6 @@ if _TYPE_CHECKING:
         EffectCollection as EffectCollection,
         EffectReference as EffectReference,
         GermlineAlleleOverlap as GermlineAlleleOverlap,
-        MultiOutcomeEffect as MultiOutcomeEffect,
         MutationEffect as MutationEffect,
         NonsilentCodingMutation as NonsilentCodingMutation,
         Unresolved as Unresolved,
@@ -90,19 +75,6 @@ if _TYPE_CHECKING:
         effect_from_json as effect_from_json,
         effect_serialization_classes as effect_serialization_classes,
         effect_to_json as effect_to_json,
-    )
-    from .effects.effect_classes import (
-        CrypticAcceptor as CrypticAcceptor,
-        CrypticDonor as CrypticDonor,
-        ExonSkipping as ExonSkipping,
-        ExonicSpliceSite as ExonicSpliceSite,
-        IntronRetention as IntronRetention,
-        IntronicSpliceSite as IntronicSpliceSite,
-        NormalSplicing as NormalSplicing,
-        SpliceAcceptor as SpliceAcceptor,
-        SpliceDonor as SpliceDonor,
-        SpliceMechanismEffect as SpliceMechanismEffect,
-        SpliceSite as SpliceSite,
     )
     from .errors import (
         HypothesisLimitError as HypothesisLimitError,
@@ -193,9 +165,6 @@ if _TYPE_CHECKING:
 _LAZY_EXPORTS: dict[str, tuple[str, str]] = {
     # annotators
     "EffectAnnotator": (".annotators", "EffectAnnotator"),
-    "FastEffectAnnotator": (".annotators", "FastEffectAnnotator"),
-    "ProteinDiffEffectAnnotator": (".annotators", "ProteinDiffEffectAnnotator"),
-    "TranscriptModelEffectAnnotator": (".annotators", "TranscriptModelEffectAnnotator"),
     "DNAEffectAnnotator": (".dna_annotator", "DNAEffectAnnotator"),
     "get_annotator": (".annotators", "get_annotator"),
     "get_default_annotator": (".annotators", "get_default_annotator"),
@@ -226,7 +195,7 @@ _LAZY_EXPORTS: dict[str, tuple[str, str]] = {
     "detect_germline_overlap": (".germline", "detect_germline_overlap"),
     "enumerate_phase_hypotheses": (".germline", "enumerate_phase_hypotheses"),
     "partition_germline_by_phase": (".germline", "partition_germline_by_phase"),
-    "predict_germline_aware_effect": (".germline", "predict_germline_aware_effect"),
+    "partition_local_phase_blocks": (".germline", "partition_local_phase_blocks"),
     # genotype
     "Genotype": (".genotype", "Genotype"),
     "Zygosity": (".genotype", "Zygosity"),
@@ -256,20 +225,6 @@ _LAZY_EXPORTS: dict[str, tuple[str, str]] = {
     "ProteinPreview": (".effect_summary", "ProteinPreview"),
     "ReferenceAnchor": (".effect_summary", "ReferenceAnchor"),
     "summarize_effect": (".effect_summary", "summarize_effect"),
-    # discoverable splice events
-    "AffectedSpliceSite": (".splice_events", "AffectedSpliceSite"),
-    "ExonRef": (".splice_events", "ExonRef"),
-    "SpliceEvent": (".splice_events", "SpliceEvent"),
-    "SpliceEventCollection": (".splice_events", "SpliceEventCollection"),
-    "SpliceJunctionRef": (".splice_events", "SpliceJunctionRef"),
-    "discover_splice_events": (".splice_events", "discover_splice_events"),
-    # bounded local queries & iterative refinement
-    "OutcomeQueryResult": (".prediction_refinement", "OutcomeQueryResult"),
-    "PhaseSummary": (".prediction_refinement", "PhaseSummary"),
-    "partition_local_phase_blocks": (".prediction_refinement", "partition_local_phase_blocks"),
-    "query_effect_outcomes": (".prediction_refinement", "query_effect_outcomes"),
-    "refine_effect": (".prediction_refinement", "refine_effect"),
-    "summarize_phase": (".prediction_refinement", "summarize_phase"),
     "Candidate": (".effect_traversal", "Candidate"),
     "CandidatePath": (".effect_traversal", "CandidatePath"),
     "get_effect_candidates": (".effect_traversal", "get_effect_candidates"),
@@ -292,18 +247,6 @@ _LAZY_EXPORTS: dict[str, tuple[str, str]] = {
     "CrypticSplicePolicy": (".transcript_layout", "CrypticSplicePolicy"),
     "annotate_transcript_with_context": (".transcript_model", "annotate_transcript_with_context"),
     "predict_transcript_model_effect": (".transcript_model", "predict_transcript_model_effect"),
-    # splice effect classes
-    "CrypticAcceptor": (".effects.effect_classes", "CrypticAcceptor"),
-    "CrypticDonor": (".effects.effect_classes", "CrypticDonor"),
-    "ExonSkipping": (".effects.effect_classes", "ExonSkipping"),
-    "ExonicSpliceSite": (".effects.effect_classes", "ExonicSpliceSite"),
-    "IntronRetention": (".effects.effect_classes", "IntronRetention"),
-    "IntronicSpliceSite": (".effects.effect_classes", "IntronicSpliceSite"),
-    "NormalSplicing": (".effects.effect_classes", "NormalSplicing"),
-    "SpliceAcceptor": (".effects.effect_classes", "SpliceAcceptor"),
-    "SpliceDonor": (".effects.effect_classes", "SpliceDonor"),
-    "SpliceMechanismEffect": (".effects.effect_classes", "SpliceMechanismEffect"),
-    "SpliceSite": (".effects.effect_classes", "SpliceSite"),
     # structural variants & variants
     "SV_TYPES": (".structural_variant", "SV_TYPES"),
     "StructuralVariant": (".structural_variant", "StructuralVariant"),
@@ -329,7 +272,6 @@ _LAZY_EXPORTS: dict[str, tuple[str, str]] = {
     "effect_from_serializable_repr": (".effects", "effect_from_serializable_repr"),
     "effect_serialization_classes": (".effects", "effect_serialization_classes"),
     "effect_to_json": (".effects", "effect_to_json"),
-    "MultiOutcomeEffect": (".effects", "MultiOutcomeEffect"),
     "MutationEffect": (".effects", "MutationEffect"),
     "NonsilentCodingMutation": (".effects", "NonsilentCodingMutation"),
     "Unresolved": (".effects", "Unresolved"),
@@ -380,15 +322,12 @@ _LAZY_SUBMODULES: frozenset[str] = frozenset({
     "orf",
     "orf_discovery",
     "phasing",
-    "prediction_refinement",
     "protein_completeness",
     "proteome",
     "protocols",
     "provenance",
     "reference",
     "rna_evidence",
-    "splice_events",
-    "splice_outcomes",
     "structural_variant",
     "sv_allele_parser",
     "transcript_layout",
@@ -422,22 +361,6 @@ __all__ = [
     "Genotype",
     "Zygosity",
 
-    # splice-signal disruption effects — "where" the signal was hit
-    # (all share the SpliceSite base)
-    "SpliceSite",
-    "SpliceDonor",
-    "SpliceAcceptor",
-    "IntronicSpliceSite",
-    "ExonicSpliceSite",
-
-    # splice mechanisms (openvax/varcode#262, #382)
-    "SpliceMechanismEffect",
-    "NormalSplicing",
-    "ExonSkipping",
-    "IntronRetention",
-    "CrypticDonor",
-    "CrypticAcceptor",
-
     # MutantTranscript data model + pluggable annotators (openvax/varcode#271)
     "AssembledAllele",
     "MutantTranscript", "ProteinCompleteness", "candidate_provenance",
@@ -469,8 +392,6 @@ __all__ = [
     "make_fusion_outcome",
 
     "EffectAnnotator",
-    "FastEffectAnnotator",
-    "TranscriptModelEffectAnnotator",
     "get_annotator",
     "get_default_annotator",
     "register_annotator",
@@ -487,7 +408,6 @@ __all__ = [
     "effect_serialization_classes",
     "effect_to_json",
     "classification_priority",
-    "MultiOutcomeEffect",
     "MutationEffect",
     "Unresolved",
     "NonsilentCodingMutation",
@@ -535,17 +455,6 @@ __all__ = [
     "OutcomeSummary",
     "ProteinPreview",
     "ReferenceAnchor",
-
-    # discoverable splice events
-    "AffectedSpliceSite",
-    "ExonRef",
-    "SpliceEvent",
-    "SpliceEventCollection",
-    "SpliceJunctionRef",
-
-    # bounded local queries & iterative refinement
-    "OutcomeQueryResult",
-    "PhaseSummary",
 ]
 
 

@@ -417,9 +417,7 @@ class VariantCollection(Collection[Variant]):
 
         The default ``"dna"`` annotator returns standard ``MutationEffect``
         objects with flat :class:`~varcode.EffectCandidate` alternatives in
-        ``.candidates``. Explicitly selecting ``annotator="fast"`` retains
-        legacy :class:`~varcode.splice_outcomes.SpliceOutcomeSet` wrappers for
-        splice-disrupting effects.
+        ``.candidates``.
 
         Parameters
         ----------
@@ -446,11 +444,8 @@ class VariantCollection(Collection[Variant]):
             openvax/varcode#269.
 
         rna_resolver : RNAEvidenceResolver or None
-            Optional RNA-observed-outcome source. When provided, any
-            :class:`~varcode.MultiOutcomeEffect` in the result is
-            refined with observed candidates from the resolver. Splice
-            mechanism sets are reconciled into replacement sets; other
-            multi-outcome effects keep the additive candidate behavior.
+            Optional RNA-observed-outcome source. When provided, effects with
+            candidates are reconciled with observed outcomes from the resolver.
             See openvax/varcode#259.
 
         germline : GermlineContext or None

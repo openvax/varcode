@@ -1,5 +1,27 @@
 # Change Log
 
+## v15.0.0
+
+Major core consolidation around one built-in annotator (`"dna"` / `DNAEffectAnnotator`) and one flat `EffectCandidate` model, deleting ~6,500 lines of duplicate annotator stacks, legacy splice-wrapper classes, and sidecar refinement helpers.
+
+### Breaking changes
+
+- **Single built-in annotator (`"dna"`)**:
+  - Removed the legacy `fast`, `protein_diff`, and `transcript_model` annotator registrations (`FastEffectAnnotator`, `ProteinDiffEffectAnnotator`, `TranscriptModelEffectAnnotator`) and their private coding-predictor modules (`varcode/annotators/{fast,protein_diff}.py`, `varcode/effects/{effect_prediction_coding,effect_prediction_coding_in_frame,effect_prediction_coding_frameshift,fast_path,mutate}.py`).
+  - `registered_annotators()` now takes no arguments and returns `("dna",)`. The pluggable `EffectAnnotator` protocol and registry (`register_annotator`, `get_annotator`, `set_default_annotator`, `use_annotator`) remain intact for third-party annotators.
+  - Lower-level coordinate-aware transcript-model entrypoints (`predict_transcript_model_effect`, `annotate_transcript_with_context`) remain available directly for callers needing custom `sequence_provider`, `max_hypotheses`, or `local_aa_flank` controls.
+- **Flat `EffectCandidate` model on `MutationEffect`**:
+  - Removed `MultiOutcomeEffect`. Every `MutationEffect` exposes `.candidates`, `.effects`, `.most_likely_candidate`, `.most_likely_effect`, `.highest_priority_candidate`, `.highest_priority_effect`, and `.add_candidates()` directly.
+  - Removed the legacy splice-site wrapper and second splice-builder stack (`SpliceSite`, `SpliceDonor`, `SpliceAcceptor`, `IntronicSpliceSite`, `ExonicSpliceSite`, `SpliceMechanismEffect`, `NormalSplicing`, `ExonSkipping`, `IntronRetention`, `CrypticDonor`, `CrypticAcceptor`, `varcode.splice_outcomes`, `varcode.splice_exon_builders`, `varcode.splice_intron_builders`, `varcode.effects.splice_effects`, and `varcode.splice_events`). Splice-disrupting variants now always return their concrete classified consequences (`Deletion`, `FrameShift`, `Intronic`, `Unresolved`, etc.) with splice mechanisms and novel junctions on `.candidates` and `MutantTranscript`.
+- **Simplified germline and RNA reconciliation APIs**:
+  - Removed `predict_germline_aware_effect` / `classify_against_patient_baseline` (use `effects(germline=..., phase_resolver=..., rna_resolver=...)` or `annotate_transcript_with_context`) and `varcode.prediction_refinement` (`.refine()`, `.query_outcomes()`, `.phase_summary`, `PhaseSummary`, `OutcomeQueryResult`, `RefinementResult`).
+  - Retained `apply_variant_to_transcript` / `apply_variants_to_transcript`, `ExonLoss`, `partition_local_phase_blocks` (in `varcode.local_phase_blocks`, re-exported from `varcode.germline_phasing`), and RNA candidate reconciliation (`reconcile_rna_observations` in `varcode.rna_evidence`, invoked via `apply_rna_evidence_to_effects`).
+
+### Fixes
+
+- Fixed `infer_uncertainty_axes()` in `varcode.summary.context` to also inspect `candidate.outcomes` when `predict_transcript_model_effect` or `annotate_transcript_with_context` is called directly without `DNAEffectAnnotator` flattening.
+- Fixed `enumerate_and_attach_splice_outcomes()` in `varcode.effects.structural_candidates` to pass `provider_for_genome()` and 1-based `(exon_number, 1)` exon-run keys into the unified splice graph instead of silently skipping breakpoint splice windows.
+
 ## v14.11.0
 
 - Extend `DNAEffectAnnotator`'s guarded fast path to interior 5' UTR and 3' UTR variants, avoid loading cDNA sequences on deep-intronic variants, and eliminate whole-transcript string slicing on coding SNVs:

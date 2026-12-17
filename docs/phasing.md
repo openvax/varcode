@@ -27,12 +27,11 @@ Use one resolver per sample. Phase-set tags are local to their source VCF:
 matching tags in independently produced tumor and normal files do not establish
 relative phase. A joint call set or molecular evidence is needed.
 
-Individual effects remain alongside joint results. The default returns a
-classified joint effect with phase/splice candidates, composing supplied germline
-and local structural edits through the same transcript path. Unsupported groups
-remain `Unresolved` with their `variants` and `phase_source`; they are never
-silently dropped. Explicit `annotator="fast"` retains the legacy
-`HaplotypeEffect` wrapper and limited context support. See the
+Individual effects remain alongside joint results. The built-in `dna` annotator
+returns a classified joint effect with phase/splice candidates, composing
+supplied germline and local structural edits through the same transcript path.
+Unsupported groups remain `Unresolved` with their `variants` and
+`phase_source`; they are never silently dropped. See the
 [annotator contract](annotator_contract.md#joint-haplotypes).
 
 For germline-aware somatic annotation, the resolver's collection should contain
@@ -194,28 +193,27 @@ The inputs apply in order:
    `effects.effects_for_variant(variant)` or pass `include_haplotype_members=True`
    to `groupby_variant()` / `top_priority_effect_per_variant()` to index every
    constituent variant in `effect.variants` after collapsing.
-3. RNA evidence refines candidates through the same engine as
-   `effect.refine(rna_resolver=...)`, matching full cDNA and observed splice
-   junctions while keeping partial or reference-completed models as explicit
-   unresolved comparisons.
+3. RNA evidence refines candidates via `apply_rna_evidence_to_effects`,
+   matching full cDNA and observed splice junctions while keeping partial or
+   reference-completed models as explicit unresolved comparisons.
 
 `EffectCandidate.evidence["haplotype"]` links the three: an RNA observation
 tagged with the same haplotype aligns with the matching germline-aware outcome.
 
-## Bounded local queries and iterative refinement
+## Local germline windowing under high phase multiplicity
 
 When a transcript carries many unphased germline blocks, full-transcript
-enumeration can hit `hypothesis_limit` even when only one germline variant
-shares the somatic codon. Use `effect.query_outcomes(max_outcomes=3, max_work=64)`
-to partition locally interacting blocks from independent distant blocks and
-retrieve certified local outcomes (`search_status="certified_local"`), or
-`effect.refine(phase_resolver=..., rna_resolver=..., germline=...)` as the
-canonical entry point to apply phased DNA, long-range RNA phasing, or
-allele-linked RNA evidence iteratively. Newly phased blocks are resolved out of
-`open_phase_blocks` (upgrading `search_status` to `"exhaustive"` once all open
-blocks resolve), prior resolved phase is preserved where new resolvers have no
-coverage, and still-open distant blocks survive JSON serialization
-(`to_json()` / `effect_from_json()`).
+enumeration can exceed `max_phase_hypotheses` even when only one germline
+variant shares the somatic codon. By default,
+`annotate_transcript_with_context(..., local_aa_flank=50)` (used by
+`effects(germline=...)`) delegates to `partition_local_phase_blocks` to isolate
+locally interacting blocks from independent distant blocks, producing
+certified local outcomes (`search_status="certified_local"`) while recording
+unresolved distant blocks in `open_phase_blocks`. Pass `local_aa_flank=None` to
+`annotate_transcript_with_context` when strict full-transcript phasing is
+required, and pass a `phase_resolver` or `rna_resolver` to `effects(...)` to
+resolve phase across the full transcript. Open distant blocks survive JSON
+serialization (`to_json()` / `effect_from_json()`).
 
 ## Known deletion haplotypes in RNA alignments
 

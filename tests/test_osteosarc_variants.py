@@ -40,11 +40,15 @@ def test_collected_variants_keep_provenance_and_unresolved_entries():
 
 
 @pytest.mark.parametrize("entry", READY, ids=lambda entry: entry["id"])
-def test_collected_variant_can_be_annotated(entry, dual_annotator):
+def test_collected_variant_can_be_annotated(entry):
     variant = variant_from_entry(entry, cached_release(81))
-    effects = variant.effects(raise_on_error=True, annotator=dual_annotator)
+    effects = variant.effects(raise_on_error=True)
     assert effects
-    assert not any(isinstance(effect, (Failure, Unresolved)) for effect in effects)
+    assert not any(isinstance(effect, Failure) for effect in effects)
+    assert not any(
+        isinstance(effect, Unresolved) and effect.mechanism == "unsupported_annotation"
+        for effect in effects
+    )
 
 
 @pytest.mark.parametrize("entry", UNRESOLVED, ids=lambda entry: entry["id"])

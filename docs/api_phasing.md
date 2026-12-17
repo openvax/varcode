@@ -26,8 +26,6 @@ for input requirements and examples.
 
 ::: varcode.Completeness
 
-::: varcode.germline.predict_germline_aware_effect
-
 ::: varcode.germline.apply_germline_to_transcript
 
 ::: varcode.germline.partition_germline_by_phase
@@ -40,16 +38,6 @@ for input requirements and examples.
 
 ::: varcode.germline.default_germline_window
 
-## Bounded local queries and iterative refinement
+## Local phase partitioning
 
-::: varcode.PhaseSummary
-
-::: varcode.OutcomeQueryResult
-
-::: varcode.prediction_refinement.partition_local_phase_blocks
-
-::: varcode.prediction_refinement.summarize_phase
-
-::: varcode.prediction_refinement.query_effect_outcomes
-
-::: varcode.prediction_refinement.refine_effect
+::: varcode.germline_phasing.partition_local_phase_blocks

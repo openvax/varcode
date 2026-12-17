@@ -335,13 +335,13 @@ def test_reverse_strand_splice_geometry():
     assert "Donor +1" in s.feature_context.label
 
 
-def test_special_effects_sv_intergenic_unresolved_and_fast_annotator(cftr_transcript):
-    # Legacy fast annotator SpliceOutcomeSet
+def test_special_effects_sv_intergenic_and_unresolved(cftr_transcript):
+    # Canonical splice donor with multiple candidates
     v_splice = Variant("7", 117_531_114, "G", "A", genome=ensembl_grch38)
-    fast_eff = v_splice.effect_on_transcript(cftr_transcript, annotator="fast")
-    s_fast = fast_eff.summary()
-    assert "splicing" in s_fast.uncertainty_axes
-    assert s_fast.status == "uncertain"
+    splice_eff = v_splice.effect_on_transcript(cftr_transcript)
+    s_splice = splice_eff.summary()
+    assert "splicing" in s_splice.uncertainty_axes
+    assert s_splice.status == "uncertain"
 
     # Structural variant
     sv = StructuralVariant(

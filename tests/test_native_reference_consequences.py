@@ -24,13 +24,12 @@ CODING_CASES = [case for case in CASES if "expected_cdna" in case
 
 
 @pytest.mark.parametrize("case", CODING_CASES, ids=lambda c: c["id"])
-@pytest.mark.parametrize("mode", ["default", "fast"])
-def test_public_coding_variant_full_protein(native_genomes, case, mode):
+def test_public_coding_variant_full_protein(native_genomes, case):
     variant = variant_for(case, native_genomes)
     transcript = variant.genome.transcript_by_id(case["transcript"])
     assert transcript.strand == case["strand"]
     assert transcript.protein_sequence == case["reference_protein"]
-    effects = variant.effects(**({"annotator": "fast"} if mode == "fast" else {}))
+    effects = variant.effects()
     candidates = [candidate for root in effects for candidate in iter_candidate_effects(root)
                   if candidate.transcript_id == transcript.id]
     assert any(effect.mutant_protein_sequence == case["expected_protein"]
