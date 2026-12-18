@@ -885,6 +885,45 @@ class VariantCollection(Collection[Variant]):
                 UserWarning, stacklevel=stacklevel)
         return missing
 
+    def excluding_records(self, variants: Iterable[Variant]) -> Self:
+        """Remove alleles and their genotype records from every source.
+
+        Parameters
+        ----------
+        variants : iterable of Variant
+            Alleles to remove, including all duplicate occurrences.
+
+        Returns
+        -------
+        VariantCollection
+            Subset with the original ALT indices and sample metadata for
+            retained alleles. Genotype queries for removed alleles return None.
+        """
+        excluded = set(variants)
+        kept = self.filter(lambda v: v not in excluded)
+        kept.source_to_metadata_dict = {
+            path: RecordMetadataDict([
+                (v, meta) for v, meta in records._by_id.values() if v not in excluded
+            ]) if isinstance(records, RecordMetadataDict) else {
+                v: meta for v, meta in records.items() if v not in excluded
+            }
+            for path, records in self.source_to_metadata_dict.items()
+        }
+        return kept
+
+    def on_annotated_contigs(self) -> Self:
+        """Restrict primary loci to contigs present in each annotation database.
+
+        Returns
+        -------
+        VariantCollection
+            A metadata-preserving subset, possibly empty. Warn once about
+            excluded contigs. A missing breakend mate alone does not exclude
+            the record. Errors accessing the reference database propagate.
+        """
+        missing = self._missing_contigs(None, outcome="skipped")
+        return self.excluding_records(missing) if missing else self
+
     def to_dataframe(self, raise_on_error: bool | None = None) -> pd.DataFrame:
         """Build a DataFrame from this variant collection.
 

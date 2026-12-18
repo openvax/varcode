@@ -49,20 +49,24 @@ import enum
 import itertools
 import logging
 import numbers
+import os
 import re
 import warnings
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
+from functools import cached_property
 from typing import (
     TYPE_CHECKING,
     Any,
     Iterable,
     List,
+    Literal,
     Mapping,
     Optional,
     Tuple,
 )
 
 if TYPE_CHECKING:
+    from .variant import Variant
     from .variant_collection import VariantCollection
 
 logger = logging.getLogger(__name__)
@@ -70,6 +74,7 @@ logger = logging.getLogger(__name__)
 #: Default cap on phase hypotheses per somatic variant: up to three
 #: independently unphased germline variants (2**3 = 8).
 DEFAULT_MAX_PHASE_HYPOTHESES = 8
+DEFAULT_GERMLINE_WINDOW_BP = 10_000
 
 
 _ACCESSION_CONTIG_RE = re.compile(r"^[A-Za-z]{2}_?[0-9]+")
@@ -163,8 +168,7 @@ class Completeness(enum.Enum):
     -------------------------
 
     :meth:`GermlineContext.from_germline_vcf` defaults to
-    ``COMPLETE`` because that's almost always what
-    a real germline VCF is.
+    ``COMPLETE`` for full files and ``SPARSE`` for bounded windows.
 
     :meth:`GermlineContext.from_multi_sample_vcf` requires the
     caller to declare completeness explicitly (no default) — a
@@ -276,35 +280,72 @@ class GermlineContext:
     @classmethod
     def from_germline_vcf(
             cls,
-            path: str,
+            path: str | os.PathLike[str] | Iterable[str | os.PathLike[str]],
             *,
-            completeness: Completeness = Completeness.COMPLETE,
+            somatic_variants: Iterable[Variant] | None = None,
+            window_bp: int | None = DEFAULT_GERMLINE_WINDOW_BP,
+            overlap_policy: Literal["keep", "drop", "error"] = "keep",
+            completeness: Completeness | None = None,
             metadata: Optional[Mapping[str, Any]] = None,
             **load_vcf_kwargs) -> "GermlineContext":
-        """Load a full germline VCF into a context.
+        """Load a matched normal, optionally near known somatic loci.
 
-        ``load_vcf_kwargs`` are passed through to
-        :func:`varcode.load_vcf` — for example ``genome=`` or
-        ``only_passing=False``. The returned context defaults to
-        ``Completeness.COMPLETE``; pass ``completeness=`` only if the
-        VCF is something other than a real germline call set.
+        Parameters
+        ----------
+        path : path-like or iterable of paths
+            One or more VCFs from the same reference assembly.
+        somatic_variants : iterable of Variant, optional
+            Restrict loading to these spans and breakend mates. Omit for
+            the full file. An empty iterable selects no records.
+        window_bp : int or None, default 10000
+            Bases on each side, inclusive. None loads all loci even when
+            somatic calls are supplied for overlap handling.
+        overlap_policy : {"keep", "drop", "error"}
+            Keep exact shared alleles for GermlineAlleleOverlap annotation,
+            warn and remove them from the normal, or raise ValueError.
+        completeness : Completeness, optional
+            Defaults to SPARSE for bounded windows, COMPLETE for full files.
+        metadata : mapping, optional
+            Additional patient or caller metadata.
+        **load_vcf_kwargs
+            Additional options for :func:`varcode.load_vcf`.
+
+        Returns
+        -------
+        GermlineContext
+            A possibly empty context with source genotypes and phase metadata.
         """
-        # Lazy import to avoid pulling vcf.py into the import graph
-        # for callers who don't need it.
+        from .variant_collection import VariantCollection
         from .vcf import load_vcf
-        vc = load_vcf(path, **load_vcf_kwargs)
-        if len(vc) == 0:
+        paths = [path] if isinstance(path, (str, os.PathLike)) else list(path)
+        if not paths:
+            raise ValueError("Expected at least one germline VCF path")
+        somatic = None if somatic_variants is None else tuple(somatic_variants)
+        if overlap_policy not in ("keep", "drop", "error"):
+            raise ValueError("overlap_policy must be keep, drop or error")
+        if somatic is None and overlap_policy != "keep":
+            raise ValueError("overlap_policy requires somatic_variants")
+        scoped = somatic is not None and window_bp is not None
+        meta = dict(metadata or {})
+        if scoped:
+            load_vcf_kwargs.update(near_variants=somatic, window_bp=window_bp)
+            meta["window_bp"] = window_bp
+        collections = [load_vcf(p, **load_vcf_kwargs) for p in paths]
+        assemblies = {ref for vc in collections for ref in vc.reference_names()}
+        if len(assemblies) > 1:
+            raise ValueError("Germline VCF inputs span multiple reference assemblies: "
+                             + ", ".join(sorted(assemblies)))
+        vc = collections[0] if len(collections) == 1 else VariantCollection.union(*collections)
+        if not vc and not scoped:
             warnings.warn(
-                "Loaded germline VCF %r contains zero variants. This "
-                "is almost always a wrong-file error; effect "
-                "prediction will silently fall through to "
-                "reference-relative on every somatic variant." % path)
-        return cls(
-            variants=vc,
-            completeness=completeness,
-            reference_name=cls._reference_name_of(vc),
-            metadata=dict(metadata or {}),
-        )
+                "Loaded germline VCF %r contains zero variants. Check the file "
+                "and filters before interpreting reference-relative results." % (path,))
+        if completeness is None:
+            completeness = Completeness.SPARSE if scoped else Completeness.COMPLETE
+        context = cls(vc, completeness, next(iter(assemblies), None), meta)
+        if somatic is not None:
+            return context.resolve_overlaps(somatic, overlap_policy)
+        return context
 
     @classmethod
     def from_multi_sample_vcf(
@@ -325,22 +366,18 @@ class GermlineContext:
         caller to declare prevents subtle correctness bugs from
         treating a sparse column as if absence implied ref/ref.
 
-        The sample is filtered post-load. If you need per-sample
-        zygosity information, pass ``include_info=True`` (the default)
-        and consult ``vc.metadata[variant]["sample_info"][sample]``
-        downstream.
+        After loading, select only ALTs carried by the requested sample.
+        The collection retains source genotypes and phase sets.
         """
         from .vcf import load_vcf
         vc = load_vcf(path, **load_vcf_kwargs)
-        if sample not in cls._samples_of(vc):
+        samples = vc.samples
+        if sample not in samples:
             from .errors import SampleNotFoundError
             raise SampleNotFoundError(
                 "Sample %r not present in %s. Available samples: %s" % (
-                    sample, path, sorted(cls._samples_of(vc))))
-        # Filter to variants where the named sample has a non-ref call.
-        # The base VariantCollection isn't intrinsically sample-aware;
-        # this is a conservative subset that the caller can refine.
-        filtered = cls._variants_called_in_sample(vc, sample)
+                    sample, path, samples))
+        filtered = vc.for_sample(sample)
         meta = dict(metadata or {})
         meta.setdefault("source_path", path)
         meta.setdefault("sample", sample)
@@ -405,6 +442,53 @@ class GermlineContext:
 
     # --- Public API ---------------------------------------------------------
 
+    def resolve_overlaps(
+            self, somatic_variants: Iterable[Variant],
+            policy: Literal["keep", "drop", "error"]) -> GermlineContext:
+        """Handle exact somatic alleles without changing either input collection.
+
+        Parameters
+        ----------
+        somatic_variants : iterable of Variant
+            Nominated variants on the same assembly.
+        policy : {"keep", "drop", "error"}
+            Keep shared alleles, warn and drop from the baseline, or raise.
+
+        Returns
+        -------
+        GermlineContext
+            The original context or a subset retaining source metadata.
+            Different alleles at the same site remain in the baseline.
+        """
+        if policy not in ("keep", "drop", "error"):
+            raise ValueError("overlap_policy must be keep, drop or error")
+        shared = set()
+        for v in somatic_variants:
+            if self.reference_name and v.reference_name != self.reference_name:
+                raise GenomeBuildMismatchError(v.reference_name, self.reference_name)
+            if policy == "keep":
+                continue
+            contig = _contig_key(v.contig, v.reference_name, v.chrm_is_rcrs)
+            for g in self.variants_in_window(contig, v.start, v.start):
+                if detect_germline_overlap(v, (g,)):
+                    shared.add(g)
+        if not shared:
+            return self
+        message = f"{len(shared)} exact somatic/germline overlap(s)"
+        if policy == "error":
+            raise ValueError(message)
+        warnings.warn(f"Dropping {message} from the germline baseline", stacklevel=2)
+        return replace(self, variants=self.variants.excluding_records(shared))
+
+    @cached_property
+    def sample(self) -> str | None:
+        """Declared sample or the sole VCF sample, resolved once per context."""
+        sample = self.metadata.get("sample")
+        if sample is not None:
+            return sample
+        samples = self.variants.samples if self.variants is not None else ()
+        return samples[0] if len(samples) == 1 else None
+
     def homozygous(self, variants) -> Tuple:
         """The ``variants`` this context's sample carries on both haplotypes.
 
@@ -412,12 +496,9 @@ class GermlineContext:
         sample in :attr:`variants`. Without them nothing is reported.
         """
         from .genotype import Zygosity
-        sample = self.metadata.get("sample")
+        sample = self.sample
         if sample is None:
-            samples = self.variants.samples if self.variants is not None else ()
-            if len(samples) != 1:
-                return ()
-            sample = samples[0]
+            return ()
         return tuple(
             v for v in variants
             if self.variants.zygosity(v, sample) is Zygosity.HOMOZYGOUS)
@@ -558,57 +639,6 @@ class GermlineContext:
         if len(names) == 1:
             return next(iter(names))
         return None
-
-    @staticmethod
-    def _samples_of(vc) -> Iterable[str]:
-        """Sample names declared on a VariantCollection — used by the
-        multi-sample-VCF constructor to validate the requested
-        sample exists before extracting it."""
-        # VariantCollection.metadata is a {variant: {...}} dict;
-        # sample names come from sample_info subdicts. Using a set
-        # keeps the lookup O(unique samples) rather than O(variants).
-        names: set = set()
-        meta = getattr(vc, "metadata", None)
-        if not meta:
-            return names
-        for per_variant in meta.values():
-            sample_info = per_variant.get("sample_info") if isinstance(
-                per_variant, Mapping) else None
-            if sample_info:
-                names.update(sample_info.keys())
-        return names
-
-    @staticmethod
-    def _variants_called_in_sample(vc, sample):
-        """Subset ``vc`` to variants where ``sample`` has a non-ref
-        genotype.
-
-        Conservative: a variant is "called in the sample" if the GT
-        field is present and not all-ref (``./.`` / ``0/0`` / ``0|0``
-        are ref-or-missing). ``.|0`` mixed phase and
-        somatic-vs-germline GT semantics are not handled.
-        """
-        from .variant_collection import VariantCollection
-        keep = []
-        meta = getattr(vc, "metadata", {})
-        # The collection's source_to_metadata_dict shape varies; pull
-        # per-variant metadata by lookup so we don't depend on a
-        # particular VariantCollection internal layout.
-        for v in vc:
-            per_variant = meta.get(v) if isinstance(meta, Mapping) else None
-            sample_info = (
-                per_variant.get("sample_info") if isinstance(
-                    per_variant, Mapping) else None)
-            if not sample_info:
-                continue
-            cell = sample_info.get(sample)
-            if not cell:
-                continue
-            gt = cell.get("GT") if isinstance(cell, Mapping) else None
-            if gt and gt not in ("./.", ".|.", "0/0", "0|0", "."):
-                keep.append(v)
-        return VariantCollection(keep)
-
 
 # Germline transcript application and overlap helpers (phase partitioning and
 # baseline classification live in ``varcode.germline_phasing``).

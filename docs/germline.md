@@ -74,6 +74,49 @@ silently mis-treating sparse data as complete.
 When the context is sparse, Varcode flags `effect.germline_unknown =
 True` rather than silently assuming ref/ref.
 
+## Whole-genome matched normals
+
+Pass the somatic calls to limit the normal VCF to nearby records. This
+example also removes exact matches for consumers that require disjoint sets.
+
+```python
+from varcode import GermlineContext, load_vcf
+
+tumor = load_vcf("tumor.vcf.gz", genome=81, parse_structural_variants=True)
+normal = GermlineContext.from_germline_vcf(
+    "normal.vcf.gz", genome=81, somatic_variants=tumor,
+    window_bp=10_000, overlap_policy="drop",
+)
+effects = tumor.effects(germline=normal)
+```
+
+`varcode effects` supplies the somatic calls automatically.
+
+```bash
+varcode effects --vcf tumor.vcf.gz --germline-vcf normal.vcf.gz \
+    --genome GRCh38:81 --germline-window-bp 10000 --germline-overlap drop
+```
+
+Varcode merges the 1-based inclusive somatic spans and mate loci after
+adding 10,000 bases on each side by default. An overlapping deletion can
+start before the window. Local BGZF files with a `.tbi` or `.csi` index use
+tabix when [pysam](https://pysam.readthedocs.io/) is installed. Otherwise
+the loader streams the file and selects rows before decoding sample fields.
+Both paths retain the original ALT indices, genotypes and phase sets.
+
+Bounded windows default to `Completeness.SPARSE`. They can omit relevant
+alleles in distant exons. Use `window_bp=None` or `--germline-window-bp all`
+for full-transcript comparisons or a patient-wide baseline. Omitting
+`somatic_variants` in Python also loads the full normal. A window with no
+retained calls yields an empty context and reference-relative effects.
+
+The default `keep` policy preserves [allele overlap annotation](#loss-of-heterozygosity-loh).
+`drop` warns once and removes shared alleles from the normal only.
+`error` stops before annotation. Matching uses the assembly, normalized
+contig, position, REF and ALT. Other ALTs at a shared site remain available.
+For an existing context use `normal.resolve_overlaps(tumor, "drop")`.
+Removing a call changes the baseline and does not establish somatic origin.
+
 ## Cross-VCF build mismatch
 
 Use a `VariantCollection` for collection-level build validation. It raises

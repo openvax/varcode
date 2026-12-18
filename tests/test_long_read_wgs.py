@@ -1,0 +1,218 @@
+"""Long-read VCF ingestion and matched-normal regressions for #889."""
+
+import gzip
+from pathlib import Path
+
+import pysam
+import pytest
+
+from varcode import (
+    Completeness, GenomeBuildMismatchError, GermlineContext, StructuralVariant,
+    Variant, VariantCollection, VCFPhaseResolver, load_vcf,
+)
+from varcode.cli import germline_context_from_args, make_variants_parser, variant_collection_from_args
+from varcode.effects import Failure
+
+
+@pytest.fixture
+def severus(tmp_path):
+    # Shortened insertion from the issue. Both ALTs are complete inserted
+    # sequences, including the leading G in the first one.
+    path = tmp_path / "severus.vcf"
+    path.write_text(
+        '##fileformat=VCFv4.2\n'
+        '##reference=GRCh38\n'
+        '##INFO=<ID=SVTYPE,Number=1,Type=String,Description="SV type">\n'
+        '#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n'
+        'chr1\t34802227\tseverus_INS10405\tN\tGGTTTGGTTGGTTT\t60\tPASS\t'
+        'IMPRECISE;SVTYPE=INS;SVLEN=14;CIPOS=-2,5\n'
+        'chrUn_KI270730v1\t120\tins2\tN\tNA\t60\tPASS\tSVTYPE=INS;SVLEN=2\n'
+        'chr1\t10\tordinary\tA\tAGG\t60\tPASS\tSVTYPE=INS\n')
+    return path
+
+
+@pytest.mark.parametrize("include_info", [True, False])
+def test_severus_sequence_is_the_assembly_and_original_alt(severus, include_info):
+    variants = load_vcf(severus, parse_structural_variants=True, include_info=include_info,
+                        sort_key=None, chunk_size=1)
+    ins, scaffold, small = variants
+    assert isinstance(ins, StructuralVariant) and ins.sv_type == "INS"
+    assert ins.start == ins.end == 34802227
+    assert ins.original_alt == ins.alt_assembly == "GGTTTGGTTGGTTT"
+    assert ins.ci_start == (-2, 5)
+    assert scaffold.alt_assembly == "NA"
+    assert (variants.metadata[ins]["info"] is not None) == include_info
+    assert variants.metadata[ins]["vcf_alt_alleles"] == (ins.original_alt,)
+    assert not isinstance(small, StructuralVariant) and small.alt == "GG"
+    assert VariantCollection.from_json(variants.to_json())[0] == ins
+    with pytest.warns(UserWarning, match="Skipped 2 .*resolved"):
+        assert list(load_vcf(severus, include_info=include_info)) == [small]
+
+
+def test_ambiguous_ref_still_requires_an_insertion_label(severus):
+    severus.write_text(severus.read_text().replace("SVTYPE=INS", "SVTYPE=DEL"))
+    with pytest.raises(ValueError, match="Invalid character"):
+        load_vcf(severus, parse_structural_variants=True)
+
+
+def test_unplaced_scaffold_diagnostic_and_cli_opt_out(severus):
+    variants = load_vcf(severus, genome=81, parse_structural_variants=True)
+    with pytest.warns(UserWarning, match=r"KI270730\.1.*retained"):
+        effects = variants.effects()
+    assert [e.variant.contig for e in effects if isinstance(e, Failure)] == ["KI270730.1"]
+    args = make_variants_parser().parse_args([
+        "--vcf", str(severus), "--genome", "GRCh38:81", "--skip-unannotated-contigs"])
+    with pytest.warns(UserWarning, match=r"KI270730\.1.*skipped"):
+        kept = variant_collection_from_args(args)
+    assert {kept.metadata[v]["id"] for v in kept} == {"ordinary", "severus_INS10405"}
+
+
+@pytest.fixture
+def normal(tmp_path):
+    path = tmp_path / "normal.vcf"
+    path.write_text(
+        '##fileformat=VCFv4.2\n'
+        '##reference=GRCh38\n'
+        '##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">\n'
+        '##FORMAT=<ID=PS,Number=1,Type=Integer,Description="Phase set">\n'
+        '#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tNORMAL\n'
+        'chr1\t80\tlong\tA' + 'C' * 50 + '\tA\t60\tPASS\t.\tGT:PS\t1|0:80\n'
+        'chr1\t95\tleft\tT\tA\t60\tPASS\t.\tGT:PS\t1|1:80\n'
+        'chr1\t99\trepeat\tAT\tA,AC\t60\tPASS\t.\tGT:PS\t1|2:80\n'
+        'chr1\t102\tfiltered\tT\tG\t60\tLowQual\t.\tGT:PS\t0|1:80\n'
+        'chr1\t105\tright\tC\tG\t60\tPASS\t.\tGT:PS\t1|0:80\n'
+        'chr1\t106\toutside\tT\tG\t60\tPASS\t.\tGT:PS\t0|1:80\n'
+        'chr1\t120\tdup1\tG\tT\t60\tPASS\t.\tGT:PS\t1|0:80\n'
+        'chr1\t120\tdup2\tG\tT\t60\tPASS\t.\tGT:PS\t0|1:80\n'
+        'chr2\t100\tmate\tC\tT\t60\tPASS\t.\tGT:PS\t0|1:90\n'
+        'chr2\t50000\tdistant\tG\tA\t60\tPASS\t.\tGT:PS\t1|1:90\n')
+    return path
+
+
+@pytest.mark.parametrize("storage", ["plain", "gzip", "tbi", "csi"])
+def test_scoped_load_matches_inclusive_windows_and_preserves_genotypes(normal, storage):
+    if storage == "gzip":
+        zipped = normal.with_suffix(".vcf.gz")
+        zipped.write_bytes(gzip.compress(normal.read_bytes()))
+        normal = zipped
+    elif storage != "plain":
+        normal = pysam.tabix_index(str(normal), preset="vcf", csi=storage == "csi")
+    somatic = [
+        Variant("1", 100, "T", "", genome=81),
+        Variant("1", 98, "A", "G", genome=81),
+        StructuralVariant("1", 120, "BND", mate_contig="2", mate_start=100, genome=81),
+    ]
+    with pytest.warns(UserWarning, match="Dropping 1 exact"):
+        ctx = GermlineContext.from_germline_vcf(
+            normal, genome=81, somatic_variants=iter(somatic), window_bp=5, overlap_policy="drop",
+            distinct=False, sort_key=None, chunk_size=2)
+    vc = ctx.variants
+    assert ctx.completeness is Completeness.SPARSE
+    assert [vc.metadata[v]["id"] for v in vc] == [
+        "long", "left", "repeat", "right", "dup1", "dup2", "mate"]
+    assert (vc[2].start, vc[2].ref, vc[2].alt) == (100, "T", "C")
+    assert vc.metadata[vc[2]]["alt_allele_index"] == 1
+    assert vc.genotype(vc[2], "NORMAL").phase_set == 80
+    assert vc.genotype(vc[4], "NORMAL").raw_gt == "1|0"
+    assert vc.genotype(vc[5], "NORMAL").raw_gt == "0|1"
+    assert vc.genotype(somatic[0], "NORMAL") is None
+    assert VCFPhaseResolver(vc, "NORMAL").in_cis(vc[2], vc[3]) is False
+    assert ctx.homozygous(vc) == (vc[1],)
+
+
+def test_scoped_loading_precedes_record_parsing_and_rejects_build_mismatch(normal):
+    normal.write_text(normal.read_text().replace("distant\tG", "distant\tN"))
+    somatic = [Variant("1", 100, "T", "", genome=81)]
+    ctx = GermlineContext.from_germline_vcf(normal, somatic_variants=somatic, window_bp=0)
+    assert len(ctx) == 3
+    assert any((g.start, g.ref, g.alt) == (100, "T", "") for g in ctx)
+    with pytest.raises(ValueError, match="1 exact"):
+        ctx.resolve_overlaps(somatic, "error")
+    with pytest.raises(ValueError, match="Invalid character"):
+        GermlineContext.from_germline_vcf(normal)
+    with pytest.raises(GenomeBuildMismatchError):
+        GermlineContext.from_germline_vcf(
+            normal, somatic_variants=[Variant("X", 1, "T", "A", genome=75)])
+    with pytest.raises(GenomeBuildMismatchError):
+        GermlineContext.from_germline_vcf(
+            normal, genome=75, somatic_variants=[Variant("X", 1, "T", "A", genome=75)])
+    assert len(GermlineContext.from_germline_vcf(normal, somatic_variants=[])) == 0
+    with pytest.raises(ValueError, match="window_bp"):
+        GermlineContext.from_germline_vcf(normal, somatic_variants=somatic, window_bp=-1)
+
+
+def test_cli_germline_windows_and_overlap_preserve_other_alleles(normal):
+    parser = make_variants_parser(include_germline=True)
+    base = ["--germline-vcf", str(normal)]
+    somatic = [Variant("1", 99, "AT", "A", genome=81)]
+    args = parser.parse_args(base + ["--germline-window-bp", "0", "--germline-overlap", "drop"])
+    with pytest.warns(UserWarning, match="Dropping 1"):
+        ctx = germline_context_from_args(args, somatic_variants=somatic)
+    assert [(v.start, v.alt) for v in ctx] == [(81, ""), (100, "C")]
+    full = parser.parse_args(base + ["--germline-window-bp", "all", "--include-filtered"])
+    with pytest.warns(UserWarning, match="conflicting metadata"):
+        ctx = germline_context_from_args(full, somatic_variants=somatic)
+    assert ctx.completeness is Completeness.COMPLETE
+    assert any(v.start == 50000 for v in ctx)
+
+
+def test_default_window_for_repeated_normal_inputs(normal, tmp_path):
+    second = tmp_path / "second.vcf"
+    second.write_text(normal.read_text().split("chr1\t80")[0] +
+                      "chr2\t10100\tedge\tC\tT\t60\tPASS\t.\tGT:PS\t0|1:90\n")
+    args = make_variants_parser(include_germline=True).parse_args([
+        "--germline-vcf", str(normal), "--germline-vcf", str(second)])
+    somatic = [Variant("2", 100, "C", "T", genome=81)]
+    with pytest.warns(UserWarning, match="10000 bp"):
+        ctx = germline_context_from_args(args, somatic_variants=somatic)
+    assert [v.start for v in ctx] == [100, 10100]
+    assert VCFPhaseResolver(ctx.variants, "NORMAL").in_cis(*ctx) is True
+    assert ctx.resolve_overlaps(somatic, "keep") is ctx
+    with pytest.raises(ValueError, match="overlap_policy"):
+        ctx.resolve_overlaps(somatic, "unknown")
+
+
+def test_repeated_transcript_queries_resolve_the_normal_sample_once(normal):
+    class CountingRecords(dict):
+        scans = 0
+
+        def values(self):
+            self.scans += 1
+            return super().values()
+
+    vc = load_vcf(normal, max_variants=3)
+    records = CountingRecords(vc.metadata)
+    vc.source_to_metadata_dict[vc.source] = records
+    ctx = GermlineContext.from_variants(vc)
+    assert ctx.homozygous(ctx.variants_in_window("1", 95, 100)) == (vc[1],)
+    assert ctx.homozygous(ctx.variants_in_window("1", 100, 120)) == ()
+    assert records.scans == 1
+
+
+def test_normal_sample_does_not_create_overlap_with_tumor_only_alt(tmp_path):
+    path = tmp_path / "paired.vcf"
+    path.write_text(
+        '##fileformat=VCFv4.2\n##reference=GRCh38\n'
+        '##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">\n'
+        '##FORMAT=<ID=PS,Number=1,Type=Integer,Description="Phase set">\n'
+        '#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tNORMAL\tTUMOR\n'
+        'chr1\t99\trepeat\tAT\tA,AC\t60\tPASS\t.\tGT:PS\t2|2:80\t1|2:80\n')
+    ctx = GermlineContext.from_multi_sample_vcf(
+        path, sample="NORMAL", completeness=Completeness.SPARSE, genome=81)
+    tumor = Variant("1", 99, "AT", "A", genome=81)
+    assert ctx.resolve_overlaps([tumor], "error") is ctx
+    assert [v.alt for v in ctx] == ["C"]
+    assert ctx.homozygous(ctx) == tuple(ctx)
+    assert ctx.variants.genotype(ctx.variants[0], "NORMAL").phase_set == 80
+
+
+def test_strelka_padded_deletion_overlap_and_original_metadata():
+    path = Path(__file__).parent / "data/strelka-example.vcf"
+    somatic = Variant("1", 16385739, "C", "", genome=75)
+    ctx = GermlineContext.from_germline_vcf(
+        path, genome=75, somatic_variants=[somatic], window_bp=0)
+    assert list(ctx) == [somatic]
+    assert ctx.variants.metadata[somatic]["info"]["NT"] == "ref"
+    with pytest.warns(UserWarning, match="Dropping 1"):
+        assert len(ctx.resolve_overlaps([somatic], "drop")) == 0
+    assert len(ctx) == 1
