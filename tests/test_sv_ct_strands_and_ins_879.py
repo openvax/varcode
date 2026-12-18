@@ -465,6 +465,7 @@ def test_load_vcf_insseq_and_svinsseq_classify_in_structural_helper_and_dna(tmp_
         [
             f"chr7\t{met_pos}\tins_manta\tA\t<INS>\t99\tPASS\tSVTYPE=INS;END={met_pos};INSSEQ=GCA",
             f"chr7\t{met_pos}\tins_severus\tN\tGCA\t99\tPASS\tSVTYPE=INS;SVLEN=3",
+            f"chr7\t{met_pos}\tins_pbsv\tN\tNGCA\t99\tPASS\tSVTYPE=INS;SVLEN=3",
             f"chr7\t{braf_pos}\tins_sniffles\tA\t<INS>\t99\tPASS\tSVTYPE=INS;END={braf_pos};SVINSSEQ=A",
         ],
     )
@@ -475,9 +476,10 @@ def test_load_vcf_insseq_and_svinsseq_classify_in_structural_helper_and_dna(tmp_
     manta_dna = by_id["ins_manta"].effect_on_transcript(met)
     assert isinstance(manta_sv.most_likely_effect, ComplexSubstitution)
     assert manta_sv.short_description == manta_dna.short_description
-    severus = by_id["ins_severus"].effect_on_transcript(met)
-    assert severus.mutant_protein_sequence == manta_dna.mutant_protein_sequence
-    assert severus.short_description == manta_dna.short_description
+    for key in ("ins_severus", "ins_pbsv"):
+        resolved = by_id[key].effect_on_transcript(met)
+        assert resolved.mutant_protein_sequence == manta_dna.mutant_protein_sequence
+        assert resolved.short_description == manta_dna.short_description
 
     sniffles_sv = predict_structural_variant_effect(by_id["ins_sniffles"], braf)
     sniffles_dna = by_id["ins_sniffles"].effect_on_transcript(braf)

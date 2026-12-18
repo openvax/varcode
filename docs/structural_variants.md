@@ -22,15 +22,19 @@ for effect in effects:
         print(effect.mutant_protein_sequence)  # may be None
 ```
 
-Without `parse_structural_variants=True`, Varcode skips symbolic alleles,
-breakends and resolved Severus insertions with a warning.
+Without `parse_structural_variants=True`, Varcode warns when it skips symbolic
+alleles, breakends and resolved insertions with `REF=N`.
 [Reference setup](getting_started.md#reference-data) explains the genome argument.
 
 For `REF=N`, `SVTYPE=INS` and a sequence ALT, the
 [Severus VCF writer](https://github.com/KolmogorovLab/Severus/blob/main/severus/vcf_output.py)
-puts the full insertion in ALT. Varcode keeps that ALT, uses the complete
-sequence as `alt_assembly` and sets `start == end == POS`. Ordinary anchored
-indels still use [VCF padding rules](https://samtools.github.io/hts-specs/VCFv4.2.pdf).
+puts the full insertion in ALT. Varcode preserves that sequence in
+`alt_assembly`, including a leading N. [pbsv](https://github.com/PacificBiosciences/pbsv)
+can instead include a [VCF padding base](https://samtools.github.io/hts-specs/VCFv4.2.pdf).
+For example, `REF=N`, `ALT=NGAT` and `SVLEN=3` give an assembly of `GAT`.
+Varcode keeps the entire ALT if the length is missing, imprecise or inconsistent
+with padding, or if the caller declares a placeholder convention through
+`##source` or `SVMETHOD`. The raw ALT and `start == end == POS` are preserved.
 
 Batch annotation warns and returns `Failure` for primary contigs absent
 from the annotation. To exclude those records before annotation, call

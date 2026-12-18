@@ -371,10 +371,10 @@ def _confidence_interval(info: Optional[Mapping[str, Any]], key: str) -> Optiona
     return lower, upper
 
 
-def confidence_info_for_alt(
+def structural_info_for_alt(
         info: Optional[Mapping[str, Any]], index: int, count: int,
 ) -> Optional[Mapping[str, Any]]:
-    """Select per-ALT ``CIPOS`` / ``CIEND`` pairs while retaining shared pairs.
+    """Select per-ALT SV lengths and confidence offsets without changing metadata.
 
     Parameters
     ----------
@@ -388,13 +388,18 @@ def confidence_info_for_alt(
     Returns
     -------
     mapping or None
-        INFO mapping scoped to ``index`` when multi-allelic ``2 * count`` CI
-        lists are present; the loader keeps the complete original mapping in
-        record metadata while single-ALT parsing remains strict.
+        INFO mapping scoped to ``index`` for per-allele SVLEN values and
+        paired CI offsets. The loader keeps the original mapping in metadata.
     """
     if info is None or count == 1:
         return info
     selected = dict(info)
+    lengths = selected.get("SVLEN")
+    if isinstance(lengths, (tuple, list)) and len(lengths) == count:
+        selected["SVLEN"] = lengths[index]
+    else:
+        # A lone length on a multiallelic row cannot identify an anchor.
+        selected.pop("SVLEN", None)
     for key in ('CIPOS', 'CIEND'):
         values = selected.get(key)
         if isinstance(values, (tuple, list)) and len(values) == 2 * count:
@@ -409,9 +414,18 @@ _CN_TOKEN_RE = re.compile(r"^CN(?P<n>\d*)$")
 
 
 def is_resolved_insertion(ref: str, alt: str, info: Mapping[str, Any] | None) -> bool:
-    """Recognize a Severus insertion with placeholder REF and unpadded ALT."""
+    """Recognize a sequence-resolved insertion with REF=N."""
     return (ref in ("N", "n") and re.fullmatch("[ACGTNacgtn]+", alt) is not None
             and (_string_info(info, "SVTYPE") or "").upper() == "INS")
+
+
+def uses_placeholder_alleles(info: Mapping[str, Any] | None, vcf_sources: tuple[str, ...]) -> bool:
+    """Identify writers that put an unpadded sequence opposite a placeholder N."""
+    method = _extract_info(info, "SVMETHOD")
+    methods = method if isinstance(method, (list, tuple)) else (method,)
+    return any(
+        isinstance(source, str) and source.lower().startswith(("severus", "sniffles", "survivor"))
+        for source in (*methods, *vcf_sources))
 
 
 def parse_symbolic_alt(
@@ -424,8 +438,10 @@ def parse_symbolic_alt(
         normalize_contig_names: bool = True,
         convert_ucsc_contig_names: Optional[bool] = None,
         chrm_is_rcrs: bool = False,
+        *,
+        vcf_sources: tuple[str, ...] = (),
 ) -> Optional[StructuralVariant]:
-    """Parse a symbolic ALT, breakend or sequence-resolved Severus insertion.
+    """Parse a symbolic ALT, breakend or sequence-resolved insertion.
 
     Returns a :class:`StructuralVariant` or ``None`` for other alleles.
 
@@ -444,12 +460,15 @@ def parse_symbolic_alt(
     ordered pairs for this ALT. Malformed values raise ValueError. A singleton
     list is accepted for scalar fields. Missing confidence intervals remain
     unknown; this parser does not invent precision or modify the supplied INFO.
+
+    ``vcf_sources`` contains the VCF header's ``##source`` values. For REF=N
+    insertions, retain the complete ALT from placeholder writers. Otherwise
+    remove a shared leading N from the assembly only when an exact SVLEN
+    confirms VCF padding. The original allele is always retained.
     """
     if not alt:
         return None
 
-    # Severus writes the entire insertion in ALT, with no anchor to trim.
-    # Keep the source ALT intact for round trips and multiallelic provenance.
     resolved = is_resolved_insertion(ref, alt, info)
     m = _SYMBOLIC_RE.match(alt)
     if m or resolved:
@@ -513,6 +532,11 @@ def parse_symbolic_alt(
         if resolved:
             end = int(start)
             alt_assembly = alt.upper()
+            if (len(alt) > 1 and alt_assembly.startswith("N")
+                    and not _extract_info(info, "IMPRECISE")
+                    and not uses_placeholder_alleles(info, vcf_sources)
+                    and _int_info(info, "SVLEN") == len(alt) - 1):
+                alt_assembly = alt_assembly[1:]
         elif top == "INS":
             alt_assembly = (
                 _string_info(info, "INSSEQ")

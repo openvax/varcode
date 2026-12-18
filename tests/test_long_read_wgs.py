@@ -1,4 +1,4 @@
-"""Long-read VCF ingestion and matched-normal regressions for #889."""
+"""Long-read VCF ingestion and matched-normal regressions."""
 
 import gzip
 from pathlib import Path
@@ -8,7 +8,7 @@ import pytest
 
 from varcode import (
     Completeness, GenomeBuildMismatchError, GermlineContext, StructuralVariant,
-    Variant, VariantCollection, VCFPhaseResolver, load_vcf,
+    Variant, VariantCollection, VCFPhaseResolver, load_vcf, parse_symbolic_alt,
 )
 from varcode.cli import germline_context_from_args, make_variants_parser, variant_collection_from_args
 from varcode.effects import Failure
@@ -53,6 +53,58 @@ def test_ambiguous_ref_still_requires_an_insertion_label(severus):
     severus.write_text(severus.read_text().replace("SVTYPE=INS", "SVTYPE=DEL"))
     with pytest.raises(ValueError, match="Invalid character"):
         load_vcf(severus, parse_structural_variants=True)
+
+
+@pytest.mark.parametrize("include_info", [True, False])
+def test_pbsv_shared_padding_excluded_only_from_assembly(tmp_path, include_info):
+    # SEQC2 HCC1395BL normal.PB.pbsv, original alleles and position.
+    alt = "NTTTCCAAGCTGCTCAGTCAAAAGAAAGCTTCAACTTTGTGAGAT"
+    path = tmp_path / "pbsv.vcf"
+    path.write_text(
+        '##fileformat=VCFv4.2\n##source=pbsv 2.0.1\n'
+        '##INFO=<ID=SVLEN,Number=.,Type=Integer,Description="Length difference">\n'
+        '#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n'
+        f'chr20\t28875884\tpbsv.INS.39705\tN\t{alt}\t.\tPASS\t'
+        'SVTYPE=INS;END=28875884;SVLEN=44;ID=I38469139\n')
+    calls = load_vcf(path, genome=81, parse_structural_variants=True, include_info=include_info)
+    ins, = calls
+    assert ins.start == ins.end == 28875884
+    assert ins.alt_assembly == alt[1:] and len(ins.alt_assembly) == 44
+    assert ins.original_ref == "N" and ins.original_alt == alt
+    assert calls.metadata[ins]["vcf_alt_alleles"] == (alt,)
+    if include_info:
+        assert calls.metadata[ins]["info"]["SVLEN"] == [44]
+    else:
+        assert calls.metadata[ins]["info"] is None
+    assert VariantCollection.from_json(calls.to_json())[0] == ins
+
+
+@pytest.mark.parametrize("info,expected", [
+    ({"SVLEN": 3, "END": 101}, "GAT"),
+    ({"SVLEN": 4}, "NGAT"),
+    ({"SVLEN": 2}, "NGAT"),
+    ({"SVLEN": "."}, "NGAT"),
+    ({}, "NGAT"),
+    ({"SVLEN": 3, "IMPRECISE": True}, "NGAT"),
+    ({"SVLEN": 3, "SVMETHOD": "Snifflesv1.0.11"}, "NGAT"),
+])
+def test_resolved_insertion_requires_evidence_for_trimming(info, expected):
+    ins = parse_symbolic_alt("1", 101, "N", "NGAT", info={"SVTYPE": "INS", **info})
+    assert ins.alt_assembly == expected
+    assert ins.original_alt == "NGAT"
+
+
+def test_per_alt_padding_and_severus_source(tmp_path):
+    path = tmp_path / "insertions.vcf"
+    body = (
+        '##INFO=<ID=SVLEN,Number=.,Type=Integer,Description="Length difference">\n'
+        '#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n'
+        'chr1\t101\t.\tN\tNNAT,NGAT\t.\tPASS\tSVTYPE=INS;SVLEN=3,4\n')
+    for source, first in [("", "NAT"), ("##source=Severus_v1.7\n##source=bcftools\n", "NNAT")]:
+        path.write_text("##fileformat=VCFv4.2\n" + source + body)
+        calls = load_vcf(path, genome=81, parse_structural_variants=True, sort_key=None)
+        assert [v.alt_assembly for v in calls] == [first, "NGAT"]
+        assert calls.metadata[calls[0]]["info"]["SVLEN"] == [3, 4]
 
 
 def test_unplaced_scaffold_diagnostic_and_cli_opt_out(severus):

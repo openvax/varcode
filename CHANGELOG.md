@@ -1,5 +1,9 @@
 # Change Log
 
+## v15.1.1
+
+- Exclude the shared VCF padding base from the inserted sequence of pbsv `REF=N` insertions when the allele's SVLEN confirms it. Preserve the original ALT and unpadded Severus sequence (#891).
+
 ## v15.1.0
 
 ### Long-read and whole-genome VCFs (#889)
