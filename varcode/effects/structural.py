@@ -44,8 +44,6 @@ from .effect_classes import (
     StartLoss,
     StructuralVariantEffect,
     ThreePrimeUTR,
-    TranslocationToIntergenic,
-    TranslocationToUnannotatedContig,
     Unresolved,
 )
 from . import structural_candidates
@@ -58,6 +56,7 @@ from .structural_candidates import (
 )
 from .structural_fusions import (
     MAX_UPSTREAM_PARTNER_DISTANCE,
+    annotate_breakend,
     coding_transcripts_at,
     fusion_across_junction,
     fusion_partners,
@@ -421,30 +420,6 @@ def annotate_insertion(event, transcript, assembly=None):
     if event.sv_type == "INS" and assembly is None and event.alt_assembly:
         assembly = build_insertion_mutant_transcript(event, transcript)
     return local_consequence(event, transcript, affected, assembly)
-
-
-def annotate_breakend(variant, transcript, assembly=None):
-    """Classify a breakend whose junction leaves ``transcript``'s gene."""
-    if variant.junctions:
-        if assembly is None and any(
-                end.keeps is None
-                for junction in variant.junctions
-                for end in junction):
-            warn_on_unknown_breakend_orientation(variant)
-        fusion = fusion_across_junction(variant, transcript, assembly)
-        if fusion is not None:
-            return fusion
-    model = assembly or build_translocation_mutant_transcript(variant, transcript)
-    partner_contig = unannotated_partner_contig(variant, transcript)
-    if partner_contig is not None:
-        return TranslocationToUnannotatedContig(
-            variant=variant,
-            transcript=transcript,
-            partner_contig=partner_contig,
-            mutant_transcript=model,
-        )
-    return TranslocationToIntergenic(
-        variant=variant, transcript=transcript, mutant_transcript=model)
 
 
 SPAN_EFFECT_BUILDERS = {
