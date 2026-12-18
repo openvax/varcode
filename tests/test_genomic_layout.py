@@ -158,6 +158,15 @@ def test_duplication_and_inversion_work_in_transcript_order():
     assert {kind for _, _, kind in inverted.origins()[1:5]} == {"inverted"}
 
 
+def test_different_paths_can_spell_the_same_dna_with_different_ancestry():
+    layout = GenomicLayout.from_interval("a", 1, 12, sequence_provider=provider)
+    duplicated = layout.apply_variants([structural("DUP", 3, 6)])
+    inserted = layout.apply_variants([point("a", 6, "", "CCGG")])
+    assert duplicated.materialize() == inserted.materialize() == "AACCGGCCGGTTAACC"
+    assert duplicated.origins() != inserted.origins()
+    assert layout.apply_variants([point("a", 6, "", "CCGA")]).materialize() != inserted.materialize()
+
+
 def test_apply_variants_deletes_an_earlier_point_edit_on_same_haplotype():
     layout = GenomicLayout.from_interval(
         "a", 1, 12, sequence_provider=provider)

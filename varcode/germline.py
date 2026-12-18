@@ -752,7 +752,10 @@ def detect_germline_overlap(somatic_variant, germline_in_window) -> bool:
     som_contig_key = None
     for g in germline_in_window:
         if getattr(g, "is_structural", False) or getattr(somatic_variant, "is_structural", False):
-            if g == somatic_variant:
+            from .sv_allele_parser import same_breakend
+            if g == somatic_variant or (
+                    getattr(g, "sv_type", None) == getattr(somatic_variant, "sv_type", None) == "BND"
+                    and same_breakend(g, somatic_variant)):
                 return True
             continue
         g_ref = getattr(g, "reference_name", None)

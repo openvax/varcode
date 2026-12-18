@@ -36,6 +36,13 @@ Varcode keeps the entire ALT if the length is missing, imprecise or inconsistent
 with padding, or if the caller declares a placeholder convention through
 `##source` or `SVMETHOD`. The raw ALT and `start == end == POS` are preserved.
 
+Some pbsv 2.0.1 deletions put the complete deleted sequence in REF and
+repeat its first base in ALT. When `END - POS == -SVLEN == len(REF)`,
+structural mode preserves those alleles and deletes positions POS+1 through
+END inclusive. If only one of END and SVLEN supports that span, loading
+raises a `ValueError`. An ordinary left-padded VCF deletion has one fewer
+deleted base than the length of REF.
+
 The [Sniffles 1 writer](https://github.com/fritzsedlazeck/Sniffles/blob/1.0.11/src/print/VCFPrinter.cpp)
 can put the deleted sequence in REF and a placeholder N in ALT. For these
 deletions Varcode uses the reported END, even when the length of the read

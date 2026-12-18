@@ -36,7 +36,7 @@ from .variant_collection import (
     SpanningDeletionRecord,
     VariantCollection,
 )
-from .vcf_parsing import VCFHeader, iter_windowed_records, split_struct_fields
+from .vcf_parsing import VCFHeader, iter_vcf_records, iter_windowed_records, split_struct_fields
 
 
 logger = logging.getLogger(__name__)
@@ -289,14 +289,34 @@ def variant_windows(variants: Iterable[Variant], reference_name: str, window_bp:
     return windows
 
 
-def windowed_vcf_frames(records, sample_names, chunk_size):
-    """Batch selected VCF rows into the same columns used by the full reader."""
+def vcf_frames(records, header, chunk_size, path, include_info):
+    """Validate sample width before projection for both full and regional loads."""
     columns = ["CHROM", "POS", "ID", "REF", "ALT", "QUAL", "FILTER", "INFO"]
-    if sample_names:
-        columns.extend(["FORMAT", *sample_names])
+    if include_info and header.samples:
+        columns.extend(["FORMAT", *header.samples])
     rows = []
-    for record in records:
-        rows.append(record.split("\t", len(columns))[:len(columns)])
+    warned = False
+    for number, record in enumerate(records, 1):
+        fields = record.split("\t") if include_info else record.split("\t", 8)[:8]
+        while len(fields) > len(columns) and not fields[-1]:
+            fields.pop()
+        if len(fields) != len(columns):
+            message = (f"{path} record {number} ({':'.join(fields[:2])}) expected "
+                       f"{len(columns)} VCF columns, found {len(fields)}")
+            # Some SURVIVOR exports append an unnamed missing call. Never
+            # discard a populated genotype or assign an invented sample ID.
+            if (header.samples and len(fields) == len(columns) + 1
+                    and "SURVIVOR" in header.metadata.get("source", ())
+                    and fields[8].split(":", 1)[0] == "GT"
+                    and fields[-1].split(":", 1)[0] in (".", "./.", ".|.")):
+                if not warned:
+                    warn(message + ". Ignoring undeclared trailing SURVIVOR columns "
+                         "with missing GT.", stacklevel=2)
+                    warned = True
+                fields.pop()
+            else:
+                raise ValueError(message)
+        rows.append(fields)
         if len(rows) == chunk_size:
             yield pandas.DataFrame(rows, columns=columns)
             rows = []
@@ -335,6 +355,12 @@ def load_vcf(
     Reference-identical ALT alleles are skipped with a counted warning.
     They do not count toward ``max_variants``; retained alleles keep their
     original VCF ALT indices and metadata.
+
+    When reading samples, a row with a different number of columns from
+    the header raises ValueError. SURVIVOR exports with one undeclared
+    trailing missing genotype are accepted with a warning. For legacy
+    Clair3 FORMAT/AF fields declared Number=1, a vector with one frequency
+    per alternate allele is retained with a warning.
 
     Parameters
     ----------
@@ -473,8 +499,7 @@ def load_vcf(
 
     samples = header.samples if include_info else None
     if near_variants is None:
-        df_iterator = read_vcf_into_dataframe(
-            path, include_info=True, sample_names=samples, chunk_size=chunk_size)
+        records = iter_vcf_records(path)
     else:
         resolved = infer_genome(genome)[0]
         reference_name = resolved.reference_name
@@ -487,7 +512,7 @@ def load_vcf(
                 raise GenomeBuildMismatchError(assembly, declared)
         windows = variant_windows(near_variants, reference_name, window_bp)
         records = iter_windowed_records(path, windows, assembly, chrm_is_rcrs)
-        df_iterator = windowed_vcf_frames(records, samples, chunk_size)
+    df_iterator = vcf_frames(records, header, chunk_size, path, include_info)
 
     variant_kwargs = {
         'genome': genome,
@@ -512,7 +537,7 @@ def load_vcf(
         only_passing=only_passing,
         max_variants=max_variants,
         sample_names=samples,
-        sample_info_parser=header.parse_samples if include_info else None,
+        sample_info_parser=header if include_info else None,
         variant_kwargs=variant_kwargs,
         variant_collection_kwargs=variant_collection_kwargs,
         parse_structural_variants=parse_structural_variants,
@@ -734,6 +759,7 @@ class _VCFVariantCollector:
     __slots__ = (
         "source_path",
         "vcf_sources",
+        "legacy_pbsv",
         "info_parser",
         "retain_info",
         "sample_names",
@@ -768,6 +794,7 @@ class _VCFVariantCollector:
     ) -> None:
         self.source_path = source_path
         self.vcf_sources = vcf_sources
+        self.legacy_pbsv = any(source.lower().startswith("pbsv ") for source in vcf_sources)
         self.info_parser = info_parser
         self.retain_info = retain_info
         self.sample_names = sample_names
@@ -788,9 +815,17 @@ class _VCFVariantCollector:
 
     def _parse_row_info(self, tpl):
         info = self.info_parser(tpl[8])
-        sample_info = (
-            self.sample_info_parser(list(tpl[10:]), tpl[9])
-            if self.sample_names else None)
+        sample_info = None
+        if self.sample_names:
+            parser = self.sample_info_parser
+            try:
+                if isinstance(parser, VCFHeader):
+                    sample_info = parser.parse_samples(
+                        list(tpl[10:]), tpl[9], n_alts=tpl[5].count(",") + 1)
+                else:
+                    sample_info = parser(list(tpl[10:]), tpl[9])
+            except ValueError as exc:
+                raise ValueError(f"{self.source_path} {tpl[1]}:{tpl[2]} {exc}") from exc
         return info, sample_info
 
     def _parse_symbolic_alt(
@@ -860,12 +895,13 @@ class _VCFVariantCollector:
 
             structural = _is_symbolic_allele(alt)
             if (not structural and self.info_parser is not None
-                    and (ref in ("N", "n") or (len(ref) > 1 and alt in ("N", "n")))):
+                    and (ref in ("N", "n") or (len(ref) > 1 and (
+                        alt in ("N", "n") or (self.legacy_pbsv and len(alt) == 1))))):
                 from .sv_allele_parser import resolved_sv_type
                 if not info_parsed:
                     info, sample_info = self._parse_row_info(tpl)
                     info_parsed = True
-                structural = resolved_sv_type(ref, alt, info, self.vcf_sources) is not None
+                structural = resolved_sv_type(ref, alt, info, self.vcf_sources, pos_int) is not None
             if structural and not self.parse_structural_variants:
                 self.n_skipped_flag_off += 1
                 continue
@@ -1093,6 +1129,14 @@ def read_vcf_into_dataframe(
         path = parsed_path.path
     else:
         raise NotImplementedError("Only local files are supported.")
+
+    if include_info and sample_names is not None:
+        header = VCFHeader.from_path(path)
+        header.samples = list(sample_names)
+        frames = vcf_frames(iter_vcf_records(path), header, chunk_size, path, True)
+        if chunk_size is not None:
+            return frames
+        return next(frames, pandas.DataFrame(columns=list(vcf_field_types)))
 
     compression: Literal["gzip", "bz2"] | None = None
     if path.endswith((".gz", ".bgz")):

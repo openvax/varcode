@@ -1,5 +1,12 @@
 # Change Log
 
+## v15.2.1
+
+- Read legacy pbsv 2.0.1 deletions using the full declared span in structural mode (#895). Place suffix-only insertions before the retained base (#900).
+- Preserve input ordering and duplicate record metadata during left alignment and breakend pairing (#896).
+- Check sample column counts on full and regional VCF reads (#897). Recover legacy Clair3 FORMAT/AF vectors with a warning when their length matches the ALT count (#898).
+- Match equivalent breakends in germline overlap checks using normalized mate contigs while retaining the original ALT (#899).
+
 ## v15.2.0
 
 - Load sequence-resolved Sniffles 1 and SURVIVOR deletions with ALT=N using their declared END (#892).
