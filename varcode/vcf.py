@@ -507,6 +507,7 @@ def load_vcf(
         df_iterator,
         source_path=path,
         info_parser=header.parse_info,
+        vcf_sources=tuple(header.metadata.get("source", ())),
         retain_info=include_info,
         only_passing=only_passing,
         max_variants=max_variants,
@@ -732,6 +733,7 @@ class _VCFVariantCollector:
 
     __slots__ = (
         "source_path",
+        "vcf_sources",
         "info_parser",
         "retain_info",
         "sample_names",
@@ -754,6 +756,7 @@ class _VCFVariantCollector:
             self,
             *,
             source_path: str,
+            vcf_sources: tuple[str, ...],
             info_parser,
             retain_info: bool,
             sample_names,
@@ -764,6 +767,7 @@ class _VCFVariantCollector:
             parse_structural_variants: bool,
     ) -> None:
         self.source_path = source_path
+        self.vcf_sources = vcf_sources
         self.info_parser = info_parser
         self.retain_info = retain_info
         self.sample_names = sample_names
@@ -799,13 +803,14 @@ class _VCFVariantCollector:
             n_alts: int,
             info,
     ) -> Variant | None:
-        from .sv_allele_parser import confidence_info_for_alt, parse_symbolic_alt
+        from .sv_allele_parser import parse_symbolic_alt, structural_info_for_alt
         return parse_symbolic_alt(
             contig=chrom,
             start=pos,
             ref=ref,
             alt=alt,
-            info=confidence_info_for_alt(info, alt_num, n_alts),
+            info=structural_info_for_alt(info, alt_num, n_alts),
+            vcf_sources=self.vcf_sources,
             genome=self.structural_variant_genome,
             normalize_contig_names=self.variant_kwargs.get("normalize_contig_names", True),
             convert_ucsc_contig_names=self.variant_kwargs.get("convert_ucsc_contig_names"),
@@ -922,7 +927,8 @@ def dataframes_to_variant_collection(
         variant_collection_kwargs=None,
         parse_structural_variants=False,
         warn_on_filtered=False,
-        retain_info=True):
+        retain_info=True,
+        vcf_sources: tuple[str, ...] = ()):
     """
     Load a VariantCollection from an iterable of pandas dataframes.
 
@@ -969,6 +975,9 @@ def dataframes_to_variant_collection(
 
     variant_collection_kwargs : dict, optional
         Additional keyword parameters to pass to VariantCollection.__init__.
+
+    vcf_sources : tuple of str, optional
+        Caller names from the VCF header's source declarations.
     """
     max_variants = _validate_max_variants(max_variants)
     variant_kwargs = dict(variant_kwargs or {})
@@ -988,6 +997,7 @@ def dataframes_to_variant_collection(
 
     collector = _VCFVariantCollector(
         source_path=source_path,
+        vcf_sources=vcf_sources,
         info_parser=info_parser,
         retain_info=retain_info,
         sample_names=sample_names,
