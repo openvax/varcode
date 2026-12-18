@@ -94,6 +94,34 @@ def breakend_mate(alt):
             m.group("open") + m.group("close"))
 
 
+def same_breakend(a: StructuralVariant, b: StructuralVariant) -> bool:
+    """Compare directed VCF junctions using resolved contigs and literal local bases.
+
+    Record equality separately retains the submitted ALT, including the
+    original spelling of the mate contig. Unknown symbolic mates cannot
+    establish an additional match here.
+    """
+    if a.sv_type != "BND" or b.sv_type != "BND" or a.genome != b.genome:
+        return False
+    # Compare the entire local spelling, including any replaced anchor.
+    # A nonmatching REF anchor precludes inferring a pure insertion, but
+    # does not prevent matching two identical replacement strings.
+    left, right = _BREAKEND_RE.fullmatch(a.alt), _BREAKEND_RE.fullmatch(b.alt)
+    if left is None or right is None or not a.junctions or not b.junctions:
+        return False
+    return (
+        a.junctions == b.junctions
+        and left.group("prefix", "suffix") == right.group("prefix", "suffix")
+        and a.ref == b.ref
+        and a.end == b.end
+        and a.affected_start == b.affected_start
+        and a.affected_end == b.affected_end
+        and a.alt_assembly == b.alt_assembly
+        and a.ci_start == b.ci_start
+        and a.ci_end == b.ci_end
+    )
+
+
 def breakend_local_side(alt):
     """Return the retained local side (``"left"`` or ``"right"``) of a breakend ALT.
 
@@ -430,8 +458,21 @@ def allele_writers(info: Mapping[str, Any] | None, vcf_sources: tuple[str, ...])
 
 def resolved_sv_type(
         ref: str, alt: str, info: Mapping[str, Any] | None, vcf_sources: tuple[str, ...],
+        start: int,
 ) -> str | None:
     """Recognize literal SV alleles without reinterpreting ordinary ambiguous bases."""
+    # pbsv 2.0.1 emitted the deleted bases at POS+1..END as REF,
+    # repeating their first base as ALT. Ordinary padded deletions
+    # instead have END-POS == len(REF)-1 (#895).
+    if (len(ref) > 1 and len(alt) == 1 and alt.upper() == ref[0].upper()
+            and (_string_info(info, "SVTYPE") or "").upper() == "DEL"
+            and any(re.match(r"pbsv\s+v?2\.0\.1(?:\s|$)", w)
+                    for w in allele_writers(info, vcf_sources))):
+        end, length = _end_info(info), _int_info(info, "SVLEN")
+        if end == start + len(ref) or length == -len(ref):
+            if end != start + len(ref) or length != -len(ref):
+                raise ValueError("Legacy pbsv DEL requires END and SVLEN to agree with the full REF")
+            return "DEL"
     insertion = ref in ("N", "n") and re.fullmatch("[ACGTNacgtn]+", alt) is not None
     deletion = (alt in ("N", "n") and len(ref) > 1
                 and re.fullmatch("[ACGTNacgtn]+", ref) is not None)
@@ -496,7 +537,7 @@ def parse_symbolic_alt(
     if not alt:
         return None
 
-    resolved = resolved_sv_type(ref, alt, info, vcf_sources)
+    resolved = resolved_sv_type(ref, alt, info, vcf_sources, start)
     m = _SYMBOLIC_RE.match(alt)
     if m or resolved:
         token = m.group(1).upper() if m else resolved

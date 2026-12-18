@@ -19,7 +19,7 @@ import warnings
 
 from ..structural_variant import StructuralVariant
 from ..variant import Variant
-from ..variant_collection import VariantCollection
+from ..variant_collection import RecordMetadataDict, VariantCollection
 
 __all__ = ["pair_breakends"]
 
@@ -59,15 +59,15 @@ def _build_id_indices(vc):
     can technically share an ID. We keep the multiplicity so pairing
     can detect ambiguity instead of silently picking one.
     """
-    variant_to_id: dict[Variant, str] = {}
+    variant_to_id: dict[int, str] = {}
     id_to_variants: dict[str, list[Variant]] = {}
     for by_variant in vc.source_to_metadata_dict.values():
-        for variant, metadata in by_variant.items():
-            row_id = (metadata or {}).get("id")
+        for variant in vc:
+            row_id = (by_variant.get(variant) or {}).get("id")
             if row_id is None or row_id == "." or row_id == "":
                 continue
             row_id = str(row_id)
-            variant_to_id.setdefault(variant, row_id)
+            variant_to_id.setdefault(id(variant), row_id)
             id_to_variants.setdefault(row_id, []).append(variant)
     return variant_to_id, id_to_variants
 
@@ -342,6 +342,8 @@ def pair_breakends(vc):
     """
     variant_to_id, id_to_variants = _build_id_indices(vc)
 
+    # Equal alleles can have different IDs and mate pointers. Index by
+    # instance throughout, including when two pairs produce equal events.
     # For each BND variant, what does it claim as its mate?
     bnd_to_mateid = {}
     for variant in vc:
@@ -352,7 +354,7 @@ def pair_breakends(vc):
         mate_id = _mate_reference(variant)
         if mate_id is None:
             continue
-        bnd_to_mateid[variant] = mate_id
+        bnd_to_mateid[id(variant)] = mate_id
 
     # How many rows reference each ID as their mate? An ID with
     # in-degree > 1 indicates ambiguity — a clean pair requires the
@@ -381,13 +383,13 @@ def pair_breakends(vc):
             visited.add(node)
             # Outgoing: variants whose ID is `node` -- find their mateids.
             for v in id_to_variants.get(node, ()):
-                mid = bnd_to_mateid.get(v)
+                mid = bnd_to_mateid.get(id(v))
                 if mid is not None and mid not in visited:
                     stack.append(mid)
             # Incoming: any mateid pointing AT `node`.
-            for v, mid in bnd_to_mateid.items():
+            for key, mid in bnd_to_mateid.items():
                 if mid == node:
-                    own = variant_to_id.get(v)
+                    own = variant_to_id.get(key)
                     if own is not None and own not in visited:
                         stack.append(own)
         return visited
@@ -395,14 +397,14 @@ def pair_breakends(vc):
     for variant in vc:
         if not _is_breakend(variant):
             continue
-        if variant in processed:
+        if id(variant) in processed:
             continue
         if getattr(variant, "source_variants", ()):
             continue
-        own_id = variant_to_id.get(variant)
+        own_id = variant_to_id.get(id(variant))
         if own_id is None:
             continue
-        mate_id = bnd_to_mateid.get(variant)
+        mate_id = bnd_to_mateid.get(id(variant))
         if mate_id is None:
             continue
         if mate_id not in id_to_variants:
@@ -413,12 +415,13 @@ def pair_breakends(vc):
                 "or split across chunked loads."
                 % (own_id, mate_id),
                 stacklevel=2)
-            processed.add(variant)
+            processed.add(id(variant))
             continue
         # Ambiguity: this variant or its claimed mate has incoming
         # mate-degree > 1, meaning at least one other row also points
         # at the same target. Whole connected component is unsafe.
-        if (mate_in_degree.get(own_id, 0) > 1
+        if (len(id_to_variants[own_id]) != 1 or len(id_to_variants[mate_id]) != 1
+                or mate_id == own_id or mate_in_degree.get(own_id, 0) > 1
                 or mate_in_degree.get(mate_id, 0) > 1):
             component = _component_ids(own_id)
             component_key = frozenset(component)
@@ -436,7 +439,7 @@ def pair_breakends(vc):
             # don't re-warn from a different vantage point.
             for cid in component:
                 for v in id_to_variants.get(cid, ()):
-                    processed.add(v)
+                    processed.add(id(v))
             continue
         # Identify the specific mate variant. With in-degree 1 there's
         # exactly one BND row at `mate_id`.
@@ -450,28 +453,31 @@ def pair_breakends(vc):
                 "ID is held by a non-BND variant; left unpaired."
                 % (own_id, mate_id),
                 stacklevel=2)
-            processed.add(variant)
+            processed.add(id(variant))
             continue
         mate = mate_candidates[0]
         # Symmetric check: mate must point back at us.
-        if bnd_to_mateid.get(mate) != own_id:
+        if bnd_to_mateid.get(id(mate)) != own_id:
             warnings.warn(
                 "pair_breakends: BND %r mate reference is asymmetric "
                 "(this row -> %r but mate -> %r); left unpaired."
-                % (own_id, mate_id, bnd_to_mateid.get(mate)),
+                % (own_id, mate_id, bnd_to_mateid.get(id(mate))),
                 stacklevel=2)
-            processed.add(variant)
-            processed.add(mate)
+            processed.add(id(variant))
+            processed.add(id(mate))
             continue
         # Clean pair.
-        a, b = sorted([variant, mate], key=lambda v: variant_to_id[v])
-        a_id = variant_to_id[a]
-        b_id = variant_to_id[b]
+        a, b = sorted([variant, mate], key=lambda v: variant_to_id[id(v)])
+        a_id = variant_to_id[id(a)]
+        b_id = variant_to_id[id(b)]
         combined = _build_combined(a, b, a_id, b_id)
-        replacement[a] = combined
-        replacement[b] = combined
-        processed.add(a)
-        processed.add(b)
+        replacement[id(a)] = combined
+        replacement[id(b)] = combined
+        processed.add(id(a))
+        processed.add(id(b))
+
+    if not replacement:
+        return vc
 
     # Build output VC. Pass-through variants land first-occurrence; paired
     # variants are replaced by their combined variant the first time either
@@ -480,7 +486,7 @@ def pair_breakends(vc):
     out_variants = []
     emitted_combined = set()
     for variant in vc:
-        combined = replacement.get(variant)
+        combined = replacement.get(id(variant))
         if combined is None:
             out_variants.append(variant)
             continue
@@ -493,29 +499,27 @@ def pair_breakends(vc):
     # metadata entries by reference; combined variants get a freshly
     # merged entry written to every source path that contained either
     # half.
-    out_metadata: dict[str, dict[Variant, object]] = {
-        path: {} for path in vc.source_to_metadata_dict
-    }
+    out_metadata = {}
     for path, by_variant in vc.source_to_metadata_dict.items():
-        out_by_variant = out_metadata[path]
-        for variant, meta in by_variant.items():
-            combined = replacement.get(variant)
-            if combined is None:
-                out_by_variant[variant] = meta
-            elif combined not in out_by_variant:
-                a, b = combined.source_variants
-                a_meta = by_variant.get(a)
-                b_meta = by_variant.get(b)
-                a_id = variant_to_id[a]
-                b_id = variant_to_id[b]
-                out_by_variant[combined] = _merge_metadata(
-                    a_meta, b_meta, a_id, b_id)
+        records = []
+        for variant in out_variants:
+            if id(variant) in emitted_combined:
+                a, b = variant.source_variants
+                if a not in by_variant and b not in by_variant:
+                    continue
+                meta = _merge_metadata(
+                    by_variant.get(a), by_variant.get(b),
+                    variant_to_id[id(a)], variant_to_id[id(b)])
+                records.append((variant, meta))
+            elif variant in by_variant:
+                records.append((variant, by_variant[variant]))
+        out_metadata[path] = RecordMetadataDict.from_records(records, distinct=vc.distinct)
 
     return VariantCollection(
         variants=out_variants,
+        distinct=vc.distinct,
+        sort_key=vc.sort_key,
         sources=vc.sources,
         source_to_metadata_dict=out_metadata,
         spanning_deletion_records=vc.spanning_deletion_records,
     )
-
-

@@ -30,6 +30,7 @@ from functools import cache
 import gzip
 import os
 import re
+import warnings
 from collections import OrderedDict
 from dataclasses import dataclass, field
 from typing import Iterable, Optional, Union
@@ -181,6 +182,14 @@ def open_vcf_text(path: str):
     if path.endswith(".bz2"):
         return bz2.open(path, "rt")
     return open(path)
+
+
+def iter_vcf_records(path):
+    """Stream data rows without trimming empty trailing sample columns."""
+    with open_vcf_text(path) as stream:
+        for line in stream:
+            if not line.startswith("#") and line.strip():
+                yield line.rstrip("\r\n")
 
 
 def iter_windowed_records(path, windows, reference_name, chrm_is_rcrs):
@@ -397,6 +406,8 @@ class VCFHeader:
         self,
         sample_strings: list,
         format_string: str,
+        *,
+        n_alts: int | None = None,
     ) -> "OrderedDict[str, OrderedDict[str, object]]":
         """
         Parse colon-delimited per-sample strings using ``format_string``.
@@ -437,7 +448,21 @@ class VCFHeader:
                 if cell is None or cell == "" or cell == ".":
                     row[fname] = None
                     continue
-                if fnum == 1:
+                if fnum == 1 and ftype in ("Float", "Integer") and "," in cell:
+                    # Legacy Clair3 declares AF as scalar but emits one
+                    # frequency per ALT on multiallelic rows (#898).
+                    observed = cell.count(",") + 1
+                    if (fname == "AF" and ftype == "Float" and n_alts == observed
+                            and "Clair3" in self.metadata.get("source", ())):
+                        warnings.warn(
+                            "Clair3 FORMAT/AF declares Number=1 but contains one value "
+                            "per ALT. Retaining the complete frequency vector.",
+                            stacklevel=2)
+                    else:
+                        raise ValueError(
+                            f"Sample {sample_name} FORMAT/{fname} declares Number=1 "
+                            f"but contains {observed} values for {n_alts} ALT alleles")
+                elif fnum == 1:
                     if ftype == "Integer":
                         try:
                             row[fname] = int(cell)

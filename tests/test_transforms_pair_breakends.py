@@ -465,3 +465,22 @@ def test_paired_bnd_in_genes_produces_single_event_after_pairing():
     assert len(variants_seen) == 1
     # That variant has both halves in source_variants.
     assert len(fusion_post[0].variant.source_variants) == 2
+
+
+def test_equal_breakends_with_distinct_mates_retain_occurrences(tmp_path):
+    path = tmp_path / "replicates.vcf"
+    path.write_text(
+        _HEADER
+        + "19\t100\ta\tG\tG]15:200]\t.\tPASS\tMATEID=b\n"
+        + "1\t50\tfirst\tA\tG\t.\tPASS\t.\n"
+        + "19\t100\tc\tG\tG]15:200]\t.\tPASS\tMATEID=d\n"
+        + "1\t50\tsecond\tA\tG\t.\tPASS\t.\n"
+        + "15\t200\tb\tA\tA]19:100]\t.\tPASS\tMATEID=a\n"
+        + "15\t200\td\tA\tA]19:100]\t.\tPASS\tMATEID=c\n")
+    vc = load_vcf(path, genome=81, parse_structural_variants=True, distinct=False, sort_key=None)
+    paired = pair_breakends(vc)
+    assert len(paired) == 4
+    assert paired[0] == paired[2] and paired[0] is not paired[2]
+    assert [paired.metadata[v]["id"] for v in paired] == ["a", "first", "c", "second"]
+    assert paired[2].source_variants[1] is vc[5]
+    assert list(pair_breakends(paired)) == list(paired)

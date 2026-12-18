@@ -278,7 +278,15 @@ class Variant(Serializable):
             #
             # Start and end both are base-1 nucleotide position before
             # insertion.
-            self.start = self.original_start + max(0, len(prefix) - 1)
+            # An empty input REF already uses the preceding anchor. When
+            # trimming consumed a nonempty REF entirely as a suffix, however,
+            # the insertion is immediately *before* POS (#900).
+            if self.original_ref and trimmed_alt and not prefix:
+                if self.original_start <= 1:
+                    raise ValueError("An insertion before position 1 has no preceding anchor")
+                self.start = self.original_start - 1
+            else:
+                self.start = self.original_start + max(0, len(prefix) - 1)
             self.end = self.start
         else:
             # for substitutions and deletions the [start:end] interval is

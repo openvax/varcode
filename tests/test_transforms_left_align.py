@@ -503,3 +503,22 @@ def test_partial_shift_flag_set_when_coverage_runs_out():
     info = out.source_to_metadata_dict["synth"][shifted]["info"]
     assert info.get("left_align_partial") is True
     assert info["original_start"] == 10
+
+
+def test_left_align_preserves_record_ids_when_deletions_converge(tmp_path):
+    from varcode import load_vcf
+
+    path = tmp_path / "repeat.vcf"
+    path.write_text(
+        "##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
+        "1\t4\tfirst\tA\tC\t.\tPASS\t.\n"
+        "1\t1\tleft\tCT\tC\t.\tPASS\t.\n"
+        "1\t1\tright\tCTT\tCT\t.\tPASS\t.\n"
+        "1\t1\tcopy\tCTT\tCT\t.\tPASS\t.\n")
+    vc = load_vcf(path, genome=_genome_with_fasta({"1": "CTTA"}), distinct=False, sort_key=None)
+    result = left_align_indels(vc)
+    assert [v.start for v in result] == [4, 2, 2, 2]
+    assert [result.metadata[v]["id"] for v in result] == ["first", "left", "right", "copy"]
+    assert result[2].source_variants[0] is vc[2]
+    assert result[3].source_variants[0] is vc[3]
+    assert "original_start" not in vc.metadata[vc[2]]["info"]

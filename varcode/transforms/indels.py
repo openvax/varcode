@@ -17,7 +17,7 @@ from __future__ import annotations
 
 from ..genome_sequence import reference_range
 from ..variant import Variant
-from ..variant_collection import VariantCollection
+from ..variant_collection import RecordMetadataDict, VariantCollection
 
 __all__ = ["left_align_indels"]
 
@@ -77,7 +77,7 @@ def left_align_indels(vc):
     >>> from varcode.transforms import left_align_indels
     >>> normalized = left_align_indels(vc)  # doctest: +SKIP
     """
-    # original variant -> (shifted variant, bounded_by_coverage flag).
+    # Original record identity -> (shifted variant, bounded_by_coverage flag).
     # The flag rides with the shifted variant so we don't need a
     # second data structure keyed on id() — the lifecycle of the
     # flag and the lifecycle of the shifted variant are identical.
@@ -89,23 +89,26 @@ def left_align_indels(vc):
         shifted, partial = _left_align_one(variant, reference_range)
         if shifted is variant:
             continue
-        replacement[variant] = (shifted, partial)
+        replacement[id(variant)] = (shifted, partial)
 
     if not replacement:
         return vc
 
     out_variants = [
-        replacement[v][0] if v in replacement else v
+        replacement[id(v)][0] if id(v) in replacement else v
         for v in vc
     ]
 
     out_metadata = {}
     for path, by_variant in vc.source_to_metadata_dict.items():
-        out_by_variant = {}
-        for variant, meta in by_variant.items():
-            entry = replacement.get(variant)
+        records = []
+        for variant in vc:
+            if variant not in by_variant:
+                continue
+            meta = by_variant[variant]
+            entry = replacement.get(id(variant))
             if entry is None:
-                out_by_variant[variant] = meta
+                records.append((variant, meta))
             else:
                 shifted, partial = entry
                 new_meta = dict(meta) if meta else {}
@@ -114,11 +117,13 @@ def left_align_indels(vc):
                 if partial:
                     info["left_align_partial"] = True
                 new_meta["info"] = info
-                out_by_variant[shifted] = new_meta
-        out_metadata[path] = out_by_variant
+                records.append((shifted, new_meta))
+        out_metadata[path] = RecordMetadataDict.from_records(records, distinct=vc.distinct)
 
     return VariantCollection(
         variants=out_variants,
+        distinct=vc.distinct,
+        sort_key=vc.sort_key,
         sources=vc.sources,
         source_to_metadata_dict=out_metadata,
         spanning_deletion_records=vc.spanning_deletion_records,

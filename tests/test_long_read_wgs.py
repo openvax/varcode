@@ -268,3 +268,113 @@ def test_strelka_padded_deletion_overlap_and_original_metadata():
     with pytest.warns(UserWarning, match="Dropping 1"):
         assert len(ctx.resolve_overlaps([somatic], "drop")) == 0
     assert len(ctx) == 1
+
+
+@pytest.mark.parametrize("include_info", [True, False])
+def test_legacy_pbsv_deletion_matches_padded_and_symbolic_dna(tmp_path, include_info):
+    from varcode.genomic_layout import GenomicLayout
+
+    # SEQC2 HCC1395BL, pbsv 2.0.1. GRCh38 has a T before the 20 deleted bases.
+    deleted = "ATTCATGCACACATGTTCAC"
+    path = tmp_path / "pb.vcf"
+    path.write_text(
+        "##fileformat=VCFv4.2\n##source=pbsv 2.0.1 (commit v2.0.1-7-g9f055b8)\n"
+        '##INFO=<ID=SVLEN,Number=.,Type=Integer,Description="Length">\n'
+        "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
+        + "".join(
+            f"chr1\t367610\t{name}\t{ref}\t{alt}\t.\tPASS\tSVTYPE=DEL;END=367630;SVLEN=-20\n"
+            for name, ref, alt in [
+                ("legacy", deleted, "A"), ("padded", "T" + deleted, "T"),
+                ("symbolic", "T", "<DEL>")]))
+    vc = load_vcf(path, genome=115, sort_key=None, include_info=include_info,
+                  parse_structural_variants=True)
+    legacy, padded, symbolic = vc
+    assert legacy.original_ref == deleted and legacy.original_alt == "A"
+    assert (legacy.affected_start, legacy.affected_end, legacy.length) == (367611, 367630, 20)
+    assert legacy.junctions == symbolic.junctions
+    assert not isinstance(padded, StructuralVariant)
+    assert padded.ref == deleted
+    dna = "T" + deleted + "G"
+    layout = GenomicLayout.from_interval(
+        "1", 367610, 367631, sequence_provider=lambda c, a, b: dna[a-367610:b-367609])
+    assert [layout.apply_variants([v]).materialize() for v in vc] == ["TG"] * 3
+    assert VariantCollection.from_json(vc.to_json())[0] == legacy
+    with pytest.warns(UserWarning, match="Skipped 2"):
+        assert list(load_vcf(path, genome=115)) == [padded]
+
+
+def test_legacy_pbsv_contradictory_deletion_is_rejected():
+    with pytest.raises(ValueError, match="END and SVLEN"):
+        parse_symbolic_alt("1", 10, "ACGT", "A", dict(SVTYPE="DEL", END=13, SVLEN=-4),
+                           genome=115, vcf_sources=("pbsv 2.0.1",))
+
+
+def test_suffix_insertion_preserves_sequence_and_original_alleles(tmp_path):
+    path = tmp_path / "right.vcf"
+    path.write_text(
+        "##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
+        "1\t121269\tright\tC\tTC\t.\tPASS\t.\n"
+        "1\t121268\tleft\tA\tAT\t.\tPASS\t.\n")
+    vc = load_vcf(path, genome=115, distinct=False, sort_key=None)
+    right, left = VariantCollection.from_json(vc.to_json())
+    assert right == left == Variant("1", 121268, "", "T", genome=115)
+    assert (right.original_start, right.original_ref, right.original_alt) == (121269, "C", "TC")
+    assert Variant("1", 121268, "AC", "ATC", genome=115) == left
+    with pytest.raises(ValueError, match="before position 1"):
+        Variant("1", 1, "C", "TC", genome=115)
+
+
+@pytest.mark.parametrize("regional", [False, True])
+def test_legacy_clair3_multiallelic_af(tmp_path, regional):
+    path = tmp_path / "clair.vcf.gz"
+    body = (
+        "##fileformat=VCFv4.2\n##source=Clair3\n"
+        '##FORMAT=<ID=AF,Number=1,Type=Float,Description="Observed frequency per ALT">\n'
+        "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS1\n"
+        "chr1\t10805\t.\tT\tC,G\t.\tPASS\t.\tGT:AF\t1/2:0.7500,0.8125\n"
+        "chr1\t10810\t.\tT\tC\t.\tPASS\t.\tGT:AF\t0/1:0.5\n")
+    path.write_bytes(gzip.compress(body.encode()))
+    near = [Variant("1", 10805, "T", "C", genome=115)] if regional else None
+    with pytest.warns(UserWarning, match="Clair3 FORMAT/AF"):
+        vc = load_vcf(path, genome=115, near_variants=near, chunk_size=1, sort_key=None)
+    assert [vc.metadata[v]["sample_info"]["S1"]["AF"] for v in vc] == [
+        [0.75, 0.8125], [0.75, 0.8125], 0.5]
+    assert [vc.metadata[v]["alt_allele_index"] for v in vc] == [0, 1, 0]
+    for bad in (body.replace("Clair3", "other"), body.replace("C,G", "C,G,A")):
+        path.write_bytes(gzip.compress(bad.encode()))
+        with pytest.raises(ValueError, match=r"clair.vcf.gz chr1:10805 Sample S1 FORMAT/AF"):
+            load_vcf(path, genome=115, near_variants=near)
+
+
+@pytest.mark.parametrize("indexed", [None, False, True])
+def test_vcf_sample_width_before_projection(tmp_path, indexed):
+    path = tmp_path / "extra.vcf"
+    body = (
+        "##fileformat=VCFv4.2\n##source=SURVIVOR\n"
+        "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS1\n"
+        "chr1\t101\ta\tT\tG\t.\tPASS\t.\tGT\t0/0\t./.\n"
+        "chr1\t102\tb\tT\tC\t.\tPASS\t.\tGT\t0/1\t1/1\n")
+    path.write_text(body)
+    if indexed:
+        path = Path(pysam.tabix_index(str(path), preset="vcf"))
+    near = None if indexed is None else [Variant("1", 101, "T", "G", genome=115)]
+    with pytest.warns(UserWarning, match="missing GT"):
+        with pytest.raises(ValueError, match=r"extra.vcf.*record 2 .*chr1:102.*expected 10.*found 11"):
+            load_vcf(path, genome=115, near_variants=near, chunk_size=1)
+    assert len(load_vcf(path, genome=115, include_info=False, near_variants=near)) == 2
+
+
+@pytest.mark.parametrize("alt", ["AAG[chr6:500[", "]chr6:500]TC"])
+def test_breakend_overlap_uses_resolved_mate_and_preserves_local_bases(alt):
+    from varcode.germline import detect_germline_overlap
+
+    def bnd(value, **info):
+        return parse_symbolic_alt("1", 200, "A", value, dict(SVTYPE="BND", **info), genome=81, convert_ucsc_contig_names=True)
+
+    a, b = bnd(alt), bnd(alt.replace("chr", "CHR"))
+    assert a != b and a.original_alt == alt
+    assert detect_germline_overlap(a, [b])
+    assert not detect_germline_overlap(a, [bnd(b.alt.replace("500", "501"))])
+    assert not detect_germline_overlap(a, [bnd(b.alt.replace("AG", "AT").replace("TC", "TA"))])
+    assert not detect_germline_overlap(a, [bnd(b.alt.translate(str.maketrans("[]", "][")))])
+    assert not detect_germline_overlap(a, [bnd(b.alt, CIPOS=[-2, 3])])
