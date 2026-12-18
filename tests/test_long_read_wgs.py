@@ -189,6 +189,23 @@ def test_repeated_transcript_queries_resolve_the_normal_sample_once(normal):
     assert records.scans == 1
 
 
+def test_normal_sample_does_not_create_overlap_with_tumor_only_alt(tmp_path):
+    path = tmp_path / "paired.vcf"
+    path.write_text(
+        '##fileformat=VCFv4.2\n##reference=GRCh38\n'
+        '##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">\n'
+        '##FORMAT=<ID=PS,Number=1,Type=Integer,Description="Phase set">\n'
+        '#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tNORMAL\tTUMOR\n'
+        'chr1\t99\trepeat\tAT\tA,AC\t60\tPASS\t.\tGT:PS\t2|2:80\t1|2:80\n')
+    ctx = GermlineContext.from_multi_sample_vcf(
+        path, sample="NORMAL", completeness=Completeness.SPARSE, genome=81)
+    tumor = Variant("1", 99, "AT", "A", genome=81)
+    assert ctx.resolve_overlaps([tumor], "error") is ctx
+    assert [v.alt for v in ctx] == ["C"]
+    assert ctx.homozygous(ctx) == tuple(ctx)
+    assert ctx.variants.genotype(ctx.variants[0], "NORMAL").phase_set == 80
+
+
 def test_strelka_padded_deletion_overlap_and_original_metadata():
     path = Path(__file__).parent / "data/strelka-example.vcf"
     somatic = Variant("1", 16385739, "C", "", genome=75)

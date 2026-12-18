@@ -8,7 +8,7 @@
 - Use `VariantCollection.on_annotated_contigs()` or `--skip-unannotated-contigs` to exclude unannotated primary loci with one warning. Batch annotation still retains failures by default.
 - `GermlineContext.from_germline_vcf(..., somatic_variants=...)` and `varcode effects --germline-vcf` load matched-normal calls within 10,000 bases of each somatic span and breakend mate. Use `window_bp=None` or `--germline-window-bp all` for full transcripts and distant alleles. Local indexed files use tabix when pysam is installed. Other files are filtered while streaming.
 - Keep exact overlaps for annotation by default. `overlap_policy="drop"` warns and removes shared alleles from the normal, and `"error"` rejects them. The CLI exposes both through `--germline-overlap`.
-- Resolve the germline sample once per context to avoid scanning every call for each transcript.
+- Resolve the germline sample once per context. Multi-sample normals retain genotypes and phase sets and select only ALTs carried by the named sample, preventing false overlaps with tumor-only alleles.
 
 ## v15.0.2
 

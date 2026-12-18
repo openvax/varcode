@@ -366,22 +366,18 @@ class GermlineContext:
         caller to declare prevents subtle correctness bugs from
         treating a sparse column as if absence implied ref/ref.
 
-        The sample is filtered post-load. If you need per-sample
-        zygosity information, pass ``include_info=True`` (the default)
-        and consult ``vc.metadata[variant]["sample_info"][sample]``
-        downstream.
+        After loading, select only ALTs carried by the requested sample.
+        The collection retains source genotypes and phase sets.
         """
         from .vcf import load_vcf
         vc = load_vcf(path, **load_vcf_kwargs)
-        if sample not in cls._samples_of(vc):
+        samples = vc.samples
+        if sample not in samples:
             from .errors import SampleNotFoundError
             raise SampleNotFoundError(
                 "Sample %r not present in %s. Available samples: %s" % (
-                    sample, path, sorted(cls._samples_of(vc))))
-        # Filter to variants where the named sample has a non-ref call.
-        # The base VariantCollection isn't intrinsically sample-aware;
-        # this is a conservative subset that the caller can refine.
-        filtered = cls._variants_called_in_sample(vc, sample)
+                    sample, path, samples))
+        filtered = vc.for_sample(sample)
         meta = dict(metadata or {})
         meta.setdefault("source_path", path)
         meta.setdefault("sample", sample)
@@ -643,57 +639,6 @@ class GermlineContext:
         if len(names) == 1:
             return next(iter(names))
         return None
-
-    @staticmethod
-    def _samples_of(vc) -> Iterable[str]:
-        """Sample names declared on a VariantCollection — used by the
-        multi-sample-VCF constructor to validate the requested
-        sample exists before extracting it."""
-        # VariantCollection.metadata is a {variant: {...}} dict;
-        # sample names come from sample_info subdicts. Using a set
-        # keeps the lookup O(unique samples) rather than O(variants).
-        names: set = set()
-        meta = getattr(vc, "metadata", None)
-        if not meta:
-            return names
-        for per_variant in meta.values():
-            sample_info = per_variant.get("sample_info") if isinstance(
-                per_variant, Mapping) else None
-            if sample_info:
-                names.update(sample_info.keys())
-        return names
-
-    @staticmethod
-    def _variants_called_in_sample(vc, sample):
-        """Subset ``vc`` to variants where ``sample`` has a non-ref
-        genotype.
-
-        Conservative: a variant is "called in the sample" if the GT
-        field is present and not all-ref (``./.`` / ``0/0`` / ``0|0``
-        are ref-or-missing). ``.|0`` mixed phase and
-        somatic-vs-germline GT semantics are not handled.
-        """
-        from .variant_collection import VariantCollection
-        keep = []
-        meta = getattr(vc, "metadata", {})
-        # The collection's source_to_metadata_dict shape varies; pull
-        # per-variant metadata by lookup so we don't depend on a
-        # particular VariantCollection internal layout.
-        for v in vc:
-            per_variant = meta.get(v) if isinstance(meta, Mapping) else None
-            sample_info = (
-                per_variant.get("sample_info") if isinstance(
-                    per_variant, Mapping) else None)
-            if not sample_info:
-                continue
-            cell = sample_info.get(sample)
-            if not cell:
-                continue
-            gt = cell.get("GT") if isinstance(cell, Mapping) else None
-            if gt and gt not in ("./.", ".|.", "0/0", "0|0", "."):
-                keep.append(v)
-        return VariantCollection(keep)
-
 
 # Germline transcript application and overlap helpers (phase partitioning and
 # baseline classification live in ``varcode.germline_phasing``).
