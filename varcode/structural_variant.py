@@ -72,6 +72,7 @@ SV_TYPES = frozenset({
     "INS",     # insertion (often mobile element; see INS:ME:* below)
     "CNV",     # copy number variant (unspecified direction)
     "BND",     # breakend (half of a translocation / complex rearrangement)
+    "CPX",     # complex event with unresolved structure
 })
 
 
@@ -573,8 +574,11 @@ class StructuralVariant(Variant):
     def breakpoints(self) -> Tuple[Tuple[str, int], ...]:
         """Distinct ``(contig, position)`` breakpoints of this variant's
         junctions, for consumers that read sequence around them
-        (cryptic-exon and splice-window scans). Falls back to the
-        variant's own start when it has no junction."""
+        (cryptic-exon and splice-window scans). CPX reports both supplied
+        endpoints without assuming a junction. Other variants without
+        junctions report their start."""
+        if self.sv_type == "CPX" and self.start != self.end:
+            return ((self.contig, self.start), (self.contig, self.end))
         loci = []
         for junction in self.junctions:
             for breakend in junction:
@@ -681,9 +685,9 @@ class StructuralVariant(Variant):
     @property
     def length(self) -> Optional[int]:
         """Length of the SV span in reference coordinates, when
-        well-defined. ``None`` for breakends (the span depends on
-        the mate, which may be on another contig)."""
-        if self.sv_type == "BND":
+        well-defined. Breakends and complex calls have no single
+        established reference span and return ``None``."""
+        if self.sv_type in ("BND", "CPX"):
             return None
         if self.sv_type == "INS":
             # Pure insertion: the length is the inserted sequence's

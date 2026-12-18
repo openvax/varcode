@@ -1,5 +1,10 @@
 # Change Log
 
+## v15.2.0
+
+- Load sequence-resolved Sniffles 1 and SURVIVOR deletions with ALT=N using their declared END (#892).
+- Preserve complex SVs such as `<DEL/INV>` and `<INVDUP>` as `CPX`. Keep the original alleles, caller labels and endpoints. Coding consequences remain unresolved when the rearrangement is ambiguous.
+
 ## v15.1.1
 
 - Exclude the shared VCF padding base from the inserted sequence of pbsv `REF=N` insertions when the allele's SVLEN confirms it. Preserve the original ALT and unpadded Severus sequence (#891).

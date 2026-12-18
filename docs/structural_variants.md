@@ -23,7 +23,7 @@ for effect in effects:
 ```
 
 Without `parse_structural_variants=True`, Varcode warns when it skips symbolic
-alleles, breakends and resolved insertions with `REF=N`.
+alleles, breakends and recognized sequence-resolved SVs.
 [Reference setup](getting_started.md#reference-data) explains the genome argument.
 
 For `REF=N`, `SVTYPE=INS` and a sequence ALT, the
@@ -35,6 +35,18 @@ For example, `REF=N`, `ALT=NGAT` and `SVLEN=3` give an assembly of `GAT`.
 Varcode keeps the entire ALT if the length is missing, imprecise or inconsistent
 with padding, or if the caller declares a placeholder convention through
 `##source` or `SVMETHOD`. The raw ALT and `start == end == POS` are preserved.
+
+The [Sniffles 1 writer](https://github.com/fritzsedlazeck/Sniffles/blob/1.0.11/src/print/VCFPrinter.cpp)
+can put the deleted sequence in REF and a placeholder N in ALT. For these
+deletions Varcode uses the reported END, even when the length of the read
+sequence differs from the genomic span. This requires a Sniffles 1 or
+SURVIVOR 1 method or source, a multi-base REF and `SVTYPE=DEL`.
+
+Varcode reports ambiguous combinations such as `<DEL/INV>`, `<INVDUP>`
+and sequence-resolved `DUP/INS` as `sv_type="CPX"`. SURVIVOR sometimes
+reports a simpler SVTYPE than the original ALT. Read both `original_alt`
+and `info["svtype"]` when present. Coding consequences are `Unresolved`
+because these records leave the rearrangement ambiguous.
 
 Batch annotation warns and returns `Failure` for primary contigs absent
 from the annotation. To exclude those records before annotation, call
@@ -167,7 +179,7 @@ variant. What "overlapping" means depends on the SV:
 | Variant | Transcripts annotated |
 |---|---|
 | Breakend record (`BND`) | Those at its own breakpoint. The mate's transcripts are annotated from the mate's record. |
-| `DEL`, `DUP`, `INV`, `INS`, `CNV` | Every transcript overlapping `start`..`end`. |
+| `DEL`, `DUP`, `INV`, `INS`, `CNV`, `CPX` | Every transcript overlapping `start`..`end`. |
 
 Two outcomes apply before any SV logic:
 

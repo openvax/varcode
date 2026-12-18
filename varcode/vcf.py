@@ -377,9 +377,9 @@ def load_vcf(
         still uses the necessary INFO fields when False.
 
     parse_structural_variants : bool, default False
-        Load symbolic alleles, breakends and sequence-resolved insertions
-        with REF=N and SVTYPE=INS as StructuralVariant objects. Otherwise
-        skip these alleles with a warning.
+        Load symbolic alleles, breakends, REF=N insertions and legacy
+        Sniffles or SURVIVOR sequence-resolved SVs as StructuralVariant
+        objects. Otherwise skip these alleles with a warning.
 
     chunk_size: int, optional
         Number of records to load in memory at once.
@@ -713,7 +713,7 @@ def _emit_vcf_load_warnings(
                 n_skipped_no_change, source_path))
     if n_skipped_flag_off > 0:
         warn(
-            "Skipped %d symbolic/breakend allele(s) or resolved SV insertions in %s "
+            "Skipped %d symbolic/breakend allele(s) or resolved SV alleles in %s "
             "(e.g. <DEL>, <CN0>, <INS:ME:ALU>, breakends). "
             "Pass parse_structural_variants=True to load_vcf to "
             "load these as StructuralVariant objects." % (
@@ -859,12 +859,13 @@ class _VCFVariantCollector:
                 continue
 
             structural = _is_symbolic_allele(alt)
-            if not structural and ref in ("N", "n") and self.info_parser is not None:
-                from .sv_allele_parser import is_resolved_insertion
+            if (not structural and self.info_parser is not None
+                    and (ref in ("N", "n") or (len(ref) > 1 and alt in ("N", "n")))):
+                from .sv_allele_parser import resolved_sv_type
                 if not info_parsed:
                     info, sample_info = self._parse_row_info(tpl)
                     info_parsed = True
-                structural = is_resolved_insertion(ref, alt, info)
+                structural = resolved_sv_type(ref, alt, info, self.vcf_sources) is not None
             if structural and not self.parse_structural_variants:
                 self.n_skipped_flag_off += 1
                 continue

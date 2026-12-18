@@ -468,11 +468,15 @@ def predict_structural_variant_effect(
 
     sv_type = getattr(variant, "sv_type", None)
     if (not getattr(variant, "is_structural", False)
-            or (sv_type != "BND" and sv_type not in SPAN_EFFECT_BUILDERS)):
+            or (sv_type not in ("BND", "CPX") and sv_type not in SPAN_EFFECT_BUILDERS)):
         return NotImplemented
 
     if not is_coding_eligible(transcript, annotate_noncanonical_coding):
         return NoncodingTranscript(variant, transcript)
+    if sv_type == "CPX":
+        return Unresolved(
+            variant, transcript, mechanism="complex_structural_variant",
+            reason="The compound SV does not specify a unique rearrangement")
 
     assembly = (
         None if sv_type == "INS"

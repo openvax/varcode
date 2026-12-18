@@ -622,6 +622,8 @@ class GenomicLayout:
             raise UnsupportedLayoutEdit("Use join_breakends for BND variants")
         if kind == "CNV":
             raise UnsupportedLayoutEdit("CNV direction is unresolved")
+        if kind == "CPX":
+            raise UnsupportedLayoutEdit("CPX rearrangement is unresolved")
         if kind == "INS" and not variant.alt_assembly:
             raise SequenceUnavailable(
                 "INS requires alt_assembly to realize sequence")
