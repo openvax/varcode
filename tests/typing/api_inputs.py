@@ -81,6 +81,13 @@ def check_candidate_traversal(effect: MutationEffect) -> None:
 
 def check_inputs(variant: Variant, other: object, path: Path) -> None:
     assert_type(load_vcf(path), VariantCollection)
+    sites = load_vcf(path).on_annotated_contigs()
+    assert_type(sites, VariantCollection)
+    assert_type(sites.excluding_records([variant]), VariantCollection)
+    assert_type(load_vcf(path, near_variants=sites, window_bp=10), VariantCollection)
+    normal = GermlineContext.from_germline_vcf(path, somatic_variants=sites, overlap_policy="drop")
+    assert_type(normal.resolve_overlaps(sites, "error"), GermlineContext)
+    normal.resolve_overlaps(sites, "ignore")  # ty: ignore[invalid-argument-type]
     assert_type(load_maf(path), VariantCollection)
     load_maf_dataframe(path)
     read_vcf_into_dataframe(path)

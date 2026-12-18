@@ -102,7 +102,7 @@ def main(args_list=None):
         if args.output_csv:
             check_output_directory(args.output_csv)
         variants = variant_collection_from_args(args)
-        germline_context = germline_context_from_args(args)
+        germline_context = germline_context_from_args(args, somatic_variants=variants)
         from ..extra_orfs import prepare_extra_orfs
         selection = args.extra_orfs
         if selection and "all" in selection:

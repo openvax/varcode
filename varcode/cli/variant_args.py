@@ -76,6 +76,14 @@ def add_germline_args(arg_parser):
             "baseline (repeatable)."
         ),
     )
+    germline_group.add_argument(
+        "--germline-window-bp", metavar="BP|all",
+        help="Load the normal within BP bases of each somatic span and mate "
+             "(default 10000). Use all to include distant alleles on long transcripts.")
+    germline_group.add_argument(
+        "--germline-overlap", choices=("keep", "drop", "error"), default="keep",
+        help="Keep exact shared alleles for overlap annotation (default), "
+             "warn and drop them from the normal, or stop with an error.")
     return germline_group
 
 
@@ -118,6 +126,9 @@ def add_variant_args(arg_parser, *, include_germline=False):
     variant_arg_group.add_argument(
         "--skip-errors", action="store_true",
         help="Continue after annotation errors, retaining Failure rows in the output")
+    variant_arg_group.add_argument(
+        "--skip-unannotated-contigs", action="store_true",
+        help="Warn and skip variants whose primary contig is absent from the annotation")
 
     variant_arg_group.add_argument(
         "--maf",
@@ -354,13 +365,17 @@ def variant_collection_from_args(args, required=True):
         download_and_install_reference_data(variant_collections)
 
     # pylint: disable=no-value-for-parameter
-    return VariantCollection.union(*variant_collections)
+    combined = VariantCollection.union(*variant_collections)
+    if getattr(args, "skip_unannotated_contigs", False):
+        return combined.on_annotated_contigs()
+    return combined
 
 
 def germline_context_from_args(
     args,
     *,
     genome=None,
+    somatic_variants=None,
     only_passing=None,
     completeness=None,
 ):
@@ -375,12 +390,14 @@ def germline_context_from_args(
     genome : pyensembl.Genome, str, int, or None, optional
         Reference genome override passed to :func:`varcode.load_vcf`. When
         ``None``, falls back to ``getattr(args, "genome", None)``.
+    somatic_variants : iterable of Variant, optional
+        Scope matched-normal loading and apply the selected overlap policy.
+        Omitting this argument preserves full-file loading.
     only_passing : bool or None, optional
         Whether to drop filtered VCF records. When ``None``, defaults to
         ``not getattr(args, "include_filtered", False)``.
     completeness : Completeness or None, optional
-        Completeness declaration for the resulting context. Defaults to
-        :attr:`~varcode.Completeness.COMPLETE`.
+        Defaults to SPARSE for scoped loads and COMPLETE for full files.
 
     Returns
     -------
@@ -394,10 +411,7 @@ def germline_context_from_args(
         If multiple ``--germline-vcf`` files resolve to different reference
         assemblies.
     """
-    import warnings
-    from ..germline import Completeness, GermlineContext
-    from ..variant_collection import VariantCollection
-    from ..vcf import load_vcf
+    from ..germline import DEFAULT_GERMLINE_WINDOW_BP, GermlineContext
 
     raw = getattr(args, "germline_vcf", None)
     if not raw:
@@ -415,42 +429,30 @@ def germline_context_from_args(
         if only_passing is None
         else only_passing
     )
-    resolved_completeness = (
-        Completeness.COMPLETE if completeness is None else completeness
-    )
-
-    collections = [
-        load_vcf(
-            path,
-            genome=resolved_genome,
-            only_passing=resolved_only_passing,
-            warn_on_filtered=True,
-        )
-        for path in paths
-    ]
-    assemblies = {
-        ref for vc in collections for ref in vc.reference_names() if ref
-    }
-    if len(assemblies) > 1:
-        ordered = sorted(assemblies)
-        raise ValueError(
-            f"--germline-vcf inputs span multiple reference assemblies: {', '.join(ordered)}"
-        )
-
-    combined = (
-        collections[0]
-        if len(collections) == 1
-        else VariantCollection.union(*collections)
-    )
-    if len(combined) == 0:
+    window = getattr(args, "germline_window_bp", None)
+    if window is not None and somatic_variants is None:
+        raise ValueError("--germline-window-bp requires somatic variants")
+    if window is None:
+        window = DEFAULT_GERMLINE_WINDOW_BP
+    elif window == "all":
+        window = None
+    else:
+        try:
+            window = int(window)
+            if window < 0:
+                raise ValueError
+        except ValueError:
+            raise ValueError("--germline-window-bp must be a nonnegative integer or all") from None
+    if somatic_variants is not None and window is not None:
+        import warnings
         warnings.warn(
-            "Loaded --germline-vcf %r contains zero variants. Effect "
-            "prediction will fall through to reference-relative on every "
-            "somatic variant." % (paths[0] if len(paths) == 1 else paths)
-        )
-    return GermlineContext.from_variants(
-        combined,
-        completeness=resolved_completeness,
-        reference_name=next(iter(assemblies), None),
-        metadata={"source_paths": tuple(paths)},
+            f"Limiting the germline baseline to somatic spans and breakend mates "
+            f"with {window} bp flanks. Use --germline-window-bp all to include "
+            "distant alleles on long transcripts.", stacklevel=2)
+    return GermlineContext.from_germline_vcf(
+        paths, genome=resolved_genome,
+        only_passing=resolved_only_passing, warn_on_filtered=True,
+        completeness=completeness, metadata={"source_paths": tuple(paths)},
+        somatic_variants=somatic_variants, window_bp=window,
+        overlap_policy=getattr(args, "germline_overlap", "keep"),
     )

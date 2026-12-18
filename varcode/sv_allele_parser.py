@@ -408,6 +408,12 @@ def confidence_info_for_alt(
 _CN_TOKEN_RE = re.compile(r"^CN(?P<n>\d*)$")
 
 
+def is_resolved_insertion(ref: str, alt: str, info: Mapping[str, Any] | None) -> bool:
+    """Recognize a Severus insertion with placeholder REF and unpadded ALT."""
+    return (ref in ("N", "n") and re.fullmatch("[ACGTNacgtn]+", alt) is not None
+            and (_string_info(info, "SVTYPE") or "").upper() == "INS")
+
+
 def parse_symbolic_alt(
         contig: str,
         start: int,
@@ -419,9 +425,9 @@ def parse_symbolic_alt(
         convert_ucsc_contig_names: Optional[bool] = None,
         chrm_is_rcrs: bool = False,
 ) -> Optional[StructuralVariant]:
-    """Parse a single symbolic or breakend ALT into a
-    :class:`StructuralVariant`. Returns ``None`` if the ALT is not
-    symbolic (the caller keeps handling it as a simple variant).
+    """Parse a symbolic ALT, breakend or sequence-resolved Severus insertion.
+
+    Returns a :class:`StructuralVariant` or ``None`` for other alleles.
 
     ``info`` is an optional mapping (e.g. a ``pyvcf`` INFO dict) that
     may carry ``END``, ``SVTYPE``, ``CIPOS``, ``CIEND``, ``MATEID``,
@@ -442,10 +448,12 @@ def parse_symbolic_alt(
     if not alt:
         return None
 
-    # Symbolic allele: <DEL>, <DUP>, <INS:ME:ALU>, <CN0>, etc.
+    # Severus writes the entire insertion in ALT, with no anchor to trim.
+    # Keep the source ALT intact for round trips and multiallelic provenance.
+    resolved = is_resolved_insertion(ref, alt, info)
     m = _SYMBOLIC_RE.match(alt)
-    if m:
-        token = m.group(1).upper()
+    if m or resolved:
+        token = m.group(1).upper() if m else "INS"
         # Top-level type is the first colon-delimited token; e.g.
         # ``INS:ME:ALU`` → ``INS``. The rest stays in ``info`` under
         # the custom ``symbolic_subtype`` key.
@@ -502,7 +510,10 @@ def parse_symbolic_alt(
         # ``alt_assembly`` slot, where the SV annotator already prefers
         # it over inferring from breakpoint coordinates alone.
         alt_assembly = None
-        if top == "INS":
+        if resolved:
+            end = int(start)
+            alt_assembly = alt.upper()
+        elif top == "INS":
             alt_assembly = (
                 _string_info(info, "INSSEQ")
                 or _string_info(info, "SVINSSEQ"))

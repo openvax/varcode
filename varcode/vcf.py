@@ -18,7 +18,7 @@ import tempfile
 import urllib.parse
 import logging
 from collections import OrderedDict
-from typing import Literal
+from typing import Iterable, Literal
 from warnings import warn
 
 import pandas
@@ -36,7 +36,7 @@ from .variant_collection import (
     SpanningDeletionRecord,
     VariantCollection,
 )
-from .vcf_parsing import VCFHeader, split_struct_fields
+from .vcf_parsing import VCFHeader, iter_windowed_records, split_struct_fields
 
 
 logger = logging.getLogger(__name__)
@@ -260,6 +260,50 @@ def _resolve_vcf_genome_and_header(
     return genome, convert_ucsc_contig_names, chrm_is_rcrs
 
 
+def variant_windows(variants: Iterable[Variant], reference_name: str, window_bp: int):
+    """Merge padded 1-based inclusive spans, including breakend mate loci."""
+    from .germline import GenomeBuildMismatchError
+
+    if isinstance(window_bp, bool) or not isinstance(window_bp, int) or window_bp < 0:
+        raise ValueError("window_bp must be a nonnegative integer")
+    windows: dict[str, list[tuple[int, int]]] = {}
+    for v in variants:
+        if v.reference_name != reference_name:
+            raise GenomeBuildMismatchError(v.reference_name, reference_name)
+        loci = [(v.contig, v.start, v.end)]
+        mate_contig = getattr(v, "mate_contig", None)
+        mate_start = getattr(v, "mate_start", None)
+        if mate_contig and mate_start:
+            loci.append((mate_contig, mate_start, mate_start))
+        for contig, start, end in loci:
+            name = annotation_contig_name(contig, reference_name, True, v.chrm_is_rcrs)
+            windows.setdefault(name, []).append((max(1, start - window_bp), end + window_bp))
+    for name, spans in windows.items():
+        merged: list[tuple[int, int]] = []
+        for start, end in sorted(spans):
+            if merged and start <= merged[-1][1] + 1:
+                merged[-1] = (merged[-1][0], max(end, merged[-1][1]))
+            else:
+                merged.append((start, end))
+        windows[name] = merged
+    return windows
+
+
+def windowed_vcf_frames(records, sample_names, chunk_size):
+    """Batch selected VCF rows into the same columns used by the full reader."""
+    columns = ["CHROM", "POS", "ID", "REF", "ALT", "QUAL", "FILTER", "INFO"]
+    if sample_names:
+        columns.extend(["FORMAT", *sample_names])
+    rows = []
+    for record in records:
+        rows.append(record.split("\t", len(columns))[:len(columns)])
+        if len(rows) == chunk_size:
+            yield pandas.DataFrame(rows, columns=columns)
+            rows = []
+    if rows:
+        yield pandas.DataFrame(rows, columns=columns)
+
+
 def load_vcf(
         path: str | os.PathLike[str],
         genome=None,
@@ -275,7 +319,9 @@ def load_vcf(
         convert_ucsc_contig_names=True,
         parse_structural_variants=False,
         genome_fasta=None,
-        warn_on_filtered=False) -> VariantCollection:
+        warn_on_filtered=False, *,
+        near_variants: Iterable[Variant] | None = None,
+        window_bp: int = 10_000) -> VariantCollection:
     """
     Load reference name and Variant objects from the given VCF filename.
 
@@ -327,11 +373,26 @@ def load_vcf(
         Allow characters other that A,C,T,G in the ref and alt strings.
 
     include_info : bool, default True
-        Whether to parse the INFO and per-sample columns. If you don't need
-        these, set to False for faster parsing.
+        Retain INFO and per-sample metadata. Structural allele decoding
+        still uses the necessary INFO fields when False.
+
+    parse_structural_variants : bool, default False
+        Load symbolic alleles, breakends and sequence-resolved insertions
+        with REF=N and SVTYPE=INS as StructuralVariant objects. Otherwise
+        skip these alleles with a warning.
 
     chunk_size: int, optional
         Number of records to load in memory at once.
+
+    near_variants : iterable of Variant, optional
+        Select records overlapping these variant spans and breakend mate
+        loci, padded on both sides by ``window_bp``. An empty iterable selects
+        no rows. A different reference build raises GenomeBuildMismatchError.
+        Local tabix indexes (.tbi or .csi) are used when pysam is installed.
+        Otherwise stream the file and filter before parsing genotypes.
+
+    window_bp : int, default 10000
+        Nonnegative flank size in bases. Both endpoints are inclusive.
 
     max_variants : int, optional
         Maximum number of successfully loaded alleles, before sorting or
@@ -398,6 +459,8 @@ def load_vcf(
             normalize_contig_names=normalize_contig_names,
             convert_ucsc_contig_names=convert_ucsc_contig_names,
             parse_structural_variants=parse_structural_variants,
+            near_variants=near_variants,
+            window_bp=window_bp,
             warn_on_filtered=warn_on_filtered,
         )
 
@@ -408,11 +471,23 @@ def load_vcf(
     genome, convert_ucsc_contig_names, chrm_is_rcrs = _resolve_vcf_genome_and_header(
         path, header, genome, reference_vcf_key, convert_ucsc_contig_names, genome_fasta)
 
-    df_iterator = read_vcf_into_dataframe(
-        path,
-        include_info=include_info,
-        sample_names=header.samples if include_info else None,
-        chunk_size=chunk_size)
+    samples = header.samples if include_info else None
+    if near_variants is None:
+        df_iterator = read_vcf_into_dataframe(
+            path, include_info=True, sample_names=samples, chunk_size=chunk_size)
+    else:
+        resolved = infer_genome(genome)[0]
+        reference_name = resolved.reference_name
+        assembly = getattr(resolved, "assembly", reference_name)
+        if reference_vcf_key and not is_pinned_assembly(assembly):
+            reference = header.get_metadata(reference_vcf_key)
+            declared = assembly_in_file_name(reference) if reference else None
+            if declared and declared != assembly and not is_pinned_assembly(declared):
+                from .germline import GenomeBuildMismatchError
+                raise GenomeBuildMismatchError(assembly, declared)
+        windows = variant_windows(near_variants, reference_name, window_bp)
+        records = iter_windowed_records(path, windows, assembly, chrm_is_rcrs)
+        df_iterator = windowed_vcf_frames(records, samples, chunk_size)
 
     variant_kwargs = {
         'genome': genome,
@@ -431,10 +506,11 @@ def load_vcf(
     return dataframes_to_variant_collection(
         df_iterator,
         source_path=path,
-        info_parser=header.parse_info if include_info else None,
+        info_parser=header.parse_info,
+        retain_info=include_info,
         only_passing=only_passing,
         max_variants=max_variants,
-        sample_names=header.samples if include_info else None,
+        sample_names=samples,
         sample_info_parser=header.parse_samples if include_info else None,
         variant_kwargs=variant_kwargs,
         variant_collection_kwargs=variant_collection_kwargs,
@@ -636,7 +712,7 @@ def _emit_vcf_load_warnings(
                 n_skipped_no_change, source_path))
     if n_skipped_flag_off > 0:
         warn(
-            "Skipped %d symbolic/breakend allele(s) in %s "
+            "Skipped %d symbolic/breakend allele(s) or resolved SV insertions in %s "
             "(e.g. <DEL>, <CN0>, <INS:ME:ALU>, breakends). "
             "Pass parse_structural_variants=True to load_vcf to "
             "load these as StructuralVariant objects." % (
@@ -657,6 +733,7 @@ class _VCFVariantCollector:
     __slots__ = (
         "source_path",
         "info_parser",
+        "retain_info",
         "sample_names",
         "sample_info_parser",
         "only_passing",
@@ -678,6 +755,7 @@ class _VCFVariantCollector:
             *,
             source_path: str,
             info_parser,
+            retain_info: bool,
             sample_names,
             sample_info_parser,
             only_passing: bool,
@@ -687,6 +765,7 @@ class _VCFVariantCollector:
     ) -> None:
         self.source_path = source_path
         self.info_parser = info_parser
+        self.retain_info = retain_info
         self.sample_names = sample_names
         self.sample_info_parser = sample_info_parser
         self.only_passing = only_passing
@@ -755,7 +834,7 @@ class _VCFVariantCollector:
             if alt == ".":
                 continue
             if alt == "*":
-                if self.info_parser is not None and not info_parsed:
+                if self.retain_info and self.info_parser is not None and not info_parsed:
                     info, sample_info = self._parse_row_info(tpl)
                     info_parsed = True
                 self.pending_spanning_deletions.append({
@@ -768,22 +847,28 @@ class _VCFVariantCollector:
                     "id": id_,
                     "qual": qual_val,
                     "filter": None if flter is None else tuple(flter),
-                    "info": info,
+                    "info": info if self.retain_info else None,
                     "sample_info": sample_info,
                     "source": self.source_path,
                 })
                 continue
 
-            is_symbolic = _is_symbolic_allele(alt)
-            if is_symbolic and not self.parse_structural_variants:
+            structural = _is_symbolic_allele(alt)
+            if not structural and ref in ("N", "n") and self.info_parser is not None:
+                from .sv_allele_parser import is_resolved_insertion
+                if not info_parsed:
+                    info, sample_info = self._parse_row_info(tpl)
+                    info_parsed = True
+                structural = is_resolved_insertion(ref, alt, info)
+            if structural and not self.parse_structural_variants:
                 self.n_skipped_flag_off += 1
                 continue
 
-            if self.info_parser is not None and not info_parsed:
+            if (self.retain_info or structural) and self.info_parser is not None and not info_parsed:
                 info, sample_info = self._parse_row_info(tpl)
                 info_parsed = True
 
-            if is_symbolic:
+            if structural:
                 variant = self._parse_symbolic_alt(
                     chrom, pos_int, ref, alt, alt_num, n_alts, info)
                 if variant is None:
@@ -802,7 +887,7 @@ class _VCFVariantCollector:
                 'id': id_,
                 'qual': qual_val,
                 'filter': flter,
-                'info': info,
+                'info': info if self.retain_info else None,
                 'sample_info': sample_info,
                 'alt_allele_index': alt_num,
                 'vcf_alt_alleles': alt_alleles,
@@ -836,7 +921,8 @@ def dataframes_to_variant_collection(
         variant_kwargs=None,
         variant_collection_kwargs=None,
         parse_structural_variants=False,
-        warn_on_filtered=False):
+        warn_on_filtered=False,
+        retain_info=True):
     """
     Load a VariantCollection from an iterable of pandas dataframes.
 
@@ -857,6 +943,9 @@ def dataframes_to_variant_collection(
 
     info_parser : string -> object, optional
         Callable to parse INFO strings.
+
+    retain_info : bool, default True
+        Keep INFO metadata after structural allele decoding.
 
     only_passing : boolean, optional
         If true, any entries whose FILTER field is not one of "." or "PASS" is
@@ -900,6 +989,7 @@ def dataframes_to_variant_collection(
     collector = _VCFVariantCollector(
         source_path=source_path,
         info_parser=info_parser,
+        retain_info=retain_info,
         sample_names=sample_names,
         sample_info_parser=sample_info_parser,
         only_passing=only_passing,
@@ -994,13 +1084,14 @@ def read_vcf_into_dataframe(
         raise NotImplementedError("Only local files are supported.")
 
     compression: Literal["gzip", "bz2"] | None = None
-    if path.endswith(".gz"):
+    if path.endswith((".gz", ".bgz")):
         compression = "gzip"
     elif path.endswith(".bz2"):
         compression = "bz2"
 
     reader = pandas.read_csv(
         path,
+        keep_default_na=False,
         sep="\t",
         compression=compression,
         comment="#",

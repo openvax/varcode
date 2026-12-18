@@ -24,11 +24,17 @@ dependency.
 """
 from __future__ import annotations
 
+from bisect import bisect_left
+import bz2
+from functools import cache
 import gzip
+import os
 import re
 from collections import OrderedDict
 from dataclasses import dataclass, field
 from typing import Iterable, Optional, Union
+
+from .contigs import annotation_contig_name
 
 
 # Reserved INFO/FORMAT keys per VCF spec. Used as a fallback when a header
@@ -168,6 +174,70 @@ def _iter_header_lines(fh) -> Iterable[str]:
             break
 
 
+def open_vcf_text(path: str):
+    """Open a local VCF header or sequential record stream."""
+    if path.endswith((".gz", ".bgz")):
+        return gzip.open(path, "rt")
+    if path.endswith(".bz2"):
+        return bz2.open(path, "rt")
+    return open(path)
+
+
+def iter_windowed_records(path, windows, reference_name, chrm_is_rcrs):
+    """Yield rows overlapping merged, 1-based inclusive windows in file order.
+
+    A long deletion can be returned by several tabix queries. Assign it to
+    the first intersected window, retaining genuine duplicate source rows.
+    """
+    if not windows:
+        return
+
+    @cache
+    def intervals(chrom):
+        name = annotation_contig_name(chrom, reference_name, True, chrm_is_rcrs)
+        return windows.get(name, ())
+
+    index = next((path + ext for ext in (".csi", ".tbi") if os.path.isfile(path + ext)), None)
+    if index:
+        try:
+            from pysam import TabixFile
+        except ImportError:
+            pass  # Optional acceleration. Use the same interval test below.
+        else:
+            with TabixFile(path, index=index) as reader:
+                for chrom in reader.contigs:
+                    previous_end = 0
+                    for start, end in intervals(chrom):
+                        for row in reader.fetch(chrom, start - 1, end):
+                            if int(row.split("\t", 2)[1]) > previous_end:
+                                yield row
+                        previous_end = end
+            return
+
+    with open_vcf_text(path) as stream:
+        for line in stream:
+            if line.startswith("#") or not line.strip():
+                continue
+            chrom, raw_pos, _, ref, rest = line.split("\t", 4)
+            spans = intervals(chrom)
+            if not spans:
+                continue
+            pos = int(raw_pos)
+            i = bisect_left(spans, pos, key=lambda span: span[1])
+            if i == len(spans):
+                continue
+            # Include anchored indels starting before the window and symbolic
+            # records spanning it. Never parse off-window FORMAT/sample data.
+            if pos + len(ref) - 1 < spans[i][0]:
+                if "END=" not in rest:
+                    continue
+                info = rest.split("\t", 4)[3]
+                match = re.search(r"(?:^|;)END=(\d+)(?:;|$)", info.rstrip())
+                if match is None or int(match[1]) < spans[i][0]:
+                    continue
+            yield line.rstrip("\r\n")
+
+
 @dataclass
 class VCFHeader:
     """Parsed VCF header: metadata, INFO/FORMAT field declarations, sample names.
@@ -184,8 +254,7 @@ class VCFHeader:
 
     @classmethod
     def from_path(cls, path: str) -> "VCFHeader":
-        opener = gzip.open if path.endswith(".gz") else open
-        with opener(path, "rt") as fh:
+        with open_vcf_text(path) as fh:
             return cls.from_lines(_iter_header_lines(fh))
 
     def get_metadata(self, key: str, default: Optional[str] = None) -> Optional[str]:
