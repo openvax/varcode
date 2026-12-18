@@ -202,12 +202,8 @@ acquire_local_lock() {
     if [[ -n "${OPENVAX_TEST_LOCK_OWNER:-}" ]] && kill -0 "${OPENVAX_TEST_LOCK_OWNER}" 2>/dev/null; then
         return 0
     fi
-    local lock_py=""
-    if command -v python3 >/dev/null 2>&1; then
-        lock_py="python3"
-    else
-        return 0
-    fi
+    local lock_py="python3"
+    command -v python3 >/dev/null 2>&1 || lock_py="python"
     exec 9>>"$OPENVAX_TEST_LOCK_FILE"
     "$lock_py" -c '
 import fcntl, os, sys, time
@@ -228,7 +224,11 @@ os.ftruncate(fd, 0)
 os.lseek(fd, 0, os.SEEK_SET)
 now = time.strftime("%H:%M:%S")
 os.write(fd, f"pid={owner} repo={repo} started={now}\n".encode())
-' "$OPENVAX_TEST_LOCK_FILE" "varcode" "$$" 2>&1 || true
+' "$OPENVAX_TEST_LOCK_FILE" "varcode" "$$" 2>&1 || {
+        local status=$?
+        log "failed to acquire the shared test lock (status $status)"
+        return "$status"
+    }
     export OPENVAX_TEST_LOCK_OWNER="$$"
 }
 

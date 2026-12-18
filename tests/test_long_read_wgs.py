@@ -378,3 +378,52 @@ def test_breakend_overlap_uses_resolved_mate_and_preserves_local_bases(alt):
     assert not detect_germline_overlap(a, [bnd(b.alt.replace("AG", "AT").replace("TC", "TA"))])
     assert not detect_germline_overlap(a, [bnd(b.alt.translate(str.maketrans("[]", "][")))])
     assert not detect_germline_overlap(a, [bnd(b.alt, CIPOS=[-2, 3])])
+
+
+@pytest.mark.parametrize("include_info", [True, False])
+def test_pbsv_shifted_ref_preserves_insertion_junction_and_matches_ont(tmp_path, include_info):
+    from varcode import compare_variant_sequences
+
+    # SEQC2 HCC1395BL. GRCh38 chr14:79540265-79540266 is TG.
+    pos = 79540265
+    payload = "ATAAATATATACTTATATATATATTTATTATATAAATATATATATTTATATA"
+    path = tmp_path / "pbsv.vcf"
+    path.write_text(
+        "##fileformat=VCFv4.2\n##source=pbsv 2.0.1 (commit v2.0.1-7-g9f055b8)\n"
+        '##INFO=<ID=SVLEN,Number=.,Type=Integer,Description="Length">\n'
+        "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
+        f"chr14\t{pos}\tpbsv.INS.32142\tG\tG{payload}\t.\tPASS\tSVTYPE=INS;END={pos};SVLEN=52\n")
+    calls = load_vcf(path, genome=115, parse_structural_variants=True, include_info=include_info)
+    pbsv, = calls
+    assert pbsv.start == pbsv.end == pos
+    assert pbsv.original_ref == "G" and pbsv.original_alt == "G" + payload
+    assert pbsv.alt_assembly == payload
+    assert calls.metadata[pbsv]["vcf_alt_alleles"] == ("G" + payload,)
+    # ONT Sniffles 14920 independently supplies the unpadded sequence at POS.
+    ont = parse_symbolic_alt("14", pos, "N", payload, {"SVTYPE": "INS"},
+                             genome=115, vcf_sources=("Snifflesv1.0.11",))
+
+    def reference(contig, start, end):
+        assert (contig, start, end) == ("14", pos, pos + 1)
+        return "TG"
+
+    restored, = VariantCollection.from_json(calls.to_json())
+    for call in (pbsv, restored):
+        match = compare_variant_sequences(call, ont, sequence_provider=reference)
+        assert match.status == "equivalent" and match.left_sequence == "T" + payload + "G"
+        moved = Variant("14", pos + 1, "", payload, genome=115)
+        assert compare_variant_sequences(call, moved, sequence_provider=reference).status == "different"
+        wrong = compare_variant_sequences(call, ont, sequence_provider=lambda c, s, e: "TA")
+        assert wrong.status == "unresolved" and "79540266" in wrong.reason
+    literal, = load_vcf(path, genome=115)
+    assert not isinstance(literal, StructuralVariant)
+    assert literal.start == pos and literal.alt == payload
+
+
+def test_shifted_insertion_requires_legacy_source_and_consistent_span():
+    info = {"SVTYPE": "INS", "SVLEN": 3, "END": 10}
+    for source in ((), ("pbsv 2.1.0",), ("pbsv 2.0.10",)):
+        assert parse_symbolic_alt("1", 10, "G", "GACT", info, vcf_sources=source) is None
+    for wrong in ({"END": 11}, {"SVLEN": 4}):
+        with pytest.raises(ValueError, match="Legacy pbsv INS"):
+            parse_symbolic_alt("1", 10, "G", "GACT", {**info, **wrong}, vcf_sources=("pbsv 2.0.1",))

@@ -59,6 +59,26 @@ def run_test_script(
     return result, args_file.read_text().splitlines(), temp_root, coverage_core
 
 
+def test_failed_lock_acquisition_never_starts_pytest(tmp_path):
+    # Simulate an interrupted waiter using a private lock file. A failed
+    # helper must not let the test process run alongside the lock holder.
+    waiter = tmp_path / "python3"
+    waiter.write_text("#!/bin/sh\nexit 143\n")
+    waiter.chmod(0o755)
+    interpreter = tmp_path / "python"
+    interpreter.write_text(STAND_IN_PYTHON)
+    interpreter.chmod(0o755)
+    args_file = tmp_path / "args"
+    env = dict(os.environ, CI="", GITHUB_ACTIONS="", OPENVAX_TEST_LOCK_OWNER="",
+               TEST_SH_ALLOW_CONCURRENT="0", OPENVAX_TEST_LOCK_FILE=str(tmp_path / "lock"),
+               PATH=str(tmp_path) + os.pathsep + os.environ["PATH"],
+               PYTHON_ARGS=str(args_file), PYTEST_STATUS="0")
+    result = subprocess.run(["bash", str(TEST_SH)], env=env, capture_output=True, text=True)
+    assert result.returncode == 143
+    assert "failed to acquire the shared test lock" in result.stderr
+    assert not args_file.exists()
+
+
 @pytest.mark.parametrize("has_xdist", [False, True])
 def test_test_script_uses_one_interpreter(tmp_path, has_xdist):
     result, args, _, _ = run_test_script(

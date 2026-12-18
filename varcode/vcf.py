@@ -406,6 +406,8 @@ def load_vcf(
         Load symbolic alleles, breakends, REF=N insertions and legacy
         Sniffles or SURVIVOR sequence-resolved SVs as StructuralVariant
         objects. Otherwise skip these alleles with a warning.
+        Concrete pbsv 2.0.1 insertions use the caller's shifted padding
+        convention in structural mode and retain ordinary trimming otherwise.
 
     chunk_size: int, optional
         Number of records to load in memory at once.
@@ -792,9 +794,10 @@ class _VCFVariantCollector:
             variant_kwargs: dict,
             parse_structural_variants: bool,
     ) -> None:
+        from .sv_allele_parser import uses_shifted_pbsv_ref
         self.source_path = source_path
         self.vcf_sources = vcf_sources
-        self.legacy_pbsv = any(source.lower().startswith("pbsv ") for source in vcf_sources)
+        self.legacy_pbsv = uses_shifted_pbsv_ref(None, vcf_sources)
         self.info_parser = info_parser
         self.retain_info = retain_info
         self.sample_names = sample_names
@@ -894,14 +897,19 @@ class _VCFVariantCollector:
                 continue
 
             structural = _is_symbolic_allele(alt)
-            if (not structural and self.info_parser is not None
-                    and (ref in ("N", "n") or (len(ref) > 1 and (
-                        alt in ("N", "n") or (self.legacy_pbsv and len(alt) == 1))))):
-                from .sv_allele_parser import resolved_sv_type
+            literal_sv = (
+                ref in ("N", "n")
+                or (len(ref) > 1 and alt in ("N", "n"))
+                or (self.legacy_pbsv and len(ref) > 1 and len(alt) == 1)
+                or (self.legacy_pbsv and self.parse_structural_variants
+                    and len(ref) == 1 and len(alt) > 1))
+            if not structural and literal_sv and self.info_parser is not None:
+                from .sv_allele_parser import resolved_sv_type, structural_info_for_alt
                 if not info_parsed:
                     info, sample_info = self._parse_row_info(tpl)
                     info_parsed = True
-                structural = resolved_sv_type(ref, alt, info, self.vcf_sources, pos_int) is not None
+                allele_info = structural_info_for_alt(info, alt_num, n_alts)
+                structural = resolved_sv_type(ref, alt, allele_info, self.vcf_sources, pos_int) is not None
             if structural and not self.parse_structural_variants:
                 self.n_skipped_flag_off += 1
                 continue
