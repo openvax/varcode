@@ -524,7 +524,8 @@ def parse_symbolic_alt(
     Consumed INFO fields must have valid scalar types; CIPOS/CIEND must be
     ordered pairs for this ALT. Malformed values raise ValueError. A singleton
     list is accepted for scalar fields. Missing confidence intervals remain
-    unknown; this parser does not invent precision or modify the supplied INFO.
+    unknown. An explicit IMPRECISE flag is retained as ``info["imprecise"]``
+    even without confidence intervals.
 
     ``vcf_sources`` contains the VCF header's ``##source`` values. For REF=N
     insertions, retain the complete ALT from placeholder writers. Otherwise
@@ -537,6 +538,7 @@ def parse_symbolic_alt(
     if not alt:
         return None
 
+    precision = {"imprecise": True} if _extract_info(info, "IMPRECISE") else {}
     resolved = resolved_sv_type(ref, alt, info, vcf_sources, start)
     m = _SYMBOLIC_RE.match(alt)
     if m or resolved:
@@ -621,7 +623,7 @@ def parse_symbolic_alt(
                 _string_info(info, "INSSEQ")
                 or _string_info(info, "SVINSSEQ"))
 
-        sv_info = {}
+        sv_info: dict[str, Any] = dict(precision)
         if top == "CPX":
             if svtype_from_info:
                 sv_info["svtype"] = svtype_from_info
@@ -686,6 +688,7 @@ def parse_symbolic_alt(
         # :func:`~varcode.transforms.pair_breakends` builds from the
         # pair. The label rides along in ``info`` for it to read.
         bnd_info = {
+            **precision,
             "mateid": (_string_info(info, "MATEID")
                        or _string_info(info, "PARID")),
             "bnd_anchor": prefix or suffix,
@@ -730,7 +733,7 @@ def parse_symbolic_alt(
             ref=ref or "N",
             ci_start=_confidence_interval(info, "CIPOS"),
             ci_end=_confidence_interval(info, "CIEND"),
-            info={"single_breakend": True,
+            info={**precision, "single_breakend": True,
                   "bnd_anchor": (m.group("joined_before")
                                  or m.group("joined_after")),
                   "svtype": _string_info(info, "SVTYPE")},

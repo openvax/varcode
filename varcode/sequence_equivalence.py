@@ -1,0 +1,206 @@
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+"""Compare the forward DNA spelled by two local haplotypes."""
+
+from collections.abc import Callable, Iterable
+from dataclasses import dataclass, field
+import re
+from typing import Literal
+
+from .contigs import annotation_contig_name
+from .genome_sequence import reference_range
+from .genomic_layout import GenomicLayout, LayoutSegment, SequenceUnavailable, UnsupportedLayoutEdit
+from .structural_variant import StructuralVariant
+from .variant import Variant
+
+
+@dataclass(frozen=True, slots=True)
+class SequenceComparison:
+    """Result of comparing DNA over one common reference interval.
+
+    Inspect ``status`` explicitly. Truth testing raises TypeError so an
+    unresolved result cannot be mistaken for either a match or a difference.
+
+    Attributes
+    ----------
+    status : {"equivalent", "different", "unresolved"}
+        Exact string comparison, or unresolved when either path is unknown.
+    reason : str or None
+        Diagnostic for an unresolved comparison.
+    contig : str or None
+        Assembly-specific annotation name for the common contig.
+    start, end : int or None
+        One-based inclusive reference bounds, including any input padding.
+    left_sequence, right_sequence : str or None
+        Forward DNA within those boundaries after editing. An empty string
+        is a complete deletion. Unresolved results have no sequences or bounds.
+    """
+
+    status: Literal["equivalent", "different", "unresolved"]
+    reason: str | None = None
+    contig: str | None = None
+    start: int | None = None
+    end: int | None = None
+    left_sequence: str | None = field(default=None, repr=False)
+    right_sequence: str | None = field(default=None, repr=False)
+
+    def __bool__(self) -> bool:
+        raise TypeError("Check SequenceComparison.status explicitly")
+
+
+def edit_span(variant: Variant) -> tuple[int, int]:
+    """Return the inclusive edit span (anchor for INS) or reject an uncertain path."""
+    if not isinstance(variant, StructuralVariant):
+        return variant.start, variant.end
+    kind = variant.sv_type
+    if kind not in ("DEL", "DUP", "INV", "INS"):
+        raise UnsupportedLayoutEdit(f"{kind} does not specify a single local path")
+    if (variant.info.get("imprecise") or variant.info.get("IMPRECISE")
+            or variant.ci_start not in (None, (0, 0)) or variant.ci_end not in (None, (0, 0))):
+        raise UnsupportedLayoutEdit(f"Imprecise {kind} breakpoint")
+    if variant.mate_contig is not None or variant.mate_start is not None:
+        raise UnsupportedLayoutEdit("Breakend junctions require an explicit local path")
+    if kind == "INS":
+        if not variant.alt_assembly:
+            raise SequenceUnavailable("INS lacks an assembled sequence")
+        return variant.start, variant.start
+    if variant.alt_assembly:
+        raise UnsupportedLayoutEdit(f"{kind} has additional sequence of unknown placement")
+    # VCF 4.2 defines DUP as elevated copy number. Only DUP:TANDEM
+    # places the copy immediately beside the original.
+    if kind == "DUP" and variant.symbolic_alt.upper() != "<DUP:TANDEM>":
+        raise UnsupportedLayoutEdit("DUP requires an explicit tandem placement")
+    if kind == "INV" and len(variant.junctions) != 2:
+        raise UnsupportedLayoutEdit("A single inversion junction leaves the other end unknown")
+    return variant.affected_start, variant.affected_end
+
+
+def realize_haplotype(
+        edits: list[tuple[int, int, Variant]], reference: str, start: int,
+) -> str:
+    """Splice independent, non-overlapping layout edits into one forward sequence."""
+    parts = []
+    cursor = start
+    for low, high, variant in sorted(edits, key=lambda edit: edit[0]):
+        offset, ref = variant.original_start, variant.original_ref
+        if isinstance(variant, StructuralVariant):
+            # N is a placeholder. Sniffles 1 DEL can supply read bases in
+            # REF opposite N, while pbsv 2.0.1 supplies the deleted interval.
+            if ref == "N" or (variant.sv_type == "DEL" and variant.alt == "N"):
+                ref = ""
+            elif variant.sv_type == "DEL" and len(ref) > 1 and not variant.alt.startswith("<"):
+                offset = low
+        if ref and reference[offset - start:offset - start + len(ref)] != ref.upper():
+            raise UnsupportedLayoutEdit(f"REF mismatch at {variant.contig}:{offset}")
+        if not variant.ref and not variant.alt:
+            continue
+        if low < cursor:
+            raise UnsupportedLayoutEdit(f"Overlapping edits at {variant.contig}:{low}")
+        parts.append(reference[cursor - start:low - start])
+        # A separate slice per edit accepts aliases without changing any
+        # source record and avoids repeatedly splitting a growing layout.
+        segment = LayoutSegment(
+            variant.contig, low, high, sequence=reference[low - start:high - start + 1])
+        layout = GenomicLayout((segment,)).apply_variants((variant,))
+        parts.append(layout.materialize().upper())
+        cursor = high + 1
+    parts.append(reference[cursor - start:])
+    sequence = "".join(parts)
+    if re.search("[^ACGT]", sequence):
+        raise SequenceUnavailable("Realized DNA contains ambiguous bases")
+    return sequence
+
+
+def compare_variant_sequences(
+        left: Variant | Iterable[Variant],
+        right: Variant | Iterable[Variant],
+        *,
+        sequence_provider: Callable[[str, int, int], str] | None = None,
+) -> SequenceComparison:
+    """Compare two local haplotypes by exact forward-strand DNA.
+
+    Parameters
+    ----------
+    left, right : Variant or iterable of Variant
+        Each side describes one molecule. Supply only edits known or
+        hypothesized to be in cis. An empty side denotes the reference.
+        Supports small alleles, DEL, DUP:TANDEM, complete INV and assembled
+        INS. A plain DUP does not specify where to place the new copy.
+    sequence_provider : callable, optional
+        Return forward DNA for (contig, start, end), one-based inclusive.
+        Use the same assembly as the inputs. Return an empty string for
+        missing sequence. Defaults to reference_range on the input genomes.
+
+    Returns
+    -------
+    SequenceComparison
+        Equivalent or different over the union of both input spans, or
+        unresolved for missing or ambiguous DNA, conflicting REF, uncertain
+        breakpoints, unsupported rearrangements, overlapping edits (including
+        insertion anchors), incompatible loci or two empty sides.
+        This does not infer phase, genotype or mechanism.
+
+    Raises
+    ------
+    TypeError
+        An input is not a variant or iterable of variants. Unexpected
+        errors from a caller-supplied provider propagate.
+    """
+    if isinstance(left, (str, bytes)) or isinstance(right, (str, bytes)):
+        raise TypeError("Expected a Variant or an iterable of Variant objects")
+    sides = tuple((side,) if isinstance(side, Variant) else tuple(side) for side in (left, right))
+    variants = sides[0] + sides[1]
+    if not variants:
+        return SequenceComparison("unresolved", "Two empty haplotypes have no locus")
+    if not all(isinstance(v, Variant) for v in variants):
+        raise TypeError("Expected a Variant or an iterable of Variant objects")
+    assemblies = {getattr(v.genome, "assembly", v.reference_name) for v in variants}
+    if len(assemblies) != 1:
+        return SequenceComparison("unresolved", "Different reference assemblies")
+    assembly = assemblies.pop()
+    contigs = {annotation_contig_name(v.contig, assembly, chrm_is_rcrs=v.chrm_is_rcrs)
+               for v in variants}
+    if len(contigs) != 1:
+        return SequenceComparison("unresolved", "Different contigs")
+    contig = contigs.pop()
+    try:
+        paths = [[(*edit_span(v), v) for v in side] for side in sides]
+    except (SequenceUnavailable, UnsupportedLayoutEdit) as exc:
+        return SequenceComparison("unresolved", str(exc))
+    edits = paths[0] + paths[1]
+    start = min(min(low, v.original_start) for low, _, v in edits)
+    end = max(high if isinstance(v, StructuralVariant)
+              else max(high, v.original_start + len(v.original_ref) - 1) for _, high, v in edits)
+    if start < 1 or any(high < low for low, high, _ in edits):
+        return SequenceComparison("unresolved", "Invalid linear reference interval")
+
+    if sequence_provider is None:
+        genomes = {id(v.genome): v.genome for v in variants}
+        sequences = {reference_range(g, contig, start, end).upper() for g in genomes.values()}
+        sequences.discard("")
+        if len(sequences) > 1:
+            return SequenceComparison("unresolved", "Input genomes disagree on reference DNA")
+        reference = next(iter(sequences), "")
+    else:
+        reference = sequence_provider(contig, start, end).upper()
+    # An N excised on both paths cannot affect either product. Check for
+    # ambiguous bases after editing, but require the full interval up front.
+    if len(reference) != end - start + 1:
+        return SequenceComparison("unresolved", f"Missing reference DNA at {contig}:{start}-{end}")
+    try:
+        a, b = (realize_haplotype(path, reference, start) for path in paths)
+    except (SequenceUnavailable, UnsupportedLayoutEdit) as exc:
+        return SequenceComparison("unresolved", str(exc))
+    return SequenceComparison(
+        "equivalent" if a == b else "different", contig=contig, start=start, end=end,
+        left_sequence=a, right_sequence=b)

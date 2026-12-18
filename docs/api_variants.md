@@ -256,6 +256,14 @@ intervals remain accepted. No source mapping is modified in place.
 
 ::: varcode.SV_TYPES
 
+## DNA sequence equivalence
+
+See [comparing haplotypes](structural_variants.md#compare-the-dna) for examples.
+
+::: varcode.compare_variant_sequences
+
+::: varcode.SequenceComparison
+
 ## Genotypes
 
 ::: varcode.Genotype

@@ -60,6 +60,61 @@ from the annotation. To exclude those records before annotation, call
 `variants.on_annotated_contigs()` or pass `--skip-unannotated-contigs`.
 A missing mate alone leaves the primary breakend available for annotation.
 
+## Compare the DNA
+
+Use [`compare_variant_sequences`](api_variants.md#dna-sequence-equivalence)
+to ask whether two descriptions produce identical forward DNA at one locus.
+For example, a tandem copy of GTC and an insertion of TCG one base into
+that interval give the same product.
+
+```python
+from varcode import Variant, compare_variant_sequences, parse_symbolic_alt
+
+def reference(contig, start, end):
+    return "AAGTCG"[start - 1:end]
+
+dup = parse_symbolic_alt("1", 2, "A", "<DUP:TANDEM>", {"END": 5}, genome=81)
+ins = Variant("1", 3, "", "TCG", genome=81)
+result = compare_variant_sequences(dup, ins, sequence_provider=reference)
+assert result.status == "equivalent"
+assert (result.contig, result.start, result.end) == ("1", 2, 5)
+assert result.left_sequence == result.right_sequence == "AGTCGTC"
+```
+
+For real data, omit `sequence_provider` to use the input genomes'
+[reference DNA](api_variants.md#chromosome-dna). A custom reader receives
+the annotation contig name and one-based inclusive coordinates. Return
+forward DNA on that assembly, or an empty string if unavailable.
+The comparison reads the entire span of the inputs. Group nearby edits
+on one molecule before calling it.
+
+Each side accepts a single variant or a group of edits in cis. An empty
+side denotes the reference. For example, compare a proposed deletion
+followed by an inversion with one replacement on the same reference.
+
+```python
+deletion = parse_symbolic_alt("1", 1, "A", "<DEL>", {"END": 2}, genome=81)
+inversion = parse_symbolic_alt("1", 2, "A", "<INV>", {"END": 5}, genome=81)
+replacement = Variant("1", 2, "AGTC", "GAC", genome=81)
+result = compare_variant_sequences(
+    [deletion, inversion], replacement, sequence_provider=reference)
+assert result.status == "equivalent"
+assert result.left_sequence == "AGAC"
+```
+
+Check `result.status`. A value of `different` means both products are
+known and differ in length or bases. For `unresolved`, inspect
+`result.reason`. This includes missing sequence, ambiguous bases remaining
+in either product, overlapping edits on one side (including insertion
+anchors), and uncertain breakpoints. The [VCF specification](https://samtools.github.io/hts-specs/VCFv4.2.pdf)
+distinguishes a copy gain (`<DUP>`) from a tandem placement
+(`<DUP:TANDEM>`). Only the latter specifies where the copy goes.
+
+A raw `<DEL/INV>` record leaves the path ambiguous. The second example
+tests one explicit hypothesis. A match alone cannot establish that
+the sample carries it. Comparison leaves record identity, collection
+deduplication, genotype and phasing unchanged.
+
 ## Reading SV results
 
 Varcode reports what an SV does to each transcript, not just the type of DNA
