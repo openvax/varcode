@@ -508,3 +508,96 @@ def test_cryptic_exons_warns_once_per_genome():
     assert len(first_no_ref) == 1, [str(w.message) for w in first]
     assert not second_no_ref, [str(w.message) for w in second]
     assert g._missing_reference_warned is True
+
+
+# --------------------------------------------------------------------
+# Lazy deserialization & shared FASTA reader pooling (#884)
+# --------------------------------------------------------------------
+
+
+def test_genome_from_dict_300_variants_does_not_exhaust_fds_and_shares_reader(
+        ensembl, tmp_path):
+    """Regression for #884: deserializing >250 Genomes for the same FASTA opens
+    zero handles until sequence access and shares one pyfaidx.Fasta reader thereafter."""
+    fa = tmp_path / "ref.fa"
+    fa.write_text(">1\nACGTACGT\n")
+
+    objs = [
+        Genome.from_dict({"ensembl_release": ensembl, "fasta": str(fa), "verify": False})
+        for _ in range(300)
+    ]
+    # Lazy: zero pyfaidx readers opened during deserialization, yet repr/to_dict reflect FASTA.
+    assert all(o._fasta_override is None for o in objs)
+    assert "FASTA attached" in repr(objs[0])
+    assert objs[0].to_dict()["fasta"] == str(fa.resolve())
+    assert objs[0]._fasta_override is None
+
+    # Accessing sequence on all 300 shares a single underlying pyfaidx.Fasta handle.
+    assert all(o.sequence("1", 1, 8) == "ACGTACGT" for o in objs)
+    readers = {id(o.fasta) for o in objs}
+    assert len(readers) == 1
+    shared_reader = objs[0].fasta
+    assert not shared_reader.faidx.file.closed
+
+    # Closing one owner leaves the shared handle open for the remaining owners.
+    objs[0].close()
+    assert not shared_reader.faidx.file.closed
+    assert objs[-1].sequence("1", 1, 4) == "ACGT"
+
+    # Closing every owner closes the single shared handle.
+    for o in objs[1:]:
+        o.close()
+    assert shared_reader.faidx.file.closed
+
+
+def test_genome_direct_construction_shares_reader_and_deepcopy_stays_lazy(
+        ensembl, tmp_path):
+    """Direct Genome(fasta=path) calls also share one handle; deepcopy stays lazy."""
+    fa = tmp_path / "direct.fa"
+    fa.write_text(">1\nTTAACCGG\n")
+
+    objs = [Genome(ensembl, fasta=str(fa), verify=False) for _ in range(300)]
+    shared_reader = objs[0].fasta
+    assert all(o.fasta is shared_reader for o in objs)
+    assert objs[-1].sequence("1", 1, 8) == "TTAACCGG"
+
+    cloned = copy.deepcopy(objs[0])
+    assert cloned._fasta_override is None
+    assert cloned.sequence("1", 1, 8) == "TTAACCGG"
+    assert cloned.fasta is shared_reader
+
+    for o in objs:
+        o.close()
+    assert not shared_reader.faidx.file.closed
+    cloned.close()
+    assert shared_reader.faidx.file.closed
+
+
+def test_genome_from_dict_lazy_override_precedes_native_dna(tmp_path):
+    """A lazy explicit FASTA override from from_dict() must precede native PyEnsembl DNA."""
+    import inspect
+    from pyensembl import Genome as AnnotationGenome
+
+    if "genome_fasta_path_or_url" not in inspect.signature(AnnotationGenome).parameters:
+        pytest.skip("Native reference DNA requires PyEnsembl >= 2.11")
+
+    native_fa = tmp_path / "native.fa"
+    native_fa.write_text(">1\nCCCCCCCC\n")
+    override_fa = tmp_path / "override.fa"
+    override_fa.write_text(">1\nAAAAAAAA\n")
+
+    native = AnnotationGenome(
+        reference_name="GRCh38",
+        annotation_name="lazy_override_test",
+        genome_fasta_path_or_url=str(native_fa),
+        cache_directory_path=str(tmp_path / "cache"),
+    )
+    try:
+        restored = Genome.from_dict(
+            {"ensembl_release": native, "fasta": str(override_fa), "verify": False}
+        )
+        assert restored._fasta_override is None
+        assert restored.sequence("1", 1, 4) == "AAAA"
+        restored.close()
+    finally:
+        native.close()

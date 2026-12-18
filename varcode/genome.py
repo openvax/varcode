@@ -27,7 +27,9 @@ Tracked in openvax/varcode#372 and #488.
 
 import logging
 import os
+import threading
 import warnings
+import weakref
 from typing import Any, Optional
 
 from serializable import Serializable
@@ -48,6 +50,105 @@ from .pinned_references import (
 from .reference import infer_genome
 
 logger = logging.getLogger(__name__)
+
+# Refcounted cache of pyfaidx.Fasta readers shared across Genome instances that
+# point at the same on-disk FASTA file (#884). Keyed by
+# (Fasta_cls, realpath, st_dev, st_ino, st_mtime_ns, st_size) so monkeypatched
+# test classes and overwritten files never collide.
+_SHARED_FASTA_LOCK = threading.Lock()
+_SHARED_FASTA_READERS: dict[tuple[Any, ...], list[Any]] = {}
+
+
+def _open_pyfaidx_fasta(path_str: str) -> Any:
+    """Open a filesystem FASTA via pyfaidx with varcode-framed errors."""
+    try:
+        import pyfaidx
+    except ImportError as e:
+        raise ImportError(
+            "varcode.Genome(fasta=<path>) needs pyfaidx. Install "
+            "with `pip install pyfaidx`, or pass a pre-opened FASTA "
+            "object that supports fa[contig][start:end]."
+        ) from e
+    try:
+        return pyfaidx.Fasta(path_str)
+    except (FileNotFoundError, OSError) as e:
+        # Frame the path error as a varcode problem so users see
+        # "the FASTA you passed to Genome" rather than a bare
+        # pyfaidx traceback that they have to translate back.
+        raise FileNotFoundError(
+            "varcode.Genome(fasta=%r): could not open FASTA at this "
+            "path (%s: %s). Check the path and that the file is "
+            "readable; pyfaidx needs the FASTA and a matching .fai "
+            "index alongside it (the index is created automatically "
+            "on first open if writable)."
+            % (path_str, type(e).__name__, e)) from e
+
+
+def _is_reader_closed(reader: Any) -> bool:
+    faidx = getattr(reader, "faidx", None)
+    file_obj = getattr(faidx, "file", None)
+    return bool(getattr(file_obj, "closed", False))
+
+
+def _acquire_shared_fasta(path_str: str) -> tuple[Optional[tuple[Any, ...]], Any]:
+    """Return ``(cache_key, reader)`` sharing one pyfaidx.Fasta per on-disk file.
+
+    Raises the same ``ImportError`` / ``FileNotFoundError`` as eager opening
+    when ``pyfaidx`` is unavailable or ``path_str`` cannot be opened.
+    """
+    try:
+        import pyfaidx
+    except ImportError:
+        return None, _open_pyfaidx_fasta(path_str)
+
+    try:
+        real_path = os.path.realpath(path_str)
+        st = os.stat(real_path)
+    except OSError:
+        return None, _open_pyfaidx_fasta(path_str)
+
+    key = (pyfaidx.Fasta, real_path, st.st_dev, st.st_ino, st.st_mtime_ns, st.st_size)
+    with _SHARED_FASTA_LOCK:
+        entry = _SHARED_FASTA_READERS.get(key)
+        if entry is not None:
+            reader = entry[0]
+            if not _is_reader_closed(reader):
+                entry[1] += 1
+                return key, reader
+            _SHARED_FASTA_READERS.pop(key, None)
+
+    reader = _open_pyfaidx_fasta(path_str)
+    with _SHARED_FASTA_LOCK:
+        entry = _SHARED_FASTA_READERS.get(key)
+        if entry is not None and not _is_reader_closed(entry[0]):
+            entry[1] += 1
+            shared = entry[0]
+            close_duplicate = True
+        else:
+            _SHARED_FASTA_READERS[key] = [reader, 1]
+            shared = reader
+            close_duplicate = False
+    if close_duplicate:
+        reader.close()
+    return key, shared
+
+
+def _release_shared_fasta(key: Optional[tuple[Any, ...]], reader: Any) -> None:
+    """Decrement a shared FASTA reader's owner count and close it on the last owner."""
+    if key is None:
+        if reader is not None:
+            reader.close()
+        return
+    should_close = False
+    with _SHARED_FASTA_LOCK:
+        entry = _SHARED_FASTA_READERS.get(key)
+        if entry is not None and entry[0] is reader:
+            entry[1] -= 1
+            if entry[1] <= 0:
+                _SHARED_FASTA_READERS.pop(key, None)
+                should_close = True
+    if should_close and reader is not None:
+        reader.close()
 
 
 class Genome(Serializable):
@@ -154,11 +255,15 @@ class Genome(Serializable):
             verify: bool = True):
         fasta_was_provided = fasta is not None
         self._fasta_override = None
+        self._fasta_path: Optional[str] = None
         self._owns_fasta = False
+        self._fasta_finalizer: Optional[weakref.finalize] = None
         if isinstance(ensembl_release, Genome):
             self._ensembl = ensembl_release._ensembl
-            # Copy only the override, without opening a lazy native reader.
+            # Copy only the override (or lazy path), without opening a lazy native reader.
             self._fasta_override = ensembl_release._fasta_override
+            if self._fasta_override is None:
+                self._fasta_path = ensembl_release._fasta_path
         else:
             if ensembl_release is None:
                 raise ValueError(
@@ -168,8 +273,17 @@ class Genome(Serializable):
             self._ensembl, _ = infer_genome(ensembl_release)
 
         if fasta_was_provided:
-            self._fasta_override = _resolve_fasta(fasta, self._ensembl)
-            self._owns_fasta = isinstance(fasta, (str, bytes, os.PathLike))
+            self._fasta_path = None
+            if isinstance(fasta, (str, bytes, os.PathLike)):
+                path_str = os.fspath(fasta)
+                key, reader = _acquire_shared_fasta(os.fsdecode(path_str))
+                self._fasta_override = reader
+                self._owns_fasta = True
+                self._fasta_finalizer = weakref.finalize(
+                    self, _release_shared_fasta, key, reader)
+            else:
+                self._fasta_override = _resolve_fasta(fasta, self._ensembl)
+                self._owns_fasta = False
 
         # Verify only when the caller freshly provided a FASTA.
         # Inheriting a verified FASTA on rewrap doesn't need a re-check.
@@ -199,6 +313,10 @@ class Genome(Serializable):
         retain their sequence and reference metadata independently of this API.
         """
         fasta = self._fasta_override
+        if fasta is None and self._fasta_path is not None:
+            return dict(ensembl_release=self._ensembl,
+                        fasta=self._fasta_path,
+                        verify=False)
         path = None if fasta is None else getattr(fasta, "filename", None)
         if fasta is not None and not isinstance(path, (str, bytes, os.PathLike)):
             raise TypeError("Cannot archive a Genome with an in-memory FASTA reader; "
@@ -206,6 +324,27 @@ class Genome(Serializable):
         return dict(ensembl_release=self._ensembl,
                     fasta=None if path is None else os.path.abspath(os.fsdecode(path)),
                     verify=False)
+
+    @classmethod
+    def from_dict(cls, state_dict):
+        """Deserialize a ``Genome`` without eagerly opening a FASTA file handle (#884).
+
+        When ``fasta`` is a filesystem path and ``verify`` is False (the default
+        emitted by :meth:`to_dict`), the path is stored lazily and opened through
+        the shared reader pool on first :attr:`fasta` / :meth:`sequence` access.
+        Deserializing hundreds or thousands of variants sharing one FASTA therefore
+        consumes zero file descriptors until sequence lookup, and at most one
+        shared descriptor across all live variants thereafter.
+        """
+        kwargs = cls._update_kwargs(dict(state_dict))
+        fasta = kwargs.get("fasta")
+        verify = kwargs.get("verify", True)
+        if not verify and isinstance(fasta, (str, bytes, os.PathLike)):
+            kwargs["fasta"] = None
+            genome = cls(**kwargs)
+            genome._fasta_path = os.path.abspath(os.fsdecode(fasta))
+            return genome
+        return cls(**kwargs)
 
     __str__ = object.__str__
 
@@ -219,11 +358,18 @@ class Genome(Serializable):
         """
         if self._fasta_override is not None:
             return self._fasta_override
+        if self._fasta_path is not None:
+            key, reader = _acquire_shared_fasta(self._fasta_path)
+            self._fasta_override = reader
+            self._owns_fasta = True
+            self._fasta_finalizer = weakref.finalize(
+                self, _release_shared_fasta, key, reader)
+            return reader
         return getattr(self._ensembl, "fasta", None)
 
     @fasta.setter
     def fasta(self, reader):
-        if reader is self._fasta_override:
+        if reader is self._fasta_override and self._fasta_path is None:
             return
         self.close()
         self._fasta_override = reader
@@ -235,14 +381,21 @@ class Genome(Serializable):
         are harmless. After closing an owned reader, assign a new reader
         (or None to resume native access) before making further lookups.
         """
+        self._fasta_path = None
         if self._owns_fasta:
-            if self._fasta_override is not None:
+            finalizer = self.__dict__.get("_fasta_finalizer")
+            if finalizer is not None:
+                finalizer()
+                self._fasta_finalizer = None
+            elif self._fasta_override is not None:
                 self._fasta_override.close()
             self._owns_fasta = False
 
     def __setstate__(self, state):
         """Restore wrappers saved before native DNA inheritance as borrowers."""
         self.__dict__.update(state)
+        self.__dict__.setdefault("_fasta_path", None)
+        self.__dict__.setdefault("_fasta_finalizer", None)
         if "fasta" in state:
             self._fasta_override = self.__dict__.pop("fasta")
             self._owns_fasta = False
@@ -270,7 +423,7 @@ class Genome(Serializable):
 
     def __repr__(self) -> str:
         ref = getattr(self._ensembl, "reference_name", "?")
-        if self._fasta_override is not None:
+        if self._fasta_override is not None or self._fasta_path is not None:
             fasta_repr = "FASTA attached"
         elif getattr(self._ensembl, "requires_genome_fasta", False):
             fasta_repr = "native FASTA configured"
@@ -305,6 +458,7 @@ class Genome(Serializable):
         :meth:`reference_range` for tiered lookup.
         """
         if (self._fasta_override is None
+                and self._fasta_path is None
                 and getattr(self._ensembl, "requires_genome_fasta", False)):
             return self._ensembl.sequence(contig, start, end)
         fasta = self.fasta
@@ -368,28 +522,7 @@ def _resolve_fasta(arg: Any, ensembl_genome: Any) -> Any:
     the slice protocol).
     """
     if isinstance(arg, (str, bytes, os.PathLike)):
-        try:
-            import pyfaidx
-        except ImportError as e:
-            raise ImportError(
-                "varcode.Genome(fasta=<path>) needs pyfaidx. Install "
-                "with `pip install pyfaidx`, or pass a pre-opened FASTA "
-                "object that supports fa[contig][start:end]."
-            ) from e
-        path_str = os.fspath(arg)
-        try:
-            return pyfaidx.Fasta(path_str)
-        except (FileNotFoundError, OSError) as e:
-            # Frame the path error as a varcode problem so users see
-            # "the FASTA you passed to Genome" rather than a bare
-            # pyfaidx traceback that they have to translate back.
-            raise FileNotFoundError(
-                "varcode.Genome(fasta=%r): could not open FASTA at this "
-                "path (%s: %s). Check the path and that the file is "
-                "readable; pyfaidx needs the FASTA and a matching .fai "
-                "index alongside it (the index is created automatically "
-                "on first open if writable)."
-                % (path_str, type(e).__name__, e)) from e
+        return _open_pyfaidx_fasta(os.fsdecode(os.fspath(arg)))
 
     # Probe a name the reader lists, if it lists any: its spelling of the
     # annotation's names (chr1 for 1) need not match.

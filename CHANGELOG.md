@@ -1,5 +1,13 @@
 # Change Log
 
+## v15.0.2
+
+### Fixes
+
+- Fixed `varcode.genome.Genome.from_dict()` exhausting file descriptors when deserializing >250 variants sharing a `--genome-fasta` path (#884):
+  - `Genome.from_dict()` now records explicit FASTA paths lazily when `verify=False` (the default emitted by `to_dict()`), opening zero file descriptors until `.fasta` or `.sequence()` is accessed while preserving `to_dict()` and `repr()` output.
+  - Shared `pyfaidx.Fasta` readers opened from explicit paths across live `Genome` instances via a thread-safe, refcounted pool keyed by `(Fasta_cls, realpath, stat)` with `weakref.finalize` cleanup, so deserializing or constructing hundreds of `Genome` wrappers for the same FASTA reuses a single file handle and still closes it when the last owner closes or is garbage-collected.
+
 ## v15.0.1
 
 ### Fixes
