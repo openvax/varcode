@@ -73,8 +73,14 @@ def test_documentation_first_steps(path, count, input_directory):
                    for effect in namespace["effects"])
 
 
+def test_documentation_compare_dna():
+    _run(_blocks("docs/structural_variants.md", "## Compare the DNA")[:2])
+
+
 def test_documentation_sv_filtering(input_directory):
-    namespace = _run(_blocks("docs/structural_variants.md")[:2])
+    path = "docs/structural_variants.md"
+    namespace = _run(_blocks(path, "## Basic usage")[:1])
+    _run(_blocks(path, "## Filtering by protein change")[:1], namespace)
     assert len(namespace["retained"]) > 0
     assert len(namespace["resolved_changes"]) > 0
     assert all(effect.modifies_protein_sequence is True
