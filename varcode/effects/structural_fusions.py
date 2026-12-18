@@ -16,11 +16,12 @@ from dataclasses import replace
 import warnings
 
 from ..circular_origin import transcript_exons, transcripts_at_locus
-from .effect_classes import GeneFusion
+from .effect_classes import GeneFusion, TranslocationToIntergenic, TranslocationToUnannotatedContig
 from .effect_helpers import exon_length
 from .structural_fusion_models import build_multi_segment_fusion_model
 from .structural_models import (
     build_fusion_mutant_transcript,
+    build_translocation_mutant_transcript,
     cached_variant_lookup,
     feature_contains_breakend,
     retains_five_prime_end,
@@ -335,6 +336,30 @@ def build_phased_fusion_effect(
         )
         setattr(primary, "germline_variants_in_window", tuple(germline_variants))
     return primary
+
+
+def annotate_breakend(variant, transcript, assembly=None):
+    """Classify a breakend whose junction leaves ``transcript``'s gene."""
+    if variant.junctions:
+        if assembly is None and any(
+                end.keeps is None
+                for junction in variant.junctions
+                for end in junction):
+            warn_on_unknown_breakend_orientation(variant)
+        fusion = fusion_across_junction(variant, transcript, assembly)
+        if fusion is not None:
+            return fusion
+    model = assembly or build_translocation_mutant_transcript(variant, transcript)
+    partner_contig = unannotated_partner_contig(variant, transcript)
+    if partner_contig is not None:
+        return TranslocationToUnannotatedContig(
+            variant=variant,
+            transcript=transcript,
+            partner_contig=partner_contig,
+            mutant_transcript=model,
+        )
+    return TranslocationToIntergenic(
+        variant=variant, transcript=transcript, mutant_transcript=model)
 
 
 def fusion_across_junction(variant, transcript, assembly):

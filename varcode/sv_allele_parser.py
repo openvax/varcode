@@ -25,12 +25,13 @@ from collections.abc import Mapping
 from numbers import Integral
 from typing import Any, Optional
 
+from .contigs import normalize_contig_name
 from .structural_variant import StructuralVariant, SV_TYPES
 
 
 # VCF 4.3 symbolic ALT grammar: <TYPE> or <TYPE:SUBTYPE> (e.g.
-# <INS:ME:ALU>). We care about the top-level token for routing.
-_SYMBOLIC_RE = re.compile(r"^<([A-Za-z0-9_:]+)>$")
+# <INS:ME:ALU>), plus slash-separated Sniffles labels.
+_SYMBOLIC_RE = re.compile(r"^<([A-Za-z0-9_:]+(?:/[A-Za-z0-9_]+)*)>$")
 
 
 # VCF 4.1 §5.4 breakend grammar. An ALT is one of four shapes:
@@ -413,19 +414,43 @@ def structural_info_for_alt(
 _CN_TOKEN_RE = re.compile(r"^CN(?P<n>\d*)$")
 
 
-def is_resolved_insertion(ref: str, alt: str, info: Mapping[str, Any] | None) -> bool:
-    """Recognize a sequence-resolved insertion with REF=N."""
-    return (ref in ("N", "n") and re.fullmatch("[ACGTNacgtn]+", alt) is not None
-            and (_string_info(info, "SVTYPE") or "").upper() == "INS")
+def is_compound_type(label: str) -> bool:
+    """Recognize Sniffles compound labels without picking one of their components."""
+    return label == "INVDUP" or (
+        "/" in label and all(part in {"DEL", "DUP", "INS", "INV", "INVDUP"}
+                             for part in label.split("/")))
 
 
-def uses_placeholder_alleles(info: Mapping[str, Any] | None, vcf_sources: tuple[str, ...]) -> bool:
-    """Identify writers that put an unpadded sequence opposite a placeholder N."""
+def allele_writers(info: Mapping[str, Any] | None, vcf_sources: tuple[str, ...]) -> tuple[str, ...]:
+    """Identify VCF writers from the row method and source declarations."""
     method = _extract_info(info, "SVMETHOD")
     methods = method if isinstance(method, (list, tuple)) else (method,)
-    return any(
-        isinstance(source, str) and source.lower().startswith(("severus", "sniffles", "survivor"))
-        for source in (*methods, *vcf_sources))
+    return tuple(s.lower() for s in (*methods, *vcf_sources) if isinstance(s, str))
+
+
+def resolved_sv_type(
+        ref: str, alt: str, info: Mapping[str, Any] | None, vcf_sources: tuple[str, ...],
+) -> str | None:
+    """Recognize literal SV alleles without reinterpreting ordinary ambiguous bases."""
+    insertion = ref in ("N", "n") and re.fullmatch("[ACGTNacgtn]+", alt) is not None
+    deletion = (alt in ("N", "n") and len(ref) > 1
+                and re.fullmatch("[ACGTNacgtn]+", ref) is not None)
+    if not (insertion or deletion):
+        return None
+    label = (_string_info(info, "SVTYPE") or "").upper()
+    if insertion and label == "INS":
+        return "INS"
+    # Sniffles 1 writes the read sequence opposite N. SURVIVOR can
+    # retain those alleles but shorten a compound label to its first type.
+    # A row method is more specific than a merged file's source list.
+    writers = allele_writers(info, () if _extract_info(info, "SVMETHOD") else vcf_sources)
+    if not any(re.match(r"(sniffles|survivor)(?:$|[ _-]?v?1(?:\.|$))", w) for w in writers):
+        return None
+    if deletion and label == "DEL":
+        return "DEL"
+    if is_compound_type(label) or (insertion and label == "DUP"):
+        return "CPX"
+    return None
 
 
 def parse_symbolic_alt(
@@ -441,15 +466,14 @@ def parse_symbolic_alt(
         *,
         vcf_sources: tuple[str, ...] = (),
 ) -> Optional[StructuralVariant]:
-    """Parse a symbolic ALT, breakend or sequence-resolved insertion.
+    """Parse a symbolic ALT, breakend or sequence-resolved structural allele.
 
     Returns a :class:`StructuralVariant` or ``None`` for other alleles.
 
     ``info`` is an optional mapping (e.g. a ``pyvcf`` INFO dict) that
     may carry ``END``, ``SVTYPE``, ``CIPOS``, ``CIEND``, ``MATEID``,
-    etc. The parser reads those when present but doesn't require
-    them — the ALT shape alone is enough to distinguish symbolic
-    from breakend from inline.
+    etc. Literal alleles require a structural label. Local deletions,
+    duplications, inversions and complex records require END.
 
     ``normalize_contig_names``, ``convert_ucsc_contig_names`` and
     ``chrm_is_rcrs`` mean the same as for :class:`~varcode.Variant` and
@@ -465,14 +489,18 @@ def parse_symbolic_alt(
     insertions, retain the complete ALT from placeholder writers. Otherwise
     remove a shared leading N from the assembly only when an exact SVLEN
     confirms VCF padding. The original allele is always retained.
+
+    Legacy Sniffles and SURVIVOR deletions with ALT=N require an explicit
+    END. Compound calls retain both labels as CPX with no inferred junction.
     """
     if not alt:
         return None
 
-    resolved = is_resolved_insertion(ref, alt, info)
+    resolved = resolved_sv_type(ref, alt, info, vcf_sources)
     m = _SYMBOLIC_RE.match(alt)
     if m or resolved:
-        token = m.group(1).upper() if m else "INS"
+        token = m.group(1).upper() if m else resolved
+        assert token is not None
         # Top-level type is the first colon-delimited token; e.g.
         # ``INS:ME:ALU`` → ``INS``. The rest stays in ``info`` under
         # the custom ``symbolic_subtype`` key.
@@ -490,20 +518,29 @@ def parse_symbolic_alt(
                 copy_number = int(cn_digits)
             top = "CNV"
 
-        if top not in SV_TYPES:
-            # Unknown symbolic — keep the raw token as subtype, fall
-            # back to BND so the caller still gets a usable object.
-            subtype = token
-            top = "BND"
+        svtype_from_info = _string_info(info, "SVTYPE")
+        label = (svtype_from_info or "").upper()
+        if "/" in top and not is_compound_type(top):
+            return None
+        if is_compound_type(top) or is_compound_type(label) or top == "CPX":
+            # A merged record may say ALT=<DEL/INV> and SVTYPE=DEL.
+            # Neither label establishes a specific sequence of edits.
+            subtype = token if m else None
+            top = "CPX"
+        else:
+            if top not in SV_TYPES:
+                subtype = token
+                top = "BND"
+            if label in SV_TYPES:
+                top = label
 
         raw_end = _end_info(info)
-        svtype_from_info = _string_info(info, "SVTYPE")
+        if top == "CPX" or resolved == "DEL":
+            chr2 = _string_info(info, "CHR2")
+            if chr2 and normalize_contig_name(chr2) != normalize_contig_name(contig):
+                raise ValueError("A local %s requires CHR2 to match CHROM" % top)
         ci_start = _confidence_interval(info, "CIPOS")
         ci_end = _confidence_interval(info, "CIEND")
-
-        # INFO/SVTYPE overrides when present and recognized.
-        if svtype_from_info and svtype_from_info.upper() in SV_TYPES:
-            top = svtype_from_info.upper()
 
         # Symbolic inter-chromosomal / breakend calls (e.g. Sniffles2/Delly
         # <TRA> with INFO/CHR2 + POS2 or END) place the mate coordinate in
@@ -529,12 +566,13 @@ def parse_symbolic_alt(
         # ``alt_assembly`` slot, where the SV annotator already prefers
         # it over inferring from breakpoint coordinates alone.
         alt_assembly = None
-        if resolved:
+        if resolved == "INS":
             end = int(start)
             alt_assembly = alt.upper()
             if (len(alt) > 1 and alt_assembly.startswith("N")
                     and not _extract_info(info, "IMPRECISE")
-                    and not uses_placeholder_alleles(info, vcf_sources)
+                    and not any(writer.startswith(("severus", "sniffles", "survivor"))
+                                for writer in allele_writers(info, vcf_sources))
                     and _int_info(info, "SVLEN") == len(alt) - 1):
                 alt_assembly = alt_assembly[1:]
         elif top == "INS":
@@ -543,6 +581,11 @@ def parse_symbolic_alt(
                 or _string_info(info, "SVINSSEQ"))
 
         sv_info = {}
+        if top == "CPX":
+            if svtype_from_info:
+                sv_info["svtype"] = svtype_from_info
+            if raw_end is None or raw_end < int(start):
+                raise ValueError("A complex SV requires END at or after POS")
         if subtype:
             sv_info["symbolic_subtype"] = subtype
         if copy_number is not None:

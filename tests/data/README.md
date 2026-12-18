@@ -11,6 +11,7 @@ No BAM/CRAM files or shared RNA bundles belong here. See
 
 | Files | Recorded source and reproduction information |
 |---|---|
+| `seqc2-sniffles.vcf` | [SEQC2 GRCh38 structural calls](https://ftp-trace.ncbi.nlm.nih.gov/ReferenceSamples/seqc/Somatic_Mutation_WG/analysis/SVs/VCFs/). Select IDs 7, 1558, 4478, 20401, 21091 from `normal.ONT.sniffles.vcf.gz`, 11274, 29257 from `normal.PB.sniffles.vcf.gz`, and 965, 1331, 8624, 16138 from `tumor.ont.sniffles.vcf.gz`. Retain the first seven fields and SVTYPE, SVMETHOD, CHR2, END and SVLEN in source order. The compact header describes this subset. |
 | `public_somatic/*` | [Complete HCC1395/COLO829 call sets and canine consequence table](public_somatic/README.md), with a source manifest, offline regeneration and explicit annotation limitations. |
 | `osteosarc_variants.json`, `osteosarc_snapshot_2026-09-18t.zip` | [Snapshot identity, receipts, archive hash and offline export recipe](../README.md#regenerate-from-the-verified-snapshot). `../collect_osteosarc_variants.py` exports the reviewed snapshot with the pinned Osteosarc version. |
 | `osteosarc_observed_junctions.json` | Each record retains its source page, ONT read name, reference identity and source-sequence SHA256. [Shared read verification](../README.md#shared-test-data-openvax-v2) uses the external bundle; only the bounded junction windows are stored here. |

@@ -260,7 +260,7 @@ def predict_transcript_model_effect(
             from .effects.structural import overlapping_exons
             v_symbolic_intronic_ins = not overlapping_exons(v, transcript)
         return (
-            v_sv_type in ("BND", "CNV", "INV")
+            v_sv_type in ("BND", "CNV", "CPX", "INV")
             or v_assembled
             or v_nonlocal
             or v_junction
