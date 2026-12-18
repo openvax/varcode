@@ -22,6 +22,7 @@ from varcode import (
     TranscriptLike,
     Unresolved, Variant, VariantCollection, VCFPhaseResolver, Zygosity,
     bind_orf_reference, combine_cis_snvs,
+    compare_variant_sequences, SequenceComparison,
     effect_collection_from_json,
     effect_collection_to_json, effect_from_json,
     effect_serialization_classes, effect_to_json,
@@ -80,6 +81,10 @@ def check_candidate_traversal(effect: MutationEffect) -> None:
 
 
 def check_inputs(variant: Variant, other: object, path: Path) -> None:
+    match = compare_variant_sequences(variant, [variant], sequence_provider=lambda c, a, b: "T")
+    assert_type(match, SequenceComparison)
+    assert_type(match.left_sequence, str | None)
+    compare_variant_sequences(variant, other)  # ty: ignore[invalid-argument-type]
     assert_type(load_vcf(path), VariantCollection)
     sites = load_vcf(path).on_annotated_contigs()
     assert_type(sites, VariantCollection)

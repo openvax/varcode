@@ -1,5 +1,10 @@
 # Change Log
 
+## v15.3.0
+
+- Compare the DNA produced by two local alleles or phased groups with `compare_variant_sequences`. The result includes both sequences or a reason the comparison is unresolved.
+- Preserve the VCF IMPRECISE flag on structural alleles even when collection metadata is omitted (#903).
+
 ## v15.2.1
 
 - Read legacy pbsv 2.0.1 deletions using the full declared span in structural mode (#895). Place suffix-only insertions before the retained base (#900).

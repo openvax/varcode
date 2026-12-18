@@ -143,6 +143,10 @@ if _TYPE_CHECKING:
         make_fusion_outcome as make_fusion_outcome,
         make_rna_outcome as make_rna_outcome,
     )
+    from .sequence_equivalence import (
+        SequenceComparison as SequenceComparison,
+        compare_variant_sequences as compare_variant_sequences,
+    )
     from .structural_variant import (
         SV_TYPES as SV_TYPES,
         StructuralVariant as StructuralVariant,
@@ -248,6 +252,8 @@ _LAZY_EXPORTS: dict[str, tuple[str, str]] = {
     "annotate_transcript_with_context": (".transcript_model", "annotate_transcript_with_context"),
     "predict_transcript_model_effect": (".transcript_model", "predict_transcript_model_effect"),
     # structural variants & variants
+    "SequenceComparison": (".sequence_equivalence", "SequenceComparison"),
+    "compare_variant_sequences": (".sequence_equivalence", "compare_variant_sequences"),
     "SV_TYPES": (".structural_variant", "SV_TYPES"),
     "StructuralVariant": (".structural_variant", "StructuralVariant"),
     "parse_symbolic_alt": (".sv_allele_parser", "parse_symbolic_alt"),
@@ -328,6 +334,7 @@ _LAZY_SUBMODULES: frozenset[str] = frozenset({
     "provenance",
     "reference",
     "rna_evidence",
+    "sequence_equivalence",
     "structural_variant",
     "sv_allele_parser",
     "transcript_layout",
@@ -374,6 +381,8 @@ __all__ = [
     # Structural variants (openvax/varcode#252 / #264)
     "StructuralVariant",
     "SV_TYPES",
+    "SequenceComparison",
+    "compare_variant_sequences",
 
     # Phase resolvers (openvax/varcode#269)
     "MolecularPhaseResolver",
