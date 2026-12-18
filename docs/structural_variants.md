@@ -36,6 +36,16 @@ Varcode keeps the entire ALT if the length is missing, imprecise or inconsistent
 with padding, or if the caller declares a placeholder convention through
 `##source` or `SVMETHOD`. The raw ALT and `start == end == POS` are preserved.
 
+[pbsv 2.0.1](https://github.com/PacificBiosciences/pbsv/blob/v2.0.1/README.md#known-issues)
+can take the shared padding base from POS+1. In structural mode, a
+concrete single-base REF shared with ALT, `SVTYPE=INS`, `END=POS` and
+`SVLEN=len(ALT)-1` identify this representation in a pbsv 2.0.1 file.
+Varcode checks that REF at `info["ref_start"]` (POS+1) during sequence
+comparison and inserts `ALT[1:]` immediately after POS. Contradictory
+length or endpoint fields raise `ValueError`. The original alleles are
+preserved. With structural mode off, concrete insertions retain ordinary
+trimming and lack the caller-specific padding position.
+
 Some pbsv 2.0.1 deletions put the complete deleted sequence in REF and
 repeat its first base in ALT. When `END - POS == -SVLEN == len(REF)`,
 structural mode preserves those alleles and deletes positions POS+1 through

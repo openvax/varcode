@@ -94,6 +94,7 @@ def realize_haplotype(
     for low, high, variant in sorted(edits, key=lambda edit: edit[0]):
         offset, ref = variant.original_start, variant.original_ref
         if isinstance(variant, StructuralVariant):
+            offset = variant.info.get("ref_start", offset)
             # N is a placeholder. Sniffles 1 DEL can supply read bases in
             # REF opposite N, while pbsv 2.0.1 supplies the deleted interval.
             if ref == "N" or (variant.sv_type == "DEL" and variant.alt == "N"):
@@ -179,7 +180,7 @@ def compare_variant_sequences(
         return SequenceComparison("unresolved", str(exc))
     edits = paths[0] + paths[1]
     start = min(min(low, v.original_start) for low, _, v in edits)
-    end = max(high if isinstance(v, StructuralVariant)
+    end = max(max(high, v.info.get("ref_start", high)) if isinstance(v, StructuralVariant)
               else max(high, v.original_start + len(v.original_ref) - 1) for _, high, v in edits)
     if start < 1 or any(high < low for low, high, _ in edits):
         return SequenceComparison("unresolved", "Invalid linear reference interval")

@@ -1,5 +1,10 @@
 # Change Log
 
+## v15.3.1
+
+- In structural mode, read pbsv 2.0.1 insertions with validated length at POS and check the submitted padding base at POS+1 (#905).
+- Stop before starting pytest if the shared test lock cannot be acquired (#902).
+
 ## v15.3.0
 
 - Compare the DNA produced by two local alleles or phased groups with `compare_variant_sequences`. The result includes both sequences or a reason the comparison is unresolved.

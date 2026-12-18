@@ -456,18 +456,33 @@ def allele_writers(info: Mapping[str, Any] | None, vcf_sources: tuple[str, ...])
     return tuple(s.lower() for s in (*methods, *vcf_sources) if isinstance(s, str))
 
 
+def uses_shifted_pbsv_ref(info: Mapping[str, Any] | None, vcf_sources: tuple[str, ...]) -> bool:
+    """Recognize pbsv 2.0.1, preferring a record's method to merged file headers."""
+    writers = allele_writers(info, () if _extract_info(info, "SVMETHOD") else vcf_sources)
+    return any(re.match(r"pbsv\s+v?2\.0\.1(?:\s|$)", w) for w in writers)
+
+
 def resolved_sv_type(
         ref: str, alt: str, info: Mapping[str, Any] | None, vcf_sources: tuple[str, ...],
         start: int,
 ) -> str | None:
     """Recognize literal SV alleles without reinterpreting ordinary ambiguous bases."""
+    # pbsv 2.0.1 fetched padding one base ahead of the reported
+    # insertion junction. Require a consistent, length-resolved allele.
+    if (len(ref) == 1 and ref.upper() in {"A", "C", "G", "T"}
+            and len(alt) > 1 and alt[0].upper() == ref.upper()
+            and re.fullmatch("[ACGTNacgtn]+", alt)
+            and (_string_info(info, "SVTYPE") or "").upper() == "INS"
+            and uses_shifted_pbsv_ref(info, vcf_sources)):
+        if _end_info(info) != start or _int_info(info, "SVLEN") != len(alt) - 1:
+            raise ValueError("Legacy pbsv INS requires END=POS and SVLEN=len(ALT)-1")
+        return "INS"
     # pbsv 2.0.1 emitted the deleted bases at POS+1..END as REF,
     # repeating their first base as ALT. Ordinary padded deletions
     # instead have END-POS == len(REF)-1 (#895).
     if (len(ref) > 1 and len(alt) == 1 and alt.upper() == ref[0].upper()
             and (_string_info(info, "SVTYPE") or "").upper() == "DEL"
-            and any(re.match(r"pbsv\s+v?2\.0\.1(?:\s|$)", w)
-                    for w in allele_writers(info, vcf_sources))):
+            and uses_shifted_pbsv_ref(info, vcf_sources)):
         end, length = _end_info(info), _int_info(info, "SVLEN")
         if end == start + len(ref) or length == -len(ref):
             if end != start + len(ref) or length != -len(ref):
@@ -531,6 +546,10 @@ def parse_symbolic_alt(
     insertions, retain the complete ALT from placeholder writers. Otherwise
     remove a shared leading N from the assembly only when an exact SVLEN
     confirms VCF padding. The original allele is always retained.
+
+    For pbsv 2.0.1 literal insertions with concrete REF, END=POS and
+    SVLEN=len(ALT)-1, the padding base comes from POS+1. Keep the
+    insertion at POS and record the one-based REF position in info.
 
     Legacy Sniffles and SURVIVOR deletions with ALT=N require an explicit
     END. Compound calls retain both labels as CPX with no inferred junction.
@@ -608,11 +627,15 @@ def parse_symbolic_alt(
         # the resolved sequence flows through StructuralVariant's
         # ``alt_assembly`` slot, where the SV annotator already prefers
         # it over inferring from breakpoint coordinates alone.
+        sv_info: dict[str, Any] = dict(precision)
         alt_assembly = None
         if resolved == "INS":
             end = int(start)
             alt_assembly = alt.upper()
-            if (len(alt) > 1 and alt_assembly.startswith("N")
+            if ref.upper() != "N":
+                sv_info["ref_start"] = int(start) + 1
+                alt_assembly = alt_assembly[1:]
+            elif (len(alt) > 1 and alt_assembly.startswith("N")
                     and not _extract_info(info, "IMPRECISE")
                     and not any(writer.startswith(("severus", "sniffles", "survivor"))
                                 for writer in allele_writers(info, vcf_sources))
@@ -623,7 +646,6 @@ def parse_symbolic_alt(
                 _string_info(info, "INSSEQ")
                 or _string_info(info, "SVINSSEQ"))
 
-        sv_info: dict[str, Any] = dict(precision)
         if top == "CPX":
             if svtype_from_info:
                 sv_info["svtype"] = svtype_from_info
