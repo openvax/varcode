@@ -596,3 +596,15 @@ def test_intergenic_and_gene_indexed_transcript_lookup(monkeypatch):
     sentinel = [via_locus[0]]
     monkeypatch.setattr(genome, "transcripts_at_locus", lambda *args: sentinel)
     assert transcripts_for_gene_ids_at_locus(genome, "7", braf_pos, braf_pos, gids) == sentinel
+
+
+def test_exon_context_at_a_continuous_origin_join(circle):
+    cut, = Variant("C", LENGTH, "", "T", genome=circle.genome).exon_contexts()
+    assert cut.is_exonic and not cut.is_splice_boundary
+    assert cut.overlapping_exons == tuple(cut.transcript.exons[1:])
+    assert cut.flanking_exons == (cut.transcript.exons[0],)
+    span, = StructuralVariant("C", LENGTH - 1, "DEL", LENGTH + 2,
+                              genome=circle.genome).exon_contexts()
+    pieces = ((LENGTH - 1, LENGTH), (1, 2))
+    assert span.exonic_intervals == (pieces if circle.strand == "+" else pieces[::-1])
+    assert not span.is_intronic

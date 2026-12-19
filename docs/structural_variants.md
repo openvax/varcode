@@ -70,6 +70,65 @@ from the annotation. To exclude those records before annotation, call
 `variants.on_annotated_contigs()` or pass `--skip-unannotated-contigs`.
 A missing mate alone leaves the primary breakend available for annotation.
 
+## Locate a variant on a transcript
+
+Call [`exon_contexts()`](api_variants.md#varcode.Variant.exon_contexts) on a
+small variant or an SV. Each [`ExonContext`](api_variants.md#varcode.ExonContext)
+describes one reference transcript at one locus. For example, these are
+the reported bounds of HCC1395 call 7619 in VPS13B on GRCh38.
+
+```python
+from varcode import StructuralVariant, Variant
+
+call = StructuralVariant("8", 99034445, "CPX", end=99034464, genome=81)
+context = next(c for c in call.exon_contexts()
+               if c.transcript.id == "ENST00000357162")
+assert context.locus_kind == "reported_span"
+assert context.is_intronic and not context.is_exonic
+assert context.distance_to_nearest_exon == 3959
+assert [(e.start, e.end) for e in context.flanking_exons] == [
+    (99013760, 99013935), (99038423, 99038566)]
+```
+
+Exons 2 and 3 are useful starting points for a downstream assembly tool
+even if neither reported endpoint appears in the expressed sequence.
+The interval localizes the call. It does not establish a deletion, a new
+junction or which isoform is expressed.
+
+A deletion can touch both an intron and an exon. The first base in this
+padded allele is retained.
+
+```python
+deletion = Variant("8", 99038420, "AAGGA", "A", genome=81)
+context = next(c for c in deletion.exon_contexts()
+               if c.transcript.id == "ENST00000357162")
+assert context.is_mixed
+assert context.intronic_intervals == ((99038421, 99038422),)
+assert context.exonic_intervals == ((99038423, 99038424),)
+```
+
+- Each interval is one-based and inclusive, with the lower coordinate
+  first. Intervals and exon objects follow transcript order on either
+  strand. A span includes every intervening exon and intron, even when
+  both endpoints lie in introns. External sequence is excluded.
+- `upstream_exon` and `downstream_exon` are the nearest exons outside
+  the span. Each can be `None`. `overlapping_exons` contains the exons
+  that intersect the span.
+- An insertion is the cut after the anchor. It consumes no reference
+  bases, so both interval tuples are empty. Check `is_exonic`,
+  `is_intronic` or `is_splice_boundary` for its location.
+- A paired breakend or symbolic translocation describes two separate
+  anchor positions. A VCF half-record describes its local anchor.
+- The method returns an empty tuple for a null allele or no overlapping
+  transcripts. An unannotated primary contig raises `InvalidContigError`.
+
+The query preserves the allele's placement after shared bases are trimmed.
+In repeats, equivalent indels can sit on different sides of an exon edge.
+For consistent placement across callsets, run
+[`left_align_indels`](transforms.md#left_align_indels) with the same
+genomic FASTA first. Left alignment chooses a coordinate convention.
+It cannot determine a unique breakpoint in a repeat.
+
 ## Compare the DNA
 
 Use [`compare_variant_sequences`](api_variants.md#dna-sequence-equivalence)
