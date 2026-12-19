@@ -235,6 +235,11 @@ it does not establish that the queried region is absent.
 
 ::: varcode.Variant
 
+::: varcode.ExonContext
+
+See [locating a variant on a transcript](structural_variants.md#locate-a-variant-on-a-transcript)
+for examples with small variants, mixed spans and unresolved rearrangements.
+
 ::: varcode.VariantCollection
 
 ::: varcode.SpanningDeletionRecord

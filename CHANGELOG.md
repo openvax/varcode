@@ -1,5 +1,9 @@
 # Change Log
 
+## v15.4.0
+
+- Add `Variant.exon_contexts()` for small and structural variants. Each transcript reports the overlapping and flanking exons, the exonic and intronic parts of the span, and the distance to the nearest exon. Insertions use the cut between bases. Complex calls retain their reported span without inferring a rearrangement.
+
 ## v15.3.1
 
 - In structural mode, read pbsv 2.0.1 insertions with validated length at POS and check the submitted padding base at POS+1 (#905).

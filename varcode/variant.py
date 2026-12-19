@@ -21,6 +21,7 @@ from serializable import Serializable
 if TYPE_CHECKING:
     from .annotators import EffectAnnotator
     from .effects import EffectCollection, MutationEffect
+    from .exon_context import ExonContext
     from .protocols import GeneLike, TranscriptLike
 
 from . import circular_origin
@@ -473,6 +474,36 @@ class Variant(Serializable):
             self._transcripts = circular_origin.transcripts_at_locus(
                 self.genome, self.contig, self.start, self.end)
         return self._transcripts
+
+    def exon_contexts(self) -> tuple[ExonContext, ...]:
+        """Locate this allele relative to each overlapping transcript's exons.
+
+        Returns
+        -------
+        tuple of ExonContext
+            One result per transcript and locus, including noncoding transcripts.
+            Empty for a null allele or when no transcript overlaps. A cut must
+            lie inside the transcript, with a reference base on each side.
+
+        Raises
+        ------
+        InvalidContigError
+            If the primary contig is absent from the annotation.
+        ValueError
+            If an overlapping transcript has no exon annotation.
+
+        Notes
+        -----
+        Uses normalized reference bases or the cut after an insertion anchor.
+        Structural spans exclude VCF padding. Complex calls use their reported
+        bounds only. A complete breakend event queries both endpoints separately,
+        a VCF half-record only its own, as for ``transcripts``. Unannotated mate
+        contigs give no additional results. Confidence intervals are not added
+        to the span. No sequence, splice product or expression is inferred.
+        """
+        from .exon_context import exon_contexts
+
+        return exon_contexts(self)
 
     @property
     def coding_transcripts(self) -> list[TranscriptLike]:

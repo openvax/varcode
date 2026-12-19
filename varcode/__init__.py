@@ -143,6 +143,7 @@ if _TYPE_CHECKING:
         make_fusion_outcome as make_fusion_outcome,
         make_rna_outcome as make_rna_outcome,
     )
+    from .exon_context import ExonContext as ExonContext
     from .sequence_equivalence import (
         SequenceComparison as SequenceComparison,
         compare_variant_sequences as compare_variant_sequences,
@@ -252,6 +253,7 @@ _LAZY_EXPORTS: dict[str, tuple[str, str]] = {
     "annotate_transcript_with_context": (".transcript_model", "annotate_transcript_with_context"),
     "predict_transcript_model_effect": (".transcript_model", "predict_transcript_model_effect"),
     # structural variants & variants
+    "ExonContext": (".exon_context", "ExonContext"),
     "SequenceComparison": (".sequence_equivalence", "SequenceComparison"),
     "compare_variant_sequences": (".sequence_equivalence", "compare_variant_sequences"),
     "SV_TYPES": (".structural_variant", "SV_TYPES"),
@@ -317,6 +319,7 @@ _LAZY_SUBMODULES: frozenset[str] = frozenset({
     "effect_traversal",
     "effects",
     "errors",
+    "exon_context",
     "extra_orfs",
     "genome",
     "genome_sequence",
@@ -357,6 +360,7 @@ __all__ = [
 
     # basic classes
     "Variant",
+    "ExonContext",
     "EffectCollection",
     "GeneLike",
     "SpanningDeletionRecord",

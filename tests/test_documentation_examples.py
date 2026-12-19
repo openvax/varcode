@@ -73,6 +73,10 @@ def test_documentation_first_steps(path, count, input_directory):
                    for effect in namespace["effects"])
 
 
+def test_documentation_exon_contexts():
+    _run(_blocks("docs/structural_variants.md", "## Locate a variant on a transcript")[:2])
+
+
 def test_documentation_compare_dna():
     _run(_blocks("docs/structural_variants.md", "## Compare the DNA")[:2])
 
