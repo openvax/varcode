@@ -27,6 +27,7 @@ from .context import (
     mechanism_label,
     safe_short_label,
     short_variant,
+    unresolved_reason,
     variant_label,
 )
 from .models import (
@@ -144,7 +145,7 @@ def _classify_candidate_evidence(
         )
 
     if isinstance(effect, Unresolved):
-        reason = getattr(effect, "reason", None)
+        reason = unresolved_reason(effect)
         if reason:
             notes.append(str(reason))
         return EvidenceSummary(

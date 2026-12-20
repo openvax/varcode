@@ -1,5 +1,9 @@
 # Change Log
 
+## v15.5.2
+
+- Use “complex variant” in summaries and diagnostics. Preserve the original alleles and machine-readable variant type.
+
 ## v15.5.1
 
 - Clarify allele structure, breakpoint locations, adjacencies and transcript context in the structural variant guide. DNA comparison and coding annotation now report the same reason when a complex call leaves allele structure unresolved.
@@ -40,7 +44,7 @@
 ## v15.2.0
 
 - Load sequence-resolved Sniffles 1 and SURVIVOR deletions with ALT=N using their declared END (#892).
-- Preserve complex SVs such as `<DEL/INV>` and `<INVDUP>` as `CPX`. Keep the original alleles, caller labels and endpoints. Coding consequences remain unresolved when the rearrangement is ambiguous.
+- Recognize calls such as `<DEL/INV>` and `<INVDUP>` as complex variants. Keep the original alleles, caller labels and endpoints. Coding consequences remain unresolved when the rearrangement is ambiguous.
 
 ## v15.1.1
 

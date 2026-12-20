@@ -111,6 +111,8 @@ def render_oneline(s: EffectSummary) -> str:
         return "%s · %s%s [%s]" % (prefix, desc, prot, ev_tag)
 
     if s.status == "unresolved":
+        if getattr(top.effect, "mechanism", None) == "complex_structural_variant":
+            return "%s · %s [%s]" % (prefix, top.protein.unavailable_reason or top.label, ev_tag)
         ref_part = "ref %s; " % s.reference.short_description if s.reference is not None else ""
         return "%s · %s%s [%s]" % (prefix, ref_part, s.feature_context.label, ev_tag)
 

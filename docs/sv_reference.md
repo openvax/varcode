@@ -23,7 +23,7 @@ This applies to DEL, DUP, INV and CNV (including CN0/CN3). This parser requires
 a nonempty span with `END > POS`.
 
 Legacy Sniffles sequence-resolved deletions use the same interval.
-For complex (`CPX`) records, POS and END report the two local endpoints
+For complex variants, POS and END report the two local endpoints
 and may coincide. `breakpoints` lists distinct endpoints. The arrangement
 of the intervening sequence is unknown, so `junctions` is empty and
 `length` is `None`. A missing END, END before POS, or CHR2 on a different

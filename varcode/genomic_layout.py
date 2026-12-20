@@ -623,8 +623,8 @@ class GenomicLayout:
         if kind == "CNV":
             raise UnsupportedLayoutEdit("CNV direction is unresolved")
         if kind == "CPX":
-            from .structural_variant import CPX_UNRESOLVED_REASON
-            raise UnsupportedLayoutEdit(CPX_UNRESOLVED_REASON)
+            from .structural_variant import COMPLEX_VARIANT_REASON
+            raise UnsupportedLayoutEdit(COMPLEX_VARIANT_REASON)
         if kind == "INS" and not variant.alt_assembly:
             raise SequenceUnavailable(
                 "INS requires alt_assembly to realize sequence")

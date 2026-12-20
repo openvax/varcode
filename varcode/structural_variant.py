@@ -76,7 +76,7 @@ SV_TYPES = frozenset({
 })
 
 
-CPX_UNRESOLVED_REASON = "The CPX record leaves allele structure unresolved"
+COMPLEX_VARIANT_REASON = "Allele structure unknown"
 
 
 class Breakend(NamedTuple):
@@ -464,9 +464,10 @@ class StructuralVariant(Variant):
         its mate), and one for a deletion or tandem duplication. A
         symbolic inversion has two, since it joins both of its ends; an
         inversion built from one breakend pair has only the junction
-        that pair observed. Insertions, CNVs, single breakends and CPX
-        calls return an empty tuple. For CPX, the reported breakpoint
-        locations alone cannot establish which ends are adjacent.
+        that pair observed. Insertions, copy number variants, single
+        breakends and complex variants return an empty tuple. For a
+        complex variant, the reported breakpoint locations alone cannot
+        establish which ends are adjacent.
 
         Positions follow the VCF symbolic-allele convention that
         ``start`` is the base before the event, so a deletion joins
@@ -576,7 +577,7 @@ class StructuralVariant(Variant):
     def breakpoints(self) -> Tuple[Tuple[str, int], ...]:
         """Distinct breakpoint locations as 1-based ``(contig, position)`` pairs.
 
-        CPX reports the supplied endpoints without assuming an adjacency.
+        Complex variants report the supplied endpoints without assuming an adjacency.
         Other variants without junctions report their start. For breakend
         orientations and pairings, inspect ``junctions``.
         """
@@ -701,6 +702,8 @@ class StructuralVariant(Variant):
 
     @property
     def short_description(self) -> str:
+        if self.sv_type == "CPX":
+            return f"Complex variant at {self.contig}:{self.start}-{self.end}"
         if self.sv_type == "BND":
             if self.mate_contig is None:
                 # Single breakend, or a symbolic BND with no mate.
@@ -711,15 +714,19 @@ class StructuralVariant(Variant):
             self.sv_type, self.contig, self.start, self.end)
 
     def __str__(self) -> str:
+        if self.sv_type == "CPX":
+            # Keep distinct assemblies and original alternate alleles identifiable.
+            alt = "" if self._sv_alt == "<CPX>" else f", ALT={self._sv_alt}"
+            return f"{self.short_description} ({self.reference_name}{alt})"
+        return self.__repr__()
+
+    def __repr__(self) -> str:
         return (
             "StructuralVariant(contig=%r, start=%d, end=%d, "
             "sv_type=%r, alt=%r, reference_name=%r)"
         ) % (
             self.contig, self.start, self.end,
             self.sv_type, self._sv_alt, self.reference_name)
-
-    def __repr__(self) -> str:
-        return str(self)
 
     def _sv_identity(self):
         """What the record said, beyond the base variant's locus. The
