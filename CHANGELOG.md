@@ -1,5 +1,9 @@
 # Change Log
 
+## v15.6.1
+
+- Preserve per-file genotypes and read depths when a sample appears in multiple VCFs. The phase resolver keeps each file's chromosome slots and raises `GenotypeConflictError` for incompatible alleles or contradictory joint phase evidence (#915).
+
 ## v15.6.0
 
 - Compare predicted transcript products against supplied normal isoforms and patient haplotypes with `compare_transcript_products`. Group exact cDNA or protein sequences while retaining each hypothesis. Report changed bases, joins, translated codons, frame shifts and junction-spanning peptides (#259).

@@ -80,6 +80,7 @@ if _TYPE_CHECKING:
         HypothesisLimitError as HypothesisLimitError,
         InvalidContigError as InvalidContigError,
         ReferenceMismatchError as ReferenceMismatchError,
+        GenotypeConflictError as GenotypeConflictError,
         SampleNotFoundError as SampleNotFoundError,
     )
     from .genome import Genome as Genome
@@ -191,6 +192,7 @@ _LAZY_EXPORTS: dict[str, tuple[str, str]] = {
     "InvalidContigError": (".errors", "InvalidContigError"),
     "HypothesisLimitError": (".errors", "HypothesisLimitError"),
     "ReferenceMismatchError": (".errors", "ReferenceMismatchError"),
+    "GenotypeConflictError": (".errors", "GenotypeConflictError"),
     "SampleNotFoundError": (".errors", "SampleNotFoundError"),
     # genome / contigs / reference DNA
     "Genome": (".genome", "Genome"),
@@ -454,6 +456,7 @@ __all__ = [
     # exceptions
     "InvalidContigError",
     "ReferenceMismatchError",
+    "GenotypeConflictError",
     "SampleNotFoundError",
     "GenomeBuildMismatchError",
     "HypothesisLimitError",

@@ -31,6 +31,14 @@ containing both alleles and query it with variants from the separate files.
 A fully called homozygous ALT shares a copy with any called ALT on the same
 chromosome regardless of phase set.
 
+If one file calls A and B together and a second file repeats A, differing
+read depths do not erase the joint evidence. Each file has its own copy
+order. Reversing both slots in a second jointly phased file preserves
+relative phase. If one file puts A and B together and another separates
+them in a shared block, the resolver raises `GenotypeConflictError`.
+[Per-source genotype calls](genotype.md#one-sample-in-several-files)
+keep the measurements and phase labels available for inspection.
+
 Individual effects remain alongside joint results. The built-in `dna` annotator
 returns a classified joint effect with phase/splice candidates, composing
 supplied germline and local structural edits through the same transcript path.

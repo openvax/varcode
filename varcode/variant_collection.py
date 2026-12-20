@@ -40,7 +40,7 @@ from .errors import InvalidContigError, SampleNotFoundError
 from .reference_metadata import (
     REFERENCE_COLUMNS, reference_metadata, common_reference_metadata, csv_genomes,
 )
-from .genotype import Genotype, Zygosity
+from .genotype import Genotype, Zygosity, consensus_call
 from .variant import Variant, variant_ascending_position_sort_key
 from .version import __version__ as _varcode_version
 
@@ -1189,49 +1189,46 @@ class VariantCollection(Collection[Variant]):
                 return variant_map[variant]
         return None
 
-    def _metadata_for_sample(self, variant, sample: str):
-        """Find the source metadata dict for ``(variant, sample)`` across all sources (#846).
+    def genotype_calls(self, variant: Variant, sample: str) -> dict[str, tuple[Genotype, int]]:
+        """Return each VCF's sample call and the allele index it uses for this ALT.
 
-        Returns ``None`` if ``variant`` has no ``sample_info`` in any source,
-        or raises :class:`SampleNotFoundError` if ``variant`` has sample data
-        but none of its sources contain ``sample``.
+        Parameters
+        ----------
+        variant : Variant
+            Allele to inspect. Use the retained instance for repeated rows in one file.
+        sample : str
+            Sample name in the source VCFs.
+
+        Returns
+        -------
+        dict
+            Source to (unmodified genotype, one-based ALT index). Includes
+            discordant calls. Empty when no source has sample metadata.
+
+        Raises
+        ------
+        SampleNotFoundError
+            If sample data exists but the requested sample is absent.
         """
-        matching = []
-        available_samples: set[str] = set()
-        saw_sample_info = False
-        for variant_map in self.source_to_metadata_dict.values():
-            if variant not in variant_map:
+        calls = {}
+        available: set[str] = set()
+        saw_samples = False
+        for source, records in self.source_to_metadata_dict.items():
+            meta = records.get(variant)
+            if not meta or meta.get("sample_info") is None:
                 continue
-            meta = variant_map[variant]
-            if not meta:
-                continue
-            sample_info = meta.get("sample_info")
-            if sample_info is None:
-                continue
-            saw_sample_info = True
-            available_samples.update(sample_info.keys())
-            if sample in sample_info:
-                matching.append(meta)
-        if not saw_sample_info:
-            return None
-        if not matching:
+            saw_samples = True
+            info = meta["sample_info"]
+            if sample in info:
+                calls[source] = (Genotype.from_sample_info(info[sample]),
+                                 1 + (meta.get("alt_allele_index") or 0))
+            elif not calls:
+                available.update(info)
+        if saw_samples and not calls:
             raise SampleNotFoundError(
                 "Sample %r not found in %s. Available samples: %s" % (
-                    sample, variant, sorted(available_samples)))
-        if len(matching) > 1:
-            first_key = (
-                matching[0]["sample_info"][sample],
-                matching[0].get("alt_allele_index"),
-            )
-            if any(
-                (m["sample_info"][sample], m.get("alt_allele_index")) != first_key
-                for m in matching[1:]
-            ):
-                raise ValueError(
-                    "Conflicting genotypes for sample %r at %s across multiple sources"
-                    % (sample, variant)
-                )
-        return matching[0]
+                    sample, variant, sorted(available)))
+        return calls
 
     @property
     def samples(self) -> list[str]:
@@ -1256,30 +1253,31 @@ class VariantCollection(Collection[Variant]):
         return len(self.samples) > 0
 
     def genotype(self, variant: Variant, sample: str) -> Genotype | None:
-        """Return the ``Genotype`` for ``sample`` at ``variant``.
+        """Return the sample genotype shared by the sources covering the allele.
 
         Parameters
         ----------
         variant : Variant
+            Allele to inspect.
         sample : str
+            Sample name in the source VCFs.
 
         Returns
         -------
         Genotype or None
-            ``None`` if the variant has no sample_info metadata at all
-            (e.g. it was constructed directly rather than loaded from
-            a multi-sample VCF).
+            None for absent sample metadata. Measurements that differ across
+            files are None. Different copy orders or phase sets yield an
+            unphased summary. Use genotype_calls for each source's evidence.
 
         Raises
         ------
         SampleNotFoundError
-            If the variant's metadata exists but doesn't include the
-            requested sample. Subclass of ``KeyError``.
+            The requested sample is absent from the available sample data.
+        GenotypeConflictError
+            The called alleles, ploidy or ALT index disagree across sources.
         """
-        meta = self._metadata_for_sample(variant, sample)
-        if meta is None:
-            return None
-        return Genotype.from_sample_info(meta["sample_info"][sample])
+        call = consensus_call(self.genotype_calls(variant, sample), variant, sample)
+        return None if call is None else call[0]
 
     def _alt_index_for(self, variant, sample: str | None = None) -> int:
         """VCF GT-encoded index (1-based) of the variant's alt on the
@@ -1289,11 +1287,10 @@ class VariantCollection(Collection[Variant]):
         source record carrying ``sample`` so multi-VCF unions interpret the
         sample's GT against its own VCF row (#846).
         """
-        meta = (
-            self._metadata_for_sample(variant, sample)
-            if sample is not None
-            else self._metadata_for(variant)
-        )
+        if sample is not None:
+            call = consensus_call(self.genotype_calls(variant, sample), variant, sample)
+            return 1 if call is None else call[1]
+        meta = self._metadata_for(variant)
         if meta is None:
             return 1
         idx = meta.get("alt_allele_index")
@@ -1307,13 +1304,8 @@ class VariantCollection(Collection[Variant]):
         Multi-allelic aware: at a site split into multiple Variants,
         each asks "does this sample carry *this* alt?".
         """
-        meta = self._metadata_for_sample(variant, sample)
-        if meta is None:
-            return Zygosity.MISSING
-        gt = Genotype.from_sample_info(meta["sample_info"][sample])
-        idx = meta.get("alt_allele_index")
-        alt_index = 1 if idx is None else idx + 1
-        return gt.zygosity_for_alt(alt_index)
+        call = consensus_call(self.genotype_calls(variant, sample), variant, sample)
+        return Zygosity.MISSING if call is None else call[0].zygosity_for_alt(call[1])
 
     def for_sample(self, sample: str) -> Self:
         """Return a VariantCollection restricted to variants where
@@ -1327,13 +1319,8 @@ class VariantCollection(Collection[Variant]):
                     sample, self.samples))
 
         def _carries(variant: Variant) -> bool:
-            meta = self._metadata_for_sample(variant, sample)
-            if meta is None:
-                return False
-            gt = Genotype.from_sample_info(meta["sample_info"][sample])
-            idx = meta.get("alt_allele_index")
-            alt_index = 1 if idx is None else idx + 1
-            return gt.carries_alt(alt_index)
+            call = consensus_call(self.genotype_calls(variant, sample), variant, sample)
+            return call is not None and call[0].carries_alt(call[1])
 
         return self.filter(_carries)
 

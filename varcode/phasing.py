@@ -27,7 +27,11 @@ test stubs).
 """
 
 import logging
+from itertools import combinations
 from typing import Any, Optional, Protocol, Sequence, runtime_checkable
+
+from .errors import GenotypeConflictError, SampleNotFoundError
+from .genotype import Genotype, consensus_call
 
 logger = logging.getLogger(__name__)
 
@@ -38,7 +42,8 @@ def query_in_cis(phase_resolver, v1, v2, transcript=None) -> Optional[bool]:
     Returns ``True`` (cis), ``False`` (trans) or ``None`` (unknown). NumPy
     booleans count as booleans. No resolver, a non-boolean answer, or a
     resolver error gives ``None``; errors are logged as warnings so a
-    broken resolver is visible without failing annotation. ``transcript``
+    broken resolver is visible without failing annotation. Conflicting VCF
+    calls raise GenotypeConflictError. ``transcript``
     is passed only when given, so two-argument resolvers keep working.
     """
     in_cis = getattr(phase_resolver, "in_cis", None)
@@ -47,6 +52,8 @@ def query_in_cis(phase_resolver, v1, v2, transcript=None) -> Optional[bool]:
     try:
         answer = (in_cis(v1, v2) if transcript is None
                   else in_cis(v1, v2, transcript=transcript))
+    except GenotypeConflictError:
+        raise
     except Exception as error:
         logger.warning(
             "Phase resolver %s failed for %s and %s: %s",
@@ -67,7 +74,7 @@ def query_cis_groups(
     Returns a tuple of variant tuples (each with length ``>= min_group_size``)
     when ``phase_resolver`` exposes ``cis_groups(...)``, or ``None`` when the
     resolver only supports pairwise ``in_cis`` queries or raises an error
-    (logged as a warning).
+    (logged as a warning). Conflicting VCF calls raise GenotypeConflictError.
     """
     cis_groups_fn = getattr(phase_resolver, "cis_groups", None)
     if cis_groups_fn is None:
@@ -81,6 +88,8 @@ def query_cis_groups(
                 groups = cis_groups_fn(variants, transcript=transcript)
         else:
             groups = cis_groups_fn(variants, transcript=transcript)
+    except GenotypeConflictError:
+        raise
     except Exception as error:
         logger.warning(
             "Phase resolver %s cis_groups failed: %s",
@@ -331,6 +340,26 @@ class ReadPhaseResolver(MolecularPhaseResolver):
     phase_source = "read_phasing"
 
 
+CopySlots = tuple[tuple[int, ...], tuple[int, ...]]
+
+
+def copy_slots(gt: Genotype, alt_index: int) -> CopySlots:
+    """Return the ALT and uncalled chromosome slots of one VCF observation."""
+    return (tuple(i for i, allele in enumerate(gt.alleles) if allele == alt_index),
+            tuple(i for i, allele in enumerate(gt.alleles) if allele is None))
+
+
+def shared_copy(left: CopySlots, right: CopySlots) -> bool | None:
+    """Compare two phased ALT carriers in one source, block and ploidy."""
+    a, missing_a = left
+    b, missing_b = right
+    if not set(a).isdisjoint(b):
+        return True
+    if not set(a).isdisjoint(missing_b) or not set(b).isdisjoint(missing_a):
+        return None
+    return False
+
+
 class VCFPhaseResolver:
     """Phase resolver backed by VCF ``GT`` + ``PS`` FORMAT fields.
 
@@ -380,108 +409,47 @@ class VCFPhaseResolver:
         self._collection = variant_collection
         self._sample = sample
 
-    def _genotype(self, variant):
+    def sample_calls(self, variant):
+        """Return this sample's source calls after checking allele concordance."""
         try:
-            return self._collection.genotype(variant, self._sample)
-        except Exception:
-            return None
-
-    def _alt_index(self, variant) -> Optional[int]:
-        try:
-            return self._collection._alt_index_for(variant, sample=self._sample)
-        except Exception:
-            return None
-
-    def _phase_sources(self, variant):
-        """VCFs containing this sample's call, after genotype conflict checks."""
-        return {
-            source for source, records in self._collection.source_to_metadata_dict.items()
-            if self._sample in ((records.get(variant) or {}).get("sample_info") or {})
-        }
-
-    def _haplotype_slots(self, genotype, variant) -> tuple[int, ...]:
-        """All indices into ``genotype.alleles`` carrying this variant's alt (#844).
-
-        For a multi-allelic VCF row split into multiple Variants,
-        each Variant has its own ``alt_allele_index``; this function
-        honors that so ``GT=1|2`` maps alt 1 to ``(0,)`` and alt 2 to
-        ``(1,)``, and triploid ``GT=1|1|0`` maps alt 1 to ``(0, 1)``.
-        """
-        if genotype is None:
-            return ()
-        alt_idx = self._alt_index(variant)
-        if alt_idx is None:
-            return ()
-        return tuple(
-            i for i, allele in enumerate(genotype.alleles)
-            if allele == alt_idx
-        )
-
-    @staticmethod
-    def _is_homozygous_alt(genotype, alt_idx: int) -> bool:
-        """True when every copy in ``genotype.alleles`` is called and equals ``alt_idx``.
-
-        Partially called genotypes such as ``./1`` return ``False`` because the
-        uncalled copy could be reference (#843).
-        """
-        if genotype is None or not genotype.alleles:
-            return False
-        return all(a == alt_idx for a in genotype.alleles)
+            calls = self._collection.genotype_calls(variant, self._sample)
+        except SampleNotFoundError:
+            return {}
+        if len(calls) > 1:
+            consensus_call(calls, variant, self._sample)
+        return calls
 
     def in_cis(self, v1, v2, transcript=None) -> Optional[bool]:
-        """Return ``True`` if ``v1`` and ``v2`` share a haplotype copy on the same
-        chromosome, ``False`` if they are on disjoint phased haplotype slots in
-        the same phase set, or ``None`` when the phase relationship cannot be
-        determined (different chromosomes, unphased GT, different phase sets,
-        or missing/uncalled alleles).
+        """Compare haplotype slots only within a shared source and phase block.
 
-        Per VCF 4.3 §1.6.2, phased genotypes on the same chromosome that omit
-        ``PS`` share an implicit chromosome-wide phase set within a single VCF (#845).
+        Fully called homozygous ALT shares a copy with every carrier on
+        the same contig. Otherwise require a joint phased observation.
+        Return None without evidence. Contradictory allele calls or
+        joint phase observations raise GenotypeConflictError.
         """
-        # Phase sets and homozygous shortcuts never span different chromosomes (#842).
         if v1.contig != v2.contig:
             return None
-        g1 = self._genotype(v1)
-        g2 = self._genotype(v2)
-        if g1 is None or g2 is None:
+        left, right = self.sample_calls(v1), self.sample_calls(v2)
+        if not left or not right:
             return None
-        alt1 = self._collection._alt_index_for(v1, sample=self._sample)
-        alt2 = self._collection._alt_index_for(v2, sample=self._sample)
-        # Fully called homozygous-alt on either side guarantees cis with any
-        # called ALT carrier on the same chromosome; never converts missing or
-        # uncalled partner genotypes into definitive trans (#843, #848).
-        hom1 = self._is_homozygous_alt(g1, alt1)
-        hom2 = self._is_homozygous_alt(g2, alt2)
-        if hom1 and hom2:
+        a, alt_a = next(iter(left.values()))
+        b, alt_b = next(iter(right.values()))
+        if not a.carries_alt(alt_a) or not b.carries_alt(alt_b):
+            return None
+        if a.copies_of_alt(alt_a) == a.ploidy or b.copies_of_alt(alt_b) == b.ploidy:
             return True
-        if hom1:
-            return True if g2.carries_alt(alt2) else None
-        if hom2:
-            return True if g1.carries_alt(alt1) else None
-        # Otherwise both must be phased and share a phase set (explicit PS or
-        # the implicit chromosome-wide phase set when both omit PS, #845).
-        if not g1.phased or not g2.phased:
-            return None
-        if g1.phase_set != g2.phase_set:
-            return None
-        if self._phase_sources(v1).isdisjoint(self._phase_sources(v2)):
-            return None
-        if len(g1.alleles) != len(g2.alleles):
-            return None
-        slots1 = self._haplotype_slots(g1, v1)
-        slots2 = self._haplotype_slots(g2, v2)
-        if not slots1 or not slots2:
-            return None
-        # Polyploid-aware: cis if any haplotype slot carries both alts (#844).
-        if set(slots1) & set(slots2):
-            return True
-        # Disjoint called ALT slots prove trans only when neither partner has
-        # an uncalled allele at the other's ALT slots.
-        if any(g2.alleles[i] is None for i in slots1):
-            return None
-        if any(g1.alleles[i] is None for i in slots2):
-            return None
-        return False
+        answers = set()
+        for source in left.keys() & right.keys():
+            a, alt_a = left[source]
+            b, alt_b = right[source]
+            if (a.phased and b.phased and a.phase_set == b.phase_set and a.ploidy == b.ploidy):
+                answer = shared_copy(copy_slots(a, alt_a), copy_slots(b, alt_b))
+                if answer is not None:
+                    answers.add(answer)
+        if len(answers) > 1:
+            raise GenotypeConflictError(
+                f"Conflicting relative phase for sample {self._sample!r} at {v1} and {v2}")
+        return next(iter(answers), None)
 
     def cis_groups(
         self,
@@ -513,6 +481,11 @@ class VCFPhaseResolver:
             Pass ``1`` to retain singleton chromosome copies (used when
             resolving somatic-bearing copies against germline backgrounds).
 
+        Raises
+        ------
+        GenotypeConflictError
+            Source calls or jointly observed relative phases disagree.
+
         Returns
         -------
         tuple[tuple[Variant, ...], ...]
@@ -521,27 +494,42 @@ class VCFPhaseResolver:
             chromosome copy carries at least ``min_group_size`` input variants.
         """
         by_contig: dict[Any, dict[str, Any]] = {}
+        # Index only overlapping blocks. Checking distinct slot patterns keeps
+        # this linear in sites for fixed ploidy and number of source files.
+        overlaps = {}
         for idx, variant in enumerate(variants):
-            gt = self._genotype(variant)
-            if gt is None:
+            calls = self.sample_calls(variant)
+            if not calls:
                 continue
-            alt_idx = self._alt_index(variant)
-            if alt_idx is None:
+            gt, alt_idx = next(iter(calls.values()))
+            if not gt.carries_alt(alt_idx):
                 continue
             bucket = by_contig.setdefault(
-                variant.contig,
-                {"hom": [], "blocks": {}, "unphased": []},
-            )
-            if self._is_homozygous_alt(gt, alt_idx):
+                variant.contig, {"hom": [], "blocks": {}, "unphased": []})
+            if gt.copies_of_alt(alt_idx) == gt.ploidy:
                 bucket["hom"].append(idx)
-            elif gt.phased:
-                slots = self._haplotype_slots(gt, variant)
-                if slots:
-                    for source in self._phase_sources(variant):
-                        block_key = (source, gt.phase_set, len(gt.alleles))
-                        bucket["blocks"].setdefault(block_key, []).append((idx, gt, slots))
-            elif gt.carries_alt(alt_idx):
+                continue
+
+            phased = []
+            for source, (gt, alt_idx) in calls.items():
+                if not gt.phased:
+                    continue
+                block = (source, gt.phase_set, gt.ploidy)
+                slots = copy_slots(gt, alt_idx)
+                bucket["blocks"].setdefault(block, []).append((idx, gt, slots[0]))
+                phased.append((block, slots))
+            if not phased:
                 bucket["unphased"].append(idx)
+            for (block_a, a), (block_b, b) in combinations(phased, 2):
+                seen = overlaps.setdefault((variant.contig, block_a, block_b), {})
+                if (a, b) in seen:
+                    continue
+                for (old_a, old_b), other in seen.items():
+                    x, y = shared_copy(a, old_a), shared_copy(b, old_b)
+                    if x is not None and y is not None and x != y:
+                        raise GenotypeConflictError(
+                            f"Conflicting relative phase for sample {self._sample!r} at {other} and {variant}")
+                seen[a, b] = variant
 
         groups: set[frozenset[int]] = set()
         for bucket in by_contig.values():

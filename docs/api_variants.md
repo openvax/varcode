@@ -349,6 +349,8 @@ See [comparing haplotypes](structural_variants.md#compare-the-dna) for examples.
 
 ::: varcode.ReferenceMismatchError
 
+::: varcode.GenotypeConflictError
+
 ::: varcode.SampleNotFoundError
 
 ::: varcode.GenomeBuildMismatchError
