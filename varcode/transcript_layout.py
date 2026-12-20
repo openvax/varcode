@@ -201,6 +201,8 @@ def junction_signature(transcript, runs):
 
 
 def _start_codon_first_position(transcript):
+    if not getattr(transcript, "start_codon_complete", True):
+        return None
     positions = tuple(transcript.start_codon_positions)
     if not positions:
         return None
@@ -287,9 +289,12 @@ def _assemble_product(transcript, layout, intervals, junctions, evidence, positi
     start = None
     positions: list[PositionRun] = []
     inserted: list[PositionRun] = []
+    inverted = []
     offset = 0
     for piece in pieces:
         for segment in piece.segments:
+            if segment.origin_kind == "inverted":
+                inverted.append((offset, offset + segment.length))
             if segment.origin_kind == "inserted":
                 append_position_run(inserted, offset, 1, segment.length)
             for first, step, count in segment_position_runs(segment, layout):
@@ -321,6 +326,7 @@ def _assemble_product(transcript, layout, intervals, junctions, evidence, positi
             "start_codon": start_codon,
             "start_codon_offset": start,
             "genomic_positions": expand(tuple(positions)),
+            **({"inverted_intervals": tuple(inverted)} if inverted else {}),
             # None alone cannot distinguish a known insertion from unmapped
             # external RNA. Discovery consumes this explicit distinction.
             "inserted_base_offsets": expand(tuple(inserted)),

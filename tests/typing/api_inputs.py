@@ -24,6 +24,8 @@ from varcode import (
     Unresolved, Variant, VariantCollection, VCFPhaseResolver, Zygosity,
     bind_orf_reference, combine_cis_snvs,
     compare_variant_sequences, SequenceComparison,
+    compare_transcript_products, transcript_product, RealizedTranscriptProduct,
+    ProductComparison, ProductDifference, PeptideWindow,
     effect_collection_from_json,
     effect_collection_to_json, effect_from_json,
     effect_serialization_classes, effect_to_json,
@@ -87,6 +89,18 @@ def check_liftover(variant: Variant, variants: VariantCollection, genome: Genome
     assert_type(variants.liftover(genome), LiftoverBatch)
     assert_type(variants.liftover(genome).mapped, VariantCollection)
     variant.liftover("hg38")  # ty: ignore[invalid-argument-type]
+
+
+def check_product_inputs(tx: Transcript, path: ClassifiedOutcome) -> None:
+    ref = transcript_product(tx)
+    assert_type(ref, RealizedTranscriptProduct)
+    assert_type(ref.base_origins, tuple[tuple[str, int, str] | None, ...] | None)
+    result = compare_transcript_products([path, transcript_product(tx, skip_exons=(3,))], normals=[ref])
+    assert_type(result, ProductComparison)
+    assert_type(result.paths[0], ProductDifference)
+    assert_type(result.paths[0].peptides, tuple[PeptideWindow, ...])
+    assert_type(result.groups("cdna"), tuple[tuple[int, ...], ...])
+    result.groups("dna")  # ty: ignore[invalid-argument-type]
 
 
 def check_inputs(variant: Variant, other: object, path: Path) -> None:

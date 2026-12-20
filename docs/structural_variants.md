@@ -162,6 +162,110 @@ For consistent placement across callsets, run
 genomic FASTA first. Left alignment chooses a coordinate convention.
 It cannot determine a unique breakpoint in a repeat.
 
+## Compare transcript products
+
+A new junction can join two familiar stretches of protein. Ask separately
+whether the two bases are adjacent in any normal transcript, whether the
+reading frame changes and whether the entire peptide occurs in a normal
+protein. The answers can differ.
+
+Take the VPS13B locus above. Suppose exon 2 joins exon 4. This example
+uses Ensembl 81 and compares that prediction to the annotated path of
+the same transcript. No RNA observation is assumed.
+
+```python
+from pyensembl import cached_release
+from varcode import compare_transcript_products, transcript_product
+
+tx = cached_release(81).transcript_by_id("ENST00000357162")
+reference = transcript_product(tx)
+skipped = transcript_product(tx, skip_exons=[3])
+comparison = compare_transcript_products([skipped], normals=[reference])
+path = comparison.paths[0]
+
+assert path.absent_intervals == (((258, 402),),)
+assert path.novel_junctions == (258,)
+assert not path.novel_residues
+assert not path.shifted_residues
+assert len(path.peptides) == 8
+assert [w.sequence for w in path.peptides if w.status == "shared"] == ["QDDHESCGS"]
+```
+
+Here exon 3 encodes 48 amino acids. The two flanking exons meet between
+codons. Seven of the eight spanning nine-residue sequences are absent from
+this one protein. One occurs elsewhere in it.
+
+To compare all annotated isoforms of the gene, pass
+`normals=map(transcript_product, tx.gene.transcripts)`. The CLI does this
+for one hypothetical exon omission and prints JSON. The release matters
+because different transcript starts change cDNA offsets.
+
+```bash
+varcode compare-products --release 115 --transcript ENST00000357162 --skip-exons 3
+```
+
+In Ensembl 115 the same cut is at cDNA offset 250. The gene has 24
+annotated transcripts. Eight have translated products. One additional
+coding transcript, ENST00000521559, lacks a mapped coding start and stop.
+The seven unmatched peptides therefore remain ambiguous in this broader
+comparison. The exact match remains shared. No result establishes
+expression, tumor specificity, or absence from the rest of the proteome.
+
+### Choose the normal copies
+
+Pass all relevant patient haplotypes and isoforms. For a known chromosome
+copy, `transcript_product(tx, variants=...)` takes literal, phased exonic
+alleles. To use Varcode's paired predictions, collect the outcomes from
+a [germline-aware prediction](germline.md). Each outcome adds its own
+normal product automatically.
+
+```python
+outcomes = [o for candidate in effect.candidates for o in candidate.outcomes]
+comparison = compare_transcript_products(
+    outcomes, normals=other_normal_products, peptide_lengths=(8, 9, 10, 11))
+for indices in comparison.groups("protein"):
+    sources = [comparison.paths[i].source for i in indices]
+```
+
+A candidate without paired outcomes needs an explicit product and
+normal panel. Use one locus and one reference annotation per comparison.
+The caller selects compatible copies. Varcode does not infer phase from
+sequence similarity. Only include the unmodified reference if it is a
+relevant comparator. When no matched normal is available, label the
+result as a comparison with reference isoforms.
+
+### Read the differences
+
+- Base and residue intervals are zero-based and half-open. A cut `k` falls
+  between cDNA bases `k - 1` and `k`. A peptide spans it when its codons
+  contain bases on both sides, including a cut inside a codon.
+- `novel_bases` and `novel_residues` compare the letter and oriented genomic
+  origin together. A new codon can encode an amino acid used elsewhere.
+  `shifted_residues` uses the known normal coding frames. A shift can be
+  mapped even if an incomplete normal makes the peptide ambiguous.
+  `absent_intervals[i]` refers to offsets in normal product `i`. A missing
+  interval can reflect exon skipping or reorientation. It does not identify
+  a genomic deletion.
+- `novel_junctions` reports new adjacencies, including both edges of a
+  mapped insertion. The original sequences, positions and evidence remain
+  on `path.product` and `path.source`. Read `path.product.base_origins`
+  for contig, one-based position and strand in cDNA order. Unknown origins stay ambiguous.
+- `peptides` includes changed windows, spans of new or uncertain junctions
+  and combinations absent from every supplied protein. Each peptide is
+  tested as a whole at every position. `normal_matches` indexes matching
+  proteins in `comparison.normals`. Partial or unavailable normal proteins
+  block negative calls. An unknown reading frame gives no peptide windows.
+- `groups("cdna")` and `groups("protein")` group predictions independently
+  by exact sequence. Unknown or partial products stay separate. Indices
+  preserve the original sources, even for identical sequences.
+- [Isovar](library_roles.md) reconstructs expressed sequences and evaluates
+  read support. Varcode compares supplied products and predicts consequences.
+  Keep the native effect archive to retain hypotheses and recompute the
+  comparison against other panels.
+
+See the [product comparison API](api_effects.md#transcript-product-comparison).
+
+
 ## Compare the DNA
 
 Use [`compare_variant_sequences`](api_variants.md#dna-sequence-equivalence)
