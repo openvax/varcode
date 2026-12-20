@@ -144,6 +144,7 @@ if _TYPE_CHECKING:
         make_rna_outcome as make_rna_outcome,
     )
     from .exon_context import ExonContext as ExonContext
+    from .liftover import LiftoverBatch as LiftoverBatch, LiftoverResult as LiftoverResult
     from .sequence_equivalence import (
         SequenceComparison as SequenceComparison,
         compare_variant_sequences as compare_variant_sequences,
@@ -254,6 +255,8 @@ _LAZY_EXPORTS: dict[str, tuple[str, str]] = {
     "predict_transcript_model_effect": (".transcript_model", "predict_transcript_model_effect"),
     # structural variants & variants
     "ExonContext": (".exon_context", "ExonContext"),
+    "LiftoverBatch": (".liftover", "LiftoverBatch"),
+    "LiftoverResult": (".liftover", "LiftoverResult"),
     "SequenceComparison": (".sequence_equivalence", "SequenceComparison"),
     "compare_variant_sequences": (".sequence_equivalence", "compare_variant_sequences"),
     "SV_TYPES": (".structural_variant", "SV_TYPES"),
@@ -337,6 +340,7 @@ _LAZY_SUBMODULES: frozenset[str] = frozenset({
     "provenance",
     "reference",
     "rna_evidence",
+    "liftover",
     "sequence_equivalence",
     "structural_variant",
     "sv_allele_parser",
@@ -385,6 +389,8 @@ __all__ = [
     # Structural variants (openvax/varcode#252 / #264)
     "StructuralVariant",
     "SV_TYPES",
+    "LiftoverBatch",
+    "LiftoverResult",
     "SequenceComparison",
     "compare_variant_sequences",
 

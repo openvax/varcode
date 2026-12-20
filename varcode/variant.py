@@ -19,6 +19,9 @@ from typing import TYPE_CHECKING
 from serializable import Serializable
 
 if TYPE_CHECKING:
+    from orfdata.liftover import ChainFile
+    from .genome import Genome
+    from .liftover import LiftoverResult
     from .annotators import EffectAnnotator
     from .effects import EffectCollection, MutationEffect
     from .exon_context import ExonContext
@@ -474,6 +477,36 @@ class Variant(Serializable):
             self._transcripts = circular_origin.transcripts_at_locus(
                 self.genome, self.contig, self.start, self.end)
         return self._transcripts
+
+    def liftover(self, target_genome: Genome, *, chain: ChainFile | None = None) -> LiftoverResult:
+        """Map a literal allele and validate the target genomic sequence.
+
+        A substitution or deletion maps its trimmed REF interval. An insertion
+        maps both bases flanking its cut and requires source DNA. Alleles on
+        reverse placements are reverse complemented. No repeat left alignment
+        or reference allele swap is attempted. Structural variants, including
+        breakends, return ``unsupported``.
+
+        Parameters
+        ----------
+        target_genome : Genome
+            Target annotation with genomic DNA for reference validation.
+        chain : orfdata.liftover.ChainFile, optional
+            Directed assembly mapping. Omit only for the same assembly.
+
+        Returns
+        -------
+        LiftoverResult
+            Placement status and provenance, including unmappable records.
+
+        Raises
+        ------
+        ValueError
+            If the chain does not match the source and target assemblies.
+        """
+        from .liftover import lift_variant
+
+        return lift_variant(self, target_genome, chain)
 
     def exon_contexts(self) -> tuple[ExonContext, ...]:
         """Locate this allele relative to each overlapping transcript's exons.

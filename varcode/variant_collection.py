@@ -45,6 +45,9 @@ from .variant import Variant, variant_ascending_position_sort_key
 from .version import __version__ as _varcode_version
 
 if TYPE_CHECKING:
+    from orfdata.liftover import ChainFile
+    from .genome import Genome
+    from .liftover import LiftoverBatch
     from .annotators import EffectAnnotator
     from .protocols import GeneLike
 
@@ -382,6 +385,34 @@ class VariantCollection(Collection[Variant]):
             sources=self.sources,
             source_to_metadata_dict=self.source_to_metadata_dict,
             spanning_deletion_records=self.spanning_deletion_records)
+
+    def liftover(self, target_genome: Genome, *, chain: ChainFile | None = None) -> LiftoverBatch:
+        """Map each input record and validate the target genomic sequence.
+
+        Inspect ``results`` for failures and ``mapped`` for the successful subset.
+        Input order, duplicate records and source metadata are preserved.
+        See :meth:`Variant.liftover` for allele and coordinate conventions.
+
+        Parameters
+        ----------
+        target_genome : Genome
+            Target annotation with genomic DNA for reference validation.
+        chain : orfdata.liftover.ChainFile, optional
+            Directed assembly mapping. Omit only for the same assembly.
+
+        Returns
+        -------
+        LiftoverBatch
+            Placement status and provenance, including unmappable records.
+
+        Raises
+        ------
+        ValueError
+            If the chain does not match the source and target assemblies.
+        """
+        from .liftover import lift_collection
+
+        return lift_collection(self, target_genome, chain)
 
     def partition_structural_variants(self) -> tuple[Self, Self]:
         """Partition this collection into ``(small_variants, structural_variants)``.

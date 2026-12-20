@@ -5,6 +5,7 @@ Subcommands:
 
 ``effects``        annotate variants with predicted coding effects
 ``genes``          annotate variants with overlapping genes
+``liftover``       map literal variants between assemblies
 
 For backward compatibility, ``varcode --vcf x.vcf ...`` with no subcommand is
 the same as ``varcode effects --vcf x.vcf ...``.
@@ -18,7 +19,7 @@ import argcomplete
 from ..version import __version__
 from .help import HelpArgumentParser
 
-SUBCOMMANDS = ("effects", "genes")
+SUBCOMMANDS = ("effects", "genes", "liftover")
 
 
 def build_parser(*, attach_subcommands=False):
@@ -36,7 +37,7 @@ def build_parser(*, attach_subcommands=False):
     subparsers = parser.add_subparsers(
         title="subcommands",
         dest="subcommand",
-        metavar="{effects,genes}",
+        metavar="{effects,genes,liftover}",
     )
     effects_parser = subparsers.add_parser(
         "effects",
@@ -46,11 +47,14 @@ def build_parser(*, attach_subcommands=False):
         "genes",
         help="annotate variants with overlapping gene names",
     )
+    liftover_parser = subparsers.add_parser(
+        "liftover", help="map literal VCF alleles between assemblies and report failures")
     if attach_subcommands:
+        from .liftover_script import attach_liftover_parser
         from .effects_script import attach_effects_parser
         from .genes_script import attach_genes_parser
 
-        for subparser in (effects_parser, genes_parser):
+        for subparser in (effects_parser, genes_parser, liftover_parser):
             subparser.add_argument(
                 "--version",
                 action="version",
@@ -58,6 +62,7 @@ def build_parser(*, attach_subcommands=False):
             )
         attach_effects_parser(effects_parser)
         attach_genes_parser(genes_parser)
+        attach_liftover_parser(liftover_parser)
     return parser
 
 
@@ -68,7 +73,7 @@ def run_subcommand(name, args):
     Parameters
     ----------
     name : str
-        One of ``effects`` or ``genes``.
+        One of ``effects``, ``genes`` or ``liftover``.
     args : list of str
         Arguments for the subcommand, excluding its name.
 
@@ -86,6 +91,8 @@ def run_subcommand(name, args):
         from .effects_script import main as subcommand_main
     elif name == "genes":
         from .genes_script import main as subcommand_main
+    elif name == "liftover":
+        from .liftover_script import main as subcommand_main
     else:
         raise ValueError(
             "Unknown varcode subcommand %r; expected one of %s"
