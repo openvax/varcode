@@ -104,6 +104,8 @@ def chain_placements(
 def lift_variant(
         original: Variant, target: Genome, chain: ChainFile | None) -> LiftoverResult:
     """Place the entire trimmed change or both insertion flanks in one block."""
+    if not isinstance(target, Genome):
+        raise TypeError("target_genome must be a varcode.Genome with genomic DNA")
     source_build = getattr(original.genome, "assembly", None) or original.reference_name
     target_build = getattr(target, "assembly", None) or target.reference_name
     resource = chain.liftover if chain is not None else None

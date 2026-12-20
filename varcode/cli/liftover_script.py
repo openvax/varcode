@@ -32,8 +32,10 @@ def main(args_list=None):
         source, target = (
             Genome(int(build) if build.isdigit() else build, fasta=path)
             for build, path in [(args.source, args.source_fasta), (args.target, args.target_fasta)])
-        chain = ChainFile(args.chain, source_build=source.reference_name,
-                          target_build=target.reference_name) if args.chain else None
+        chain = ChainFile(
+            args.chain, source_build=getattr(source, "assembly", None) or source.reference_name,
+            target_build=getattr(target, "assembly", None) or target.reference_name,
+        ) if args.chain else None
         calls = load_vcf(args.vcf, genome=source, only_passing=False, distinct=False,
                          sort_key=None, parse_structural_variants=True)
         batch = calls.liftover(target, chain=chain)
