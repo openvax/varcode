@@ -30,6 +30,8 @@ from typing import Optional, Tuple
 
 from serializable import DataclassSerializable
 
+from .errors import GenotypeConflictError
+
 
 class Zygosity(Enum):
     """Zygosity of a sample's genotype relative to a specific alt allele.
@@ -211,3 +213,37 @@ class Genotype(DataclassSerializable):
         if alt_index >= len(self.allele_depths):
             return None
         return self.allele_depths[alt_index]
+
+
+def consensus_call(calls: dict[str, tuple[Genotype, int]], variant, sample: str) -> tuple[Genotype, int] | None:
+    """Summarize compatible sample calls without choosing a preferred VCF.
+
+    A joint genotype requires a common ALT index, ploidy and allele multiset,
+    including missing copies. Different phase labels or copy order are local
+    to each VCF. Keep phase in the summary only when all sources agree.
+    """
+    if not calls:
+        return None
+    first, index = next(iter(calls.values()))
+    if len(calls) == 1:
+        return first, index
+    alleles = tuple(sorted(first.alleles, key=lambda a: -1 if a is None else a))
+    for gt, idx in calls.values():
+        if idx != index or tuple(sorted(gt.alleles, key=lambda a: -1 if a is None else a)) != alleles:
+            raise GenotypeConflictError(
+                f"Conflicting genotypes for sample {sample!r} at {variant} across sources "
+                + ", ".join(f"{source}: GT={g.raw_gt} ALT index={i}" for source, (g, i) in calls.items()))
+    same_phase = all((gt.raw_gt, gt.phase_set) == (first.raw_gt, first.phase_set)
+                     for gt, _ in calls.values())
+    return Genotype(
+        raw_gt=first.raw_gt if same_phase else "/".join("." if a is None else str(a) for a in alleles),
+        alleles=first.alleles if same_phase else alleles,
+        phased=same_phase and first.phased,
+        phase_set=first.phase_set if same_phase else None,
+        allele_depths=first.allele_depths if all(
+            gt.allele_depths == first.allele_depths for gt, _ in calls.values()) else None,
+        total_depth=first.total_depth if all(
+            gt.total_depth == first.total_depth for gt, _ in calls.values()) else None,
+        genotype_quality=first.genotype_quality if all(
+            gt.genotype_quality == first.genotype_quality for gt, _ in calls.values()) else None,
+    ), index

@@ -769,3 +769,131 @@ def test_shared_call_does_not_bridge_independent_vcfs(tmp_path):
     _, c = right
     assert phase.in_cis(a, c) is None
     assert phase.cis_groups([a, b, c]) == ((a, b), (b, c))
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+@pytest.mark.parametrize("depth", [10, 20])
+def test_depth_does_not_change_matched_normal_dna(tmp_path, reverse, depth):
+    """#915. The two SNVs together match the compound tumor allele."""
+    from varcode import GermlineContext, Zygosity, compare_variant_sequences
+
+    header = (
+        "##fileformat=VCFv4.3\n"
+        '##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">\n'
+        '##FORMAT=<ID=PS,Number=1,Type=Integer,Description="Phase set">\n'
+        '##FORMAT=<ID=DP,Number=1,Type=Integer,Description="Read depth">\n'
+        "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tT\n")
+    joint, repeat = tmp_path / "joint.vcf", tmp_path / "repeat.vcf"
+    a = "1\t2\ta\tC\tT\t.\tPASS\t.\tGT:PS:DP\t0|1:2:"
+    b = "1\t3\tb\tG\tA\t.\tPASS\t.\tGT:PS:DP\t0|1:2:10\n"
+    joint.write_text(header + a + "10\n" + b)
+    repeat.write_text(header + a + str(depth) + "\n")
+    files = [str(joint), str(repeat)]
+    vc = GermlineContext.from_germline_vcf(
+        files[::-1] if reverse else files, genome="GRCh37", distinct=False).variants
+    for calls in (vc, VariantCollection.from_json(vc.to_json())):
+        first, second = calls
+        by_source = calls.genotype_calls(first, "T")
+        assert by_source[str(joint)][0].total_depth == 10
+        assert by_source[str(repeat)][0].total_depth == depth
+        gt = calls.genotype(first, "T")
+        assert gt.raw_gt == "0|1" and gt.phase_set == 2
+        assert gt.total_depth == (10 if depth == 10 else None)
+        assert calls.zygosity(first, "T") is Zygosity.HETEROZYGOUS
+        assert list(calls.for_sample("T")) == list(calls)
+        resolver = VCFPhaseResolver(calls, "T")
+        assert resolver.in_cis(first, second) is True
+        copies = resolver.cis_groups(list(calls), min_group_size=1)
+        assert copies == ((first,), (first, second))
+        tumor = Variant("1", 2, "CG", "TA", genome="GRCh37")
+        assert compare_variant_sequences(
+            tumor, copies[1], sequence_provider=lambda c, a, b: "ACGT"[a-1:b]).status == "equivalent"
+
+
+@pytest.mark.parametrize("gt", ["0|1:200", "1|0:100", "1|0:200", "0/1:100"])
+def test_independent_copy_order_and_phase_sets_do_not_erase_joint_evidence(tmp_path, gt):
+    left = _load_synthetic_phased_vcf(tmp_path, "left", [
+        "1 100 . A C . PASS . GT:PS 0|1:100",
+        "1 110 . G T . PASS . GT:PS 0|1:100"])
+    right = _load_synthetic_phased_vcf(tmp_path, "right", [
+        f"1 100 . A C . PASS . GT:PS {gt}",
+        f"1 120 . G T . PASS . GT:PS {gt}"])
+    a, b = left
+    _, c = right
+    for vc in (left.union(right), right.union(left)):
+        summary = vc.genotype(a, "S")
+        assert summary.raw_gt == "0/1" and not summary.phased and summary.phase_set is None
+        resolver = VCFPhaseResolver(vc, "S")
+        assert resolver.in_cis(a, b) is True
+        assert resolver.in_cis(a, c) is (None if "/" in gt else True)
+        assert resolver.in_cis(b, c) is None
+        assert resolver.cis_groups([a, b, c]) == (((a, b),) if "/" in gt else ((a, b), (a, c)))
+
+
+@pytest.mark.parametrize("other_gt", ["0|0", "1|1", "1|0|0", ".|1"])
+def test_discordant_genotypes_raise_instead_of_omitting_sites(tmp_path, other_gt):
+    from varcode import GenotypeConflictError
+    from varcode.phasing import query_cis_groups, query_in_cis
+
+    left = _load_synthetic_phased_vcf(tmp_path, "left", [
+        "1 100 . A C . PASS . GT 0|1", "1 110 . G T . PASS . GT 0|1"])
+    right = _load_synthetic_phased_vcf(tmp_path, "right", [
+        f"1 100 . A C . PASS . GT {other_gt}"])
+    a, b = left
+    for vc in (left.union(right), right.union(left)):
+        resolver = VCFPhaseResolver(vc, "S")
+        assert {gt.raw_gt for gt, idx in vc.genotype_calls(a, "S").values()} == {other_gt, "0|1"}
+        with pytest.raises(GenotypeConflictError, match="Conflicting genotypes"):
+            vc.genotype(a, "S")
+        with pytest.raises(GenotypeConflictError):
+            vc.for_sample("S")
+        with pytest.raises(GenotypeConflictError):
+            query_in_cis(resolver, a, b)
+        with pytest.raises(GenotypeConflictError):
+            query_cis_groups(resolver, [a, b])
+
+
+@pytest.mark.parametrize("other_gt", ["0|1", "1|0"])
+def test_relative_phase_conflict_requires_two_joint_calls(tmp_path, other_gt):
+    from varcode import GenotypeConflictError
+
+    left = _load_synthetic_phased_vcf(tmp_path, "left", [
+        "1 100 . A C . PASS . GT 0|1", "1 110 . G T . PASS . GT 0|1"])
+    right = _load_synthetic_phased_vcf(tmp_path, "right", [
+        "1 100 . A C . PASS . GT 1|0", f"1 110 . G T . PASS . GT {other_gt}"])
+    resolver = VCFPhaseResolver(left.union(right), "S")
+    a, b = left
+    if other_gt == "1|0":
+        assert resolver.in_cis(a, b) is True
+        assert resolver.cis_groups([a, b]) == ((a, b),)
+    else:
+        with pytest.raises(GenotypeConflictError, match="relative phase"):
+            resolver.in_cis(a, b)
+        with pytest.raises(GenotypeConflictError, match="relative phase"):
+            resolver.cis_groups([a, b])
+
+
+def test_allele_depth_quality_and_other_measurements_stay_source_specific(tmp_path):
+    from varcode import Zygosity
+
+    calls = []
+    for name, ad, gq, score in [("left", "3,1,6", 42, 2), ("right", "7,2,1", 18, 5)]:
+        path = tmp_path / (name + ".vcf")
+        path.write_text(
+            "##fileformat=VCFv4.3\n"
+            '##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">\n'
+            '##FORMAT=<ID=AD,Number=R,Type=Integer,Description="Depth by allele">\n'
+            '##FORMAT=<ID=DP,Number=1,Type=Integer,Description="Read depth">\n'
+            '##FORMAT=<ID=GQ,Number=1,Type=Integer,Description="Quality">\n'
+            '##FORMAT=<ID=X,Number=1,Type=Integer,Description="Caller measurement">\n'
+            "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\n"
+            f"1\t2\ta\tC\tG,T\t.\tPASS\t.\tGT:AD:DP:GQ:X\t0|2:{ad}:10:{gq}:{score}\n")
+        calls.append(load_vcf(str(path), genome=81))
+    vc = calls[0].union(calls[1])
+    target, = vc.for_sample("S")
+    gt = vc.genotype(target, "S")
+    assert target.alt == "T" and vc.zygosity(target, "S") is Zygosity.HETEROZYGOUS
+    assert gt.raw_gt == "0|2" and gt.total_depth == 10
+    assert gt.genotype_quality is None and gt.allele_depths is None
+    assert {(index, call.depth_for_alt(index), call.genotype_quality)
+            for call, index in vc.genotype_calls(target, "S").values()} == {(2, 6, 42), (2, 1, 18)}

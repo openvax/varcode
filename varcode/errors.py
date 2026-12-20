@@ -20,6 +20,10 @@ Exception types raised by varcode. ``ReferenceMismatchError`` subclasses
 from .nucleotides import reverse_complement
 
 
+class GenotypeConflictError(ValueError):
+    """Source VCFs disagree about a sample's alleles or their relative phase."""
+
+
 class SampleNotFoundError(KeyError):
     """Raised when genotype info is requested for a sample that isn't
     present in the VariantCollection's source VCF(s)."""

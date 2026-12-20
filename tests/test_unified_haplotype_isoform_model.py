@@ -195,7 +195,7 @@ def _make_synthetic_genome(tmp_path):
 
 
 def test_root_api_surface_is_strictly_reduced_and_retired_symbols_removed():
-    assert len(varcode.__all__) == 107
+    assert len(varcode.__all__) == 108
     retired_symbols = (
         "ProteinDiffEffectAnnotator",
         "FastEffectAnnotator",

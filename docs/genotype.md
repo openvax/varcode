@@ -34,6 +34,30 @@ gt.total_depth            # 15
 gt.depth_for_alt(1)       # 5
 ```
 
+### One sample in several files
+
+`vc.genotype_calls(variant, sample)` returns one pair per source. The second
+element is the one-based ALT index used by that file's genotype. To inspect
+the original depths, even when sources disagree, use the individual calls.
+
+```python
+for source, (call, index) in vc.genotype_calls(variant, "tumor").items():
+    print(source, call.raw_gt, call.phase_set, call.total_depth, call.depth_for_alt(index))
+```
+
+The summary from `vc.genotype` keeps a common depth, allele depths or
+quality only when all files agree on that field. For example, read depths
+of 10 and 20 leave the summary depth unset. The calls still contribute
+their alleles. Different chromosome slot orders or phase sets give an
+unphased summary. Use the [VCF phase resolver](phasing.md#phased-vcf)
+for relationships within each file.
+
+A difference in ploidy, allele counts (including missing copies) or
+the ALT index raises `GenotypeConflictError` for the summary, sample
+filters and phase queries. Repeated records within one VCF retain
+their separate identities with `distinct=False`. Use the actual variant
+object from the collection for each such row.
+
 ### Zygosity is relative to *this variant's* alt
 
 ```python

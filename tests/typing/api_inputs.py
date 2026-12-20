@@ -369,6 +369,7 @@ def check_typed_traversal_and_protocols(
     assert_type(loaded.filter_by_transcript_expression({"ENST1": 2.0}), VariantCollection)
     assert_type(loaded.clone_without_ucsc_data(), VariantCollection)
     assert_type(loaded.genotype(loaded[0], "tumor"), Genotype | None)
+    assert_type(loaded.genotype_calls(loaded[0], "tumor"), dict[str, tuple[Genotype, int]])
     assert_type(loaded.zygosity(loaded[0], "tumor"), Zygosity)
 
     # Subclass preservation on VariantCollection and EffectCollection
