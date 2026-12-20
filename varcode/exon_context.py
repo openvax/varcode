@@ -40,9 +40,9 @@ class ExonContext:
         an insertion both name the base immediately before the cut in genomic
         order, including on the reverse strand.
     locus_kind : {"span", "insertion", "breakend", "reported_span"}
-        A reference span, interbase cut, breakend anchor or reported CPX
-        interval. The last two locate the call without asserting a DNA change
-        to any particular reference base.
+        A reference span, interbase cut, breakend anchor or the reported
+        interval of a complex variant. The last two locate the call without
+        asserting a DNA change to any particular reference base.
     overlapping_exons : tuple of Exon
         All intersected exons in transcript order. For an insertion, the exon
         containing the cut, including both blocks if they meet at a circular

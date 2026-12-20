@@ -18,7 +18,7 @@ variants = load_vcf(
 effects = variants.effects()
 for effect in effects:
     if getattr(effect.variant, "is_structural", False):
-        print(effect.variant.sv_type, effect.short_description)
+        print(effect.variant.short_description, effect.format_summary("compact"))
         print(effect.mutant_protein_sequence)  # may be None
 ```
 
@@ -59,12 +59,12 @@ deletions Varcode uses the reported END, even when the length of the read
 sequence differs from the genomic span. This requires a Sniffles 1 or
 SURVIVOR 1 method or source, a multi-base REF and `SVTYPE=DEL`.
 
-Varcode reports ambiguous combinations such as `<DEL/INV>`, `<INVDUP>`
-and `DUP/INS` with a literal ALT as `sv_type="CPX"`. SURVIVOR sometimes
-reports a simpler SVTYPE than the original ALT. Read both `original_alt`
-and `info["svtype"]` when present. A literal sequence can still leave its
-placement unknown. Varcode reports the coding consequence as `Unresolved`
-when the record leaves the allele structure unresolved.
+Varcode describes calls such as `<DEL/INV>`, `<INVDUP>` and `DUP/INS`
+with a literal ALT as **complex variants**. SURVIVOR sometimes reports
+a simpler SVTYPE than the original ALT. Read both `original_alt` and
+`info["svtype"]` when present. Even a literal sequence can leave its
+placement unknown. In that case the coding consequence is `Unresolved`
+and the summary explains why with “Allele structure unknown.”
 
 Batch annotation warns and returns `Failure` for primary contigs absent
 from the annotation. To exclude those records before annotation, call
@@ -104,13 +104,14 @@ expression.
 
 Call [`exon_contexts()`](api_variants.md#varcode.Variant.exon_contexts) on a
 small variant or an SV. Each [`ExonContext`](api_variants.md#varcode.ExonContext)
-describes one reference transcript at one locus. For example, these are
-the reported bounds of HCC1395 call 7619 in VPS13B on GRCh38.
+describes one reference transcript at one locus. This example uses the
+reported bounds of HCC1395 call 7619 in VPS13B on GRCh38. The compound
+ALT is illustrative. Only the bounds are needed to locate the call.
 
 ```python
-from varcode import StructuralVariant, Variant
+from varcode import Variant, parse_symbolic_alt
 
-call = StructuralVariant("8", 99034445, "CPX", end=99034464, genome=81)
+call = parse_symbolic_alt("8", 99034445, "N", "<DEL/INV>", {"END": 99034464}, genome=81)
 assert call.breakpoints == (("8", 99034445), ("8", 99034464))
 assert call.junctions == ()
 context = next(c for c in call.exon_contexts()
@@ -384,7 +385,7 @@ variant. What "overlapping" means depends on the SV:
 | Variant | Transcripts annotated |
 |---|---|
 | Breakend record (`BND`) | Those at its own breakpoint. The mate's transcripts are annotated from the mate's record. |
-| `DEL`, `DUP`, `INV`, `INS`, `CNV`, `CPX` | Every transcript overlapping `start`..`end`. |
+| Deletion, duplication, inversion, insertion, copy number change or complex variant | Every transcript overlapping `start`..`end`. |
 
 Two outcomes apply before any SV logic:
 

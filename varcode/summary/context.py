@@ -40,6 +40,8 @@ _UNRESOLVED_MECHANISM_AXES: Mapping[str, str] = {
 
 def safe_short_label(effect: "MutationEffect") -> str:
     """Human-readable effect description using range notation for long deletions."""
+    if getattr(effect, "mechanism", None) == "complex_structural_variant":
+        return "complex variant"
     try:
         return effect.format_short_description(deletion_notation="range")
     except Exception:
@@ -109,6 +111,8 @@ def variant_label(effect: "MutationEffect") -> str:
 
 
 def short_variant(variant: Any) -> str:
+    if getattr(variant, "sv_type", None) == "CPX":
+        return variant.short_description
     contig = getattr(variant, "contig", None)
     start = getattr(variant, "start", None)
     ref = getattr(variant, "ref", None)
@@ -303,6 +307,16 @@ def infer_uncertainty_axes(effect: "MutationEffect") -> tuple[str, ...]:
     return tuple(sorted(axes))
 
 
+def unresolved_reason(effect: "MutationEffect") -> str | None:
+    """Render the original 15.5.1 diagnostic plainly without rewriting archived evidence."""
+    reason = getattr(effect, "reason", None)
+    if (getattr(effect, "mechanism", None) == "complex_structural_variant"
+            and reason == "The CPX record leaves allele structure unresolved"):
+        from ..structural_variant import COMPLEX_VARIANT_REASON
+        return COMPLEX_VARIANT_REASON
+    return reason
+
+
 def _unavailable_reason(effect: "MutationEffect", mechanisms: tuple[str, ...]) -> str | None:
     from ..effects.base import (
         Failure, FivePrimeUTR, GermlineAlleleOverlap, IncompleteTranscript,
@@ -314,7 +328,7 @@ def _unavailable_reason(effect: "MutationEffect", mechanisms: tuple[str, ...]) -
         return None
     if isinstance(effect, Unresolved):
         mech = getattr(effect, "mechanism", "") or ""
-        reason = getattr(effect, "reason", None)
+        reason = unresolved_reason(effect)
         if mech == "intron_retention" or "intron_retention" in mechanisms:
             return "needs intron sequence"
         if mech in ("cryptic", "cryptic_donor", "cryptic_acceptor") or "cryptic" in mechanisms:
@@ -636,6 +650,11 @@ def build_feature_context(
 
     if "structural" in uncertainty_axes or getattr(effect.variant, "is_structural", False):
         sv_type = getattr(effect.variant, "sv_type", None) or "SV"
+        if sv_type == "CPX":
+            return FeatureContext(
+                kind="structural", label="Complex variant", short_label="complex variant",
+                so_terms=so_terms, details={"sv_type": sv_type},
+            )
         return FeatureContext(
             kind="structural", label="Structural variant (%s)" % sv_type,
             short_label="SV-%s" % sv_type, so_terms=so_terms, details={"sv_type": sv_type},

@@ -36,6 +36,8 @@ def test_sniffles_calls_keep_source_alleles_and_coordinates(include_info):
             assert v.mate_contig is None and v.junctions == ()
             assert v.alt_assembly is None and v.length is None
     assert by_id["965"].original_alt == "<DEL/INV>"
+    assert "ALT=<DEL/INV>" in str(by_id["965"])
+    assert "CPX" not in str(by_id["965"])
     assert by_id["965"].info["svtype"] == "DEL"
     assert by_id["965"].info["symbolic_subtype"] == "DEL/INV"
     assert by_id["965"].breakpoints == (("1", 192002873), ("1", 192003191))
@@ -92,12 +94,12 @@ def test_compound_allele_does_not_imply_deletion_or_fusion():
                            info={"SVTYPE": "DEL", "END": pos + 6}, genome=genome)
     comparison = compare_variant_sequences(v, [])
     assert comparison.status == "unresolved"
-    assert "allele structure" in comparison.reason
+    assert comparison.reason == "Allele structure unknown"
     for effect in (predict_structural_variant_effect(v, tx), v.effect_on_transcript(tx)):
         assert isinstance(effect, Unresolved)
         assert effect.mechanism == "complex_structural_variant"
         assert effect.reason == comparison.reason
         assert effect.mutant_protein_sequence is None
     layout = GenomicLayout((LayoutSegment(tx.contig, pos, pos + 6, sequence="AGACTCA"),))
-    with pytest.raises(UnsupportedLayoutEdit, match="CPX"):
+    with pytest.raises(UnsupportedLayoutEdit, match="Allele structure unknown"):
         layout.apply_structural_variant(v)

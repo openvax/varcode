@@ -335,6 +335,27 @@ def test_reverse_strand_splice_site_context():
     assert "Donor +1" in s.feature_context.label
 
 
+def test_complex_variant_uses_plain_language_and_preserves_source_type(cftr_transcript):
+    pos = cftr_transcript.exons[4].start + 15
+    call = StructuralVariant("7", pos, "CPX", end=pos + 6, genome=ensembl_grch38)
+    effect = call.effect_on_transcript(cftr_transcript)
+    assert call.short_description == f"Complex variant at 7:{pos}-{pos + 6}"
+    assert str(call) == f"{call.short_description} (GRCh38)"
+    assert call.sv_type == "CPX"
+    assert effect.mechanism == "complex_structural_variant"
+    assert effect.summary().feature_context.details["sv_type"] == "CPX"
+    assert effect.summary().feature_context.label == "Complex variant"
+    archived = "The CPX record leaves allele structure unresolved"
+    earlier = Unresolved(call, cftr_transcript, effect.mechanism, reason=archived)
+    for candidate in (effect, earlier):
+        summary = candidate.summary()
+        for text in (summary.format("compact"), summary.format("oneline"),
+                     summary.format("detailed"), candidate._repr_html_()):
+            assert "CPX" not in text
+            assert "Allele structure unknown" in text
+    assert earlier.reason == archived
+
+
 def test_special_effects_sv_intergenic_and_unresolved(cftr_transcript):
     # Canonical splice donor with multiple candidates
     v_splice = Variant("7", 117_531_114, "G", "A", genome=ensembl_grch38)

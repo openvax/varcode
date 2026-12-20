@@ -20,7 +20,7 @@ from typing import Literal
 from .contigs import annotation_contig_name
 from .genome_sequence import reference_range
 from .genomic_layout import GenomicLayout, LayoutSegment, SequenceUnavailable, UnsupportedLayoutEdit
-from .structural_variant import CPX_UNRESOLVED_REASON, StructuralVariant
+from .structural_variant import COMPLEX_VARIANT_REASON, StructuralVariant
 from .variant import Variant
 
 
@@ -64,7 +64,7 @@ def edit_span(variant: Variant) -> tuple[int, int]:
         return variant.start, variant.end
     kind = variant.sv_type
     if kind == "CPX":
-        raise UnsupportedLayoutEdit(CPX_UNRESOLVED_REASON)
+        raise UnsupportedLayoutEdit(COMPLEX_VARIANT_REASON)
     if kind not in ("DEL", "DUP", "INV", "INS"):
         raise UnsupportedLayoutEdit(f"{kind} does not specify a single local path")
     if (variant.info.get("imprecise") or variant.info.get("IMPRECISE")

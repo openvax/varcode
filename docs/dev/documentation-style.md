@@ -47,6 +47,9 @@ name; explain it in a sentence or give it a row in a table.
 
 ## Describing variant consequences
 
+Write “complex variant” in reader-facing text. Keep caller codes in raw
+records and machine-readable fields.
+
 Use the [structural variant terminology](../structural_variants.md#interpret-a-structural-call).
 Name the specific information available, such as breakpoint locations,
 breakend orientations, adjacencies, exon intervals or splice sites.

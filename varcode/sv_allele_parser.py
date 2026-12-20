@@ -552,7 +552,7 @@ def parse_symbolic_alt(
     insertion at POS and record the one-based REF position in info.
 
     Legacy Sniffles and SURVIVOR deletions with ALT=N require an explicit
-    END. Compound calls retain both labels as CPX with no inferred junction.
+    END. Complex variants retain both labels without inferring a junction.
     """
     if not alt:
         return None
