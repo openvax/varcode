@@ -9,6 +9,7 @@ from varcode.genomic_layout import GenomicLayout, LayoutSegment
 from varcode.nucleotides import reverse_complement
 from varcode.product_coordinates import PositionCache, first_shifted_codon
 from varcode.transcript_layout import (
+    ProductCache,
     _assemble_product,
     build_exon_runs,
     classify_products,
@@ -246,3 +247,26 @@ def test_frame_shift_accounts_for_unmapped_bases_and_last_copy_of_repeated_origi
     assert first_shifted_codon((1, 2, 3, 4, 5), (1, 2, 3, None, 4, 5), 0, 0) == 1
     assert first_shifted_codon((1, 2, 3, 4, 5), (1, 2, 3, None, 4, 5), 3, 4) is None
     assert first_shifted_codon((8, 9, 8, 9), (8, 9), 0, 0) == 0
+
+
+def test_repeated_splice_products_share_strings_but_not_evidence():
+    transcript = Transcript()
+    layout = GenomicLayout.from_transcript(transcript, flank=0, sequence_provider=provider())
+    cache = ProductCache(transcript, layout.sequence_provider)
+    intervals = ((0, 3), (5, 8), (10, 13), (15, 18))
+    first, second = [
+        _assemble_product(transcript, layout, intervals, (), {"plan": i}, cache)
+        for i in (1, 2)]
+    assert first.cdna_sequence == "ATGCAAGCTTAG"
+    assert first.protein_sequence == "MQA"
+    assert first.cdna_sequence is second.cdna_sequence
+    assert first.protein_sequence is second.protein_sequence
+    assert first.evidence["plan"] == 1 and second.evidence["plan"] == 2
+    assert cache.translate.cache_info().hits == 1
+    changed = layout.replace(5, 8, (LayoutSegment("x", 6, 8, sequence="AAA"),))
+    third = _assemble_product(transcript, changed, intervals, (), {}, cache)
+    assert third.protein_sequence == "MKA"
+    assert third.evidence["genomic_positions"] is first.evidence["genomic_positions"]
+    with pytest.raises(ValueError, match="provider"):
+        other = GenomicLayout(layout.segments, provider())
+        _assemble_product(transcript, other, intervals, (), {}, cache)

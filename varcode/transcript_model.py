@@ -57,6 +57,7 @@ from .splice_graph import (
 from .transcript_layout import (
     DEFAULT_CRYPTIC_SPLICE_POLICY,
     CrypticSplicePolicy,
+    ProductCache,
     build_exon_runs,
     classify_products,
     realize_splice_plan,
@@ -420,7 +421,7 @@ def _realize_outcomes(
         transcript, flank=flank, sequence_provider=sequence_provider)
     # Coordinate paths can recur across both phase assignments and splice
     # plans. Keep only the returned tuples alive once this prediction ends.
-    position_cache = PositionCache()
+    position_cache = None
     for phase_hypothesis in phase_hypotheses:
         baseline_layout = reference.apply_variants(phase_hypothesis.cis)
         try:
@@ -515,6 +516,10 @@ def _realize_outcomes(
         except HypothesisLimitError as error:
             raise HypothesisLimitError(max_hypotheses) from error
 
+        if position_cache is None:
+            position_cache = (
+                ProductCache(transcript, reference.sequence_provider)
+                if len(phase_hypotheses) > 1 or len(plans) > 1 else PositionCache())
         baseline_status_tuple = tuple(baseline_statuses.values())
         mutant_status_tuple = tuple(mutant_statuses.values())
         baseline_products_by_plan = {}
