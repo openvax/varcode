@@ -6,13 +6,13 @@ Unified mutant-transcript modeling, polyploid and germline phasing, structural-v
 
 *¹ Personalized Immunotherapy Research Lab (PIRL), Lineberger Comprehensive Cancer Center, University of North Carolina at Chapel Hill, Chapel Hill, NC, USA · ² Hammer Lab, Department of Genetics and Genomic Sciences, Icahn School of Medicine at Mount Sinai, New York, NY, USA · \*Correspondence: alex.rubinsteyn@unc.edu*
 
-**Varcode 15.4.1 · December 19, 2026** · [Download Technical Report PDF](assets/technical-report/varcode-technical-report.pdf) · [Download Word](assets/technical-report/varcode-technical-report.docx) · [Preprint PDF](https://github.com/openvax/varcode/blob/main/preprint/varcode-preprint-main.pdf) · [Benchmark suite](https://github.com/openvax/varcode/blob/main/benchmarks/technical_report/run_benchmarks.py)
+**Varcode 15.5.0 · December 19, 2026** · [Download Technical Report PDF](assets/technical-report/varcode-technical-report.pdf) · [Download Word](assets/technical-report/varcode-technical-report.docx) · [Preprint PDF](https://github.com/openvax/varcode/blob/main/preprint/varcode-preprint-main.pdf) · [Benchmark suite](https://github.com/openvax/varcode/blob/main/benchmarks/technical_report/run_benchmarks.py)
 
 ### Abstract
 
 Variant effect predictors sit at the base of cancer genomics and personalized immunotherapy pipelines, yet most annotators evaluate each somatic call as an isolated single-site edit against a haploid reference genome. In tumors, candidate targets depend on the exact protein translated from a patient’s chromosome copy: nearby germline polymorphisms and cis-linked somatic mutations modify major histocompatibility complex (MHC) epitope windows, canonical splice-site disruptions cause exon skipping or intron retention, structural rearrangements generate chimeric reading frames, and translated noncanonical open reading frames (ncORFs) extend the coding proteome beyond canonical annotations.
 
-We present **Varcode** (`v15.4.1`), an open-source Python library for haplotype- and isoform-aware variant effect prediction and mutant protein realization. Varcode models single-nucleotide variants (SNVs), indels, cis haplotypes, splice disruptions, structural variants (SVs), ncORFs, and variant-created start codons on a shared coordinate-preserving layout engine (`GenomicLayout` and `MutantTranscript`). It composes somatic calls against explicit patient germline baselines (`GermlineContext`), partitions phased diploid and polyploid blocks directly by chromosome copy slot without inventing absent chimeras, and surfaces incomplete coding sequence (CDS) boundaries and hypothesis-budget limits explicitly rather than guessing.
+We present **Varcode** (`v15.5.0`), an open-source Python library for haplotype- and isoform-aware variant effect prediction and mutant protein realization. Varcode models single-nucleotide variants (SNVs), indels, cis haplotypes, splice disruptions, structural variants (SVs), ncORFs, and variant-created start codons on a shared coordinate-preserving layout engine (`GenomicLayout` and `MutantTranscript`). It composes somatic calls against explicit patient germline baselines (`GermlineContext`), partitions phased diploid and polyploid blocks directly by chromosome copy slot without inventing absent chimeras, and surfaces incomplete coding sequence (CDS) boundaries and hypothesis-budget limits explicitly rather than guessing.
 
 Across six public human and canine somatic cohorts (201,490 variant records; 525,970 transcript effects), Varcode’s default `dna` annotator matches its full `transcript_model` engine across 18,077/18,077 (100.00%) paired benchmark effects. Against Ensembl VEP v113 on HCC1395 (Ensembl 105 GRCh38), Varcode achieves 4,304/4,304 (100.00%) non-splice `protein_coding` concordance, 980/980 (100.00%) exact full mutant protein identity, and 33/33 (100.00%) byte-for-byte frameshift tail agreement with VEP `--plugin Frameshift`, while realizing mutant protein sequences on 66 canonical splice-site effects that VEP leaves untranslated. Against VEP 99 on canine osteosarcoma (2,141 records), Varcode matches 1,956/1,957 (99.95%) complete-CDS records and flags all 184 partial-CDS or `IG_V_gene` boundaries. Composing HCC1395 somatic calls with matched HCC1395BL germline variants and phased haplotypes alters 89/398 (22.36%) full mutant proteins, changes MHC-I 9-mer (7/398, 1.76%) and MHC-II 15-mer (8/398, 2.01%) windows, and reclassifies `VCX` p.P194L to a 3′ untranslated region (UTR) variant. Adding `ORFdata` (67,529 ncORFs) and de novo start discovery expands HCC1395 (+12 ncORF, 30 created-ORF) and COLO829 (+7 ncORF, 17 created-ORF) coding candidates. Native validation reaches 100.0% across `dbNSFP` (110/110), native canine `ROS_Cfam_1.0` alleles (10/10), and circular `HBV X04615.1` (120/120).
 
@@ -231,6 +231,25 @@ The [memory benchmark](https://github.com/openvax/varcode/blob/v15.4.1/benchmark
 | Insertion | 64 | 128 → 2 | 421.7 → 124.6 | 1.1149 → 0.3600 |
 
 Run the benchmark with `--hets 0` and `--hets 6`, each with and without `--insertion`, setting `PYTHONPATH` to the checkout under test. The output digests matched between versions for each case. Serialized effects also matched byte for byte on seven phased GRCh38 cases using Ensembl 81 transcripts ENST00000003084 (CFTR) and ENST00000269305 (TP53), including a CFTR splice-site change.
+
+### Whole-genome annotation and sequence reuse
+
+The [WGS benchmark](https://github.com/openvax/varcode/blob/v15.5.0/benchmarks/technical_report/wgs_memory.py) reads the complete public somatic VCFs with Ensembl 93. A fresh Python 3.12 process per cohort and version runs the DNA annotator twice on the same inputs, consuming effects as they are produced. The first pass includes initial annotation lookups. Timings exclude VCF loading, include result hashing and use local reference caches. Peak resident memory covers the process through both passes.
+
+| Somatic WGS callset | Alleles | Effects | First pass, alleles/s | Repeat, alleles/s | Peak MiB |
+|---|---:|---:|---:|---:|---:|
+| HCC1395 SEQC2 SNVs and indels | 41,482 | 118,268 | 990 → 1,018 | 3,108 → 3,106 | 1,221 → 1,222 |
+| COLO829 NYGC v6 | 43,192 | 103,521 | 1,111 → 1,189 | 3,857 → 3,868 | 1,301 → 1,303 |
+
+Values compare 15.4.1 with 15.5.0 in one serial run. Allele, effect class, transcript identifier and mutant protein digests matched on both passes. Time varied between runs. These observations support similar whole-cohort throughput and memory use. They do not measure germline callsets or accumulation of all effects in memory.
+
+A separate stress test (`product_memory.py --hets 6 --intronic`) generates 64 phase assignments on a 60,000-base spliced product. Each assignment has the same pair of spliced sequences. Time fell from 0.700 to 0.372 s and peak memory from 117.2 to 107.7 MiB with identical output digests. Within one prediction the cache holds at most 256 materialized segments, 32 joined sequences and 32 translations. Translation reuse accounts for the transcript, exact sequence, start offset and mapped selenocysteines. Each outcome retains its own evidence. The transcript geometry cache holds frames weakly, so it can reuse intervals without retaining discarded transcript objects.
+
+### Assembly and haplotype validation
+
+[Assembly liftover](api_variants.md#assembly-liftover) requires one complete ungapped placement, including both flanks for insertions. The Ensembl GRCh38 to GRCh37 and reverse chains pinned by ORFdata 0.70.0 mapped 40,559 of 41,482 HCC1395 alleles back to their exact starting coordinates and trimmed alleles. The forward pass reported 527 ambiguous, 325 unmapped, 41 missing or ambiguous reference sequences and 30 reference disagreements. The analysis retained all failures. These counts measure consistency of placement, not independent biological validation.
+
+The [VCF phase resolver](phasing.md) groups copy slots by source, sample, chromosome, phase set and ploidy. The [CFTR inversion example](structural_variants.md#internal-inversions-and-splice-alternatives) exercises both inherited phases and splice alternatives. Its regression checks the reverse-complemented sequence, exon skipping, unresolved paths and effect archive round trip. A BRCA1 example checks orientation on the negative strand.
 
 ### Guarded interior-exon fast path (`DNAEffectAnnotator`)
 

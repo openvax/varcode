@@ -81,12 +81,13 @@ class _ExonFragment:
     last_genomic_position: int
 
 
-def _gap_is_inserted(layout, start, end):
+def _continuous_exon_gap(layout, start, end):
     if start == end:
         return True
     gap = layout.slice(start, end)
     return bool(gap.segments) and all(
-        segment.contig is None for segment in gap.segments)
+        segment.contig is None or segment.origin_kind == "inverted"
+        for segment in gap.segments)
 
 
 def build_exon_runs(transcript, layout):
@@ -95,7 +96,8 @@ def build_exon_runs(transcript, layout):
     Point edits, internal deletions, and contiguous intra-exonic tandem
     duplications (with no intervening intron) remain part of one exon run.
     Duplicated exons separated by an intron are distinct occurrences, while
-    inverted (antisense) sequence is intentionally excluded.
+    whole inverted exons are excluded. An inversion flanked by two sense
+    fragments of the same exon stays inside that exon in molecule order.
     """
     # Exons in the transcript's frame, as from_transcript lays it out.
     exons = TranscriptFrame(transcript).exon_intervals
@@ -137,7 +139,7 @@ def build_exon_runs(transcript, layout):
         if merged:
             previous = merged[-1]
             if (previous.exon_number == fragment.exon_number
-                    and _gap_is_inserted(
+                    and _continuous_exon_gap(
                         layout, previous.layout_end, fragment.layout_start)):
                 merged[-1] = _ExonFragment(
                     exon_number=previous.exon_number,

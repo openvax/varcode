@@ -81,6 +81,10 @@ def test_documentation_compare_dna():
     _run(_blocks("docs/structural_variants.md", "## Compare the DNA")[:2])
 
 
+def test_documentation_internal_inversion():
+    _run(_blocks("docs/structural_variants.md", "## Internal inversions and splice alternatives")[:1])
+
+
 def test_documentation_sv_filtering(input_directory):
     path = "docs/structural_variants.md"
     namespace = _run(_blocks(path, "## Basic usage")[:1])
