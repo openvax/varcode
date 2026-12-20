@@ -1,5 +1,9 @@
 # Change Log
 
+## v15.5.1
+
+- Clarify allele structure, breakpoint locations, adjacencies and transcript context in the structural variant guide. DNA comparison and coding annotation now report the same reason when a complex call leaves allele structure unresolved.
+
 ## v15.5.0
 
 - Release unused transcript frames and transcripts while retaining reusable exon geometry (#910).

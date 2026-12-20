@@ -80,7 +80,7 @@ TemplateSegment = Tuple[str, str, int, int, str]
 
 
 # ---------------------------------------------------------------------------
-# Junction & open-template geometry helpers
+# Exon junctions and open-template coordinates
 # ---------------------------------------------------------------------------
 
 
@@ -652,7 +652,7 @@ def _flatten_to_candidates(effect: Any, transcript: Any) -> Tuple[EffectCandidat
 # ---------------------------------------------------------------------------
 
 
-_TRANSCRIPT_GEOMETRY_CACHE: WeakKeyDictionary[
+_EXON_COORDINATE_CACHE: WeakKeyDictionary[
     Any, Optional[Tuple[str, Tuple[Tuple[int, int, int], ...], int, int]]
 ] = WeakKeyDictionary()
 _TRANSCRIPT_INTRONIC_PROTEIN_CACHE: WeakKeyDictionary[Any, Optional[str]] = (
@@ -667,12 +667,12 @@ _ACGT = frozenset("ACGT")
 _INTRONIC_SPLICE_MARGIN_BP = 7
 
 
-def _transcript_geometry_info(
+def _transcript_exon_coordinates(
     transcript: Any,
 ) -> Optional[Tuple[str, Tuple[Tuple[int, int, int], ...], int, int]]:
-    """Cached per-transcript exon geometry without loading cDNA or protein FASTAs."""
+    """Return strand, exon spans with cDNA offsets and transcript bounds without loading sequences."""
     try:
-        return _TRANSCRIPT_GEOMETRY_CACHE[transcript]
+        return _EXON_COORDINATE_CACHE[transcript]
     except (KeyError, TypeError):
         pass
 
@@ -706,7 +706,7 @@ def _transcript_geometry_info(
         result = (strand, tuple(exon_spans_list), tx_min, tx_max)
 
     try:
-        _TRANSCRIPT_GEOMETRY_CACHE[transcript] = result
+        _EXON_COORDINATE_CACHE[transcript] = result
     except TypeError:
         pass
     return result
@@ -738,7 +738,7 @@ def _transcript_coding_info(
     transcript: Any,
     exon_spans: Tuple[Tuple[int, int, int], ...],
 ) -> Optional[Tuple[int, int, str, str]]:
-    """Cached per-transcript cDNA/CDS geometry for exonic UTR and coding fast-paths."""
+    """Cache coding offsets and sequences for exonic UTR and coding variants."""
     try:
         return _TRANSCRIPT_CODING_CACHE[transcript]
     except (KeyError, TypeError):
@@ -846,10 +846,10 @@ def _try_dna_fast_path(
     if getattr(variant, "contig", None) != getattr(transcript, "contig", None):
         return None
 
-    geometry = _transcript_geometry_info(transcript)
-    if geometry is None:
+    coordinates = _transcript_exon_coordinates(transcript)
+    if coordinates is None:
         return None
-    strand, exon_spans, tx_min, tx_max = geometry
+    strand, exon_spans, tx_min, tx_max = coordinates
 
     v_start = variant.trimmed_base1_start
     v_end = variant.trimmed_base1_end

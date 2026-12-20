@@ -30,7 +30,7 @@ from ..mutant_transcript import (
     retained_cds_start,
 )
 from ..nucleotides import reverse_complement
-from ..structural_variant import affected_span
+from ..structural_variant import CPX_UNRESOLVED_REASON, affected_span
 from .classify import classify_from_protein_diff
 from .codon_tables import codon_table_for_transcript, translate_sequence
 from .effect_classes import (
@@ -451,7 +451,7 @@ def predict_structural_variant_effect(
     if sv_type == "CPX":
         return Unresolved(
             variant, transcript, mechanism="complex_structural_variant",
-            reason="The compound SV does not specify a unique rearrangement")
+            reason=CPX_UNRESOLVED_REASON)
 
     assembly = (
         None if sv_type == "INS"

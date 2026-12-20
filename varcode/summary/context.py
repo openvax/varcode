@@ -10,7 +10,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""Feature context, splice geometry, SO terms, protein previews, and uncertainty axes."""
+"""Feature context, splice sites, SO terms, protein previews, and uncertainty axes."""
 
 from __future__ import annotations
 
@@ -155,7 +155,7 @@ def format_exon_interval(exon: Any) -> str | None:
 
 
 def detect_splice_geometry(effect: "MutationEffect") -> dict[str, Any]:
-    """Identify disrupted splice donor/acceptor and annotated exon geometry if applicable."""
+    """Identify the splice site, its offset and the affected exons when known."""
     transcript = effect.reference_transcript
     variant = getattr(effect, "variant", None)
     splice_signal = getattr(effect, "splice_signal", None)

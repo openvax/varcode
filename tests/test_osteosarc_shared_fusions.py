@@ -114,7 +114,7 @@ def fusion_breakend(target):
     return breakend(five["contig"], position, "N", alt)
 
 
-def geometry(variant):
+def breakend_locations_and_orientations(variant):
     return (variant.contig, variant.start, variant.mate_contig,
             variant.mate_start, breakend_sides(variant.symbolic_alt))
 
@@ -133,7 +133,7 @@ def test_every_fusion_target_is_checked(fusion_targets):
 
 @pytest.mark.parametrize("name", sorted(ESVEE_RECORDS))
 def test_junction_matches_esvee_record(fusion_targets, name):
-    assert geometry(fusion_breakend(fusion_targets[name])) == geometry(
+    assert breakend_locations_and_orientations(fusion_breakend(fusion_targets[name])) == breakend_locations_and_orientations(
         breakend(*ESVEE_RECORDS[name]))
 
 

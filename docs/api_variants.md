@@ -237,8 +237,10 @@ it does not establish that the queried region is absent.
 
 ::: varcode.ExonContext
 
-See [locating a variant on a transcript](structural_variants.md#locate-a-variant-on-a-transcript)
-for examples with small variants, mixed spans and unresolved rearrangements.
+See [interpreting a structural call](structural_variants.md#interpret-a-structural-call)
+for allele structure and breakend terminology. The
+[transcript context examples](structural_variants.md#locate-a-variant-on-a-transcript)
+cover small variants, mixed spans and complex calls.
 
 ::: varcode.VariantCollection
 
