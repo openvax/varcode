@@ -1,6 +1,62 @@
-"""Lossless wire representation of per-base coordinates on a cDNA product."""
+"""Per-base cDNA coordinates and their lossless run representation."""
 
-from itertools import repeat
+from collections.abc import Iterable, Iterator
+from functools import cache
+from itertools import chain, islice, repeat
+
+PositionRun = tuple[int | None, int, int]
+
+
+def append_position_run(
+        runs: list[PositionRun], first: int | None, step: int, count: int) -> None:
+    """Join contiguous runs split by edits that preserve coordinate order."""
+    if runs:
+        prev, stride, size = runs[-1]
+        following = None if prev is None else prev + stride * size
+        if stride == step and following == first:
+            runs[-1] = (prev, stride, size + count)
+            return
+    runs.append((first, step, count))
+
+
+def expand_position_runs(runs: Iterable[PositionRun]) -> Iterator[int | None]:
+    """Iterate bases in product order, preserving copies and unmapped bases."""
+    return chain.from_iterable(
+        repeat(first, count) if first is None or step == 0
+        else range(first, first + step * count, step)
+        for first, step, count in runs)
+
+
+def position_tuple(runs: tuple[PositionRun, ...]) -> tuple[int | None, ...]:
+    """Materialize the immutable public vector from its ordered runs."""
+    return tuple(expand_position_runs(runs))
+
+
+def first_shifted_codon(
+        reference: Iterable[int | None], mutant: Iterable[int | None],
+        ref_start: int, mut_start: int) -> int | None:
+    """Return the first codon with a shared base in a different reading frame.
+
+    Retain the last baseline offset for repeated origins, as in the original
+    product comparison. Unmapped bases advance the offset but cannot match.
+    """
+    offsets = {p: i for i, p in enumerate(islice(reference, ref_start, None))
+               if p is not None}
+    return min((min(i, offsets[p]) // 3
+                for i, p in enumerate(islice(mutant, mut_start, None))
+                if p in offsets and (i - offsets[p]) % 3), default=None)
+
+
+class PositionCache:
+    """Share immutable coordinate results for one prediction or archive.
+
+    The cache lives only as long as its caller. Never cache products or
+    sequence-dependent results, even when their coordinates are identical.
+    """
+
+    def __init__(self):
+        self.position_tuple = cache(position_tuple)
+        self.first_shifted_codon = cache(first_shifted_codon)
 
 
 def _position_runs(positions):
@@ -52,7 +108,7 @@ def compact_product_fields(state):
     }
 
 
-def restore_product_fields(state):
+def restore_product_fields(state, *, position_cache: PositionCache | None = None):
     """Restore exact list/tuple coordinates when reconstructing a live product."""
     if "genomic_position_runs" not in state:
         return state
@@ -67,7 +123,7 @@ def restore_product_fields(state):
     ):
         raise ValueError("Invalid genomic position vector")
     remaining = len(cdna)
-    positions: list[int | None] = []
+    runs: list[PositionRun] = []
     for run in packed["runs"]:
         if not isinstance(run, (list, tuple)) or len(run) != 3:
             raise ValueError("Invalid genomic position run")
@@ -82,10 +138,7 @@ def restore_product_fields(state):
         ):
             raise ValueError("Invalid genomic position run")
         remaining -= count
-        if first is None or step == 0:
-            positions.extend(repeat(first, count))
-        else:
-            positions.extend(range(first, first + step * count, step))
+        runs.append((first, step, count))
     if remaining:
         raise ValueError("Invalid genomic position vector")
     evidence = state.get("evidence")
@@ -93,10 +146,11 @@ def restore_product_fields(state):
         evidence = {}
     elif not isinstance(evidence, dict):
         raise ValueError("Invalid genomic position vector")
+    expand = position_tuple if position_cache is None else position_cache.position_tuple
     state["evidence"] = {
         **evidence,
-        "genomic_positions": tuple(positions)
+        "genomic_positions": expand(tuple(runs))
         if packed["container"] == "tuple"
-        else positions,
+        else list(expand_position_runs(runs)),
     }
     return state

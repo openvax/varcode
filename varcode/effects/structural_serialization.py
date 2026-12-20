@@ -30,7 +30,7 @@ from serializable.helpers import (
 )
 
 from ..effect_candidates import EffectCandidate
-from ..product_coordinates import compact_product_fields, restore_product_fields
+from ..product_coordinates import PositionCache, compact_product_fields, restore_product_fields
 
 if TYPE_CHECKING:
     from .effect_classes import MutationEffect
@@ -446,6 +446,7 @@ def structural_effect_from_dict(
             raise ValueError("Unexpected transcript-model attachment")
         objects.append(object.__new__(cls))
     started: set[int] = set()
+    position_cache = PositionCache()
 
     def decode(value: Any) -> Any:
         if isinstance(value, EffectReference):
@@ -458,7 +459,7 @@ def structural_effect_from_dict(
                 cls = type(objects[index])
                 values = decode(node_fields)
                 if cls in (RealizedTranscriptProduct, MutantTranscript):
-                    values = restore_product_fields(values)
+                    values = restore_product_fields(values, position_cache=position_cache)
                 if schema == "orf_effect_schema" and cls is ReferenceORF and "snapshot" in values:
                     restored = cls.from_dict(values["snapshot"], values["transcript"])
                     for name, item in restored.__dict__.items():

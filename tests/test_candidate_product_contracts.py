@@ -13,9 +13,12 @@ from varcode import (
     candidate_provenance,
     effect_from_json,
     effect_serialization_classes,
+    predict_transcript_model_effect,
 )
 from varcode.effects import Deletion, Intergenic, Substitution
-from varcode.product_coordinates import compact_product_fields, restore_product_fields
+from varcode.product_coordinates import (
+    PositionCache, compact_product_fields, restore_product_fields,
+)
 
 
 @pytest.fixture(scope="module")
@@ -206,3 +209,49 @@ def test_ordinary_and_deletion_intervals_use_candidate_coordinates(cftr):
     deletion = Deletion(variant, cftr, 100, cftr.protein_sequence[100:102])
     assert deletion.altered_protein_interval == (100, 100)
     assert Intergenic(variant).altered_protein_interval is None
+
+
+@pytest.mark.parametrize("ref,alt", [("T", "A"), ("", "GA")])
+def test_cftr_phase_products_share_only_immutable_coordinates(cftr, ref, alt):
+    somatic = Variant("7", 117531100, ref, alt, genome=cftr.genome)
+    germline = [Variant("7", pos, "A", "C", genome=cftr.genome)
+                for pos in (117531097, 117531103)]
+    effect = predict_transcript_model_effect(
+        [somatic], cftr, germline_variants=germline)
+    restored = effect_from_json(effect.to_json())
+    expected = tuple(pos for exon in cftr.exons for pos in range(exon.start, exon.end + 1))
+    mutated = expected if ref else expected[:607] + (None, None) + expected[607:]
+
+    def products(result):
+        outcomes = [o for c in result.candidates for o in c.outcomes]
+        assert len(outcomes) == 4
+        assert len({o.baseline.cdna_sequence for o in outcomes}) == 4
+        pairs = [(o.baseline, o.mutant) for o in outcomes]
+        for baseline, mutant in pairs:
+            assert baseline.evidence["genomic_positions"] == expected
+            assert mutant.evidence["genomic_positions"] == mutated
+            assert mutant.evidence["inserted_base_offsets"] == (() if ref else (607, 608))
+            assert baseline.cdna_sequence != mutant.cdna_sequence
+        vectors = [p.evidence["genomic_positions"] for pair in pairs for p in pair]
+        assert len({id(v) for v in vectors}) == (1 if ref else 2)
+        return pairs
+
+    original, decoded = products(effect), products(restored)
+    assert original == decoded
+    assert (original[0][0].evidence["genomic_positions"]
+            is not decoded[0][0].evidence["genomic_positions"])
+
+
+def test_archive_cache_keeps_mutable_lists_independent_and_checks_each_length():
+    cache = PositionCache()
+    state = compact_product_fields(dict(
+        cdna_sequence="ACG", evidence={"genomic_positions": [4, 3, 2]}))
+    first = restore_product_fields(state, position_cache=cache)
+    first["evidence"]["genomic_positions"][0] = 99
+    second = restore_product_fields(state, position_cache=cache)
+    assert second["evidence"]["genomic_positions"] == [4, 3, 2]
+    state["genomic_position_runs"]["container"] = "tuple"
+    immutable = restore_product_fields(state, position_cache=cache)
+    assert immutable["evidence"]["genomic_positions"] == (4, 3, 2)
+    with pytest.raises(ValueError, match="genomic position"):
+        restore_product_fields({**state, "cdna_sequence": "AC"}, position_cache=cache)
