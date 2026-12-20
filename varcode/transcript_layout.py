@@ -201,9 +201,14 @@ def junction_signature(transcript, runs):
 
 
 def _start_codon_first_position(transcript):
-    if not getattr(transcript, "start_codon_complete", True):
-        return None
-    positions = tuple(transcript.start_codon_positions)
+    # A bound ORF can supply its own start on a host without an annotated
+    # start. Consult the host annotation only if the position lookup fails.
+    try:
+        positions = tuple(transcript.start_codon_positions)
+    except ValueError:
+        if getattr(transcript, "start_codon_complete", None) is False:
+            return None
+        raise
     if not positions:
         return None
     return max(positions) if transcript.on_backward_strand else min(positions)
