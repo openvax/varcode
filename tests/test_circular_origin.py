@@ -9,7 +9,9 @@ and 5' ends is wider than the layout flanks. Varcode is compared with an
 independent reading of the mutated circle, and on the real HBV genome.
 """
 
+import gc
 import random
+import weakref
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -559,6 +561,25 @@ def test_transcript_frame_caches_exon_intervals_and_loads_exons_lazily():
     f3 = TranscriptFrame(tx)
     assert f3 is not f1
     assert f3.exon_intervals == ((100, 150), (200, 250), (300, 350))
+    del f1, f2, tx
+    gc.collect()
+    assert [e.start for e in f3.exons] == [100, 200, 300]
+
+
+def test_frame_cache_releases_temporary_transcripts():
+    from pyensembl import Transcript
+
+    tx = Transcript("tx", "tx", "1", 101, 540, "+", "lncRNA", "gene", None)
+    tx.exon_intervals = [(101, 140), (501, 540)]
+    frame = TranscriptFrame(tx)
+    refs = weakref.ref(tx), weakref.ref(frame)
+    del tx
+    gc.collect()
+    assert frame.transcript is refs[0]()
+    assert frame.exon_intervals == ((101, 140), (501, 540))
+    del frame
+    gc.collect()
+    assert all(ref() is None for ref in refs)
 
 
 def test_intergenic_and_gene_indexed_transcript_lookup(monkeypatch):

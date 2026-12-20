@@ -102,6 +102,20 @@ def in_transcript_order(blocks, backward):
     return tuple(sorted(blocks, reverse=backward))
 
 
+@dataclass(slots=True)
+class FrameGeometry:
+    """Cache geometry without owning the transcript, its exons or its frame."""
+
+    source: list | tuple
+    count: int
+    backward: bool
+    join: OriginJoin | None
+    intervals: tuple[tuple[int, int], ...]
+    start: int
+    end: int
+    frame: weakref.ReferenceType
+
+
 _TRANSCRIPT_FRAME_CACHE: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()
 
 
@@ -136,10 +150,23 @@ class TranscriptFrame:
                 except TypeError:
                     cached = None
                 if (cached is not None
-                        and cached[0] is raw_intervals
-                        and cached[1] == len(raw_intervals)
-                        and cached[2] == backward):
-                    return cached[3]
+                        and cached.source is raw_intervals
+                        and cached.count == len(raw_intervals)
+                        and cached.backward == backward):
+                    frame = cached.frame()
+                    if frame is not None and frame.transcript is transcript:
+                        return frame
+                    frame = super().__new__(cls)
+                    frame.transcript = transcript
+                    frame.contig = transcript.contig
+                    frame.backward = backward
+                    frame.join = cached.join
+                    frame.exon_intervals = cached.intervals
+                    frame.start, frame.end = cached.start, cached.end
+                    frame._exons = None
+                    frame._initialized = True
+                    cached.frame = weakref.ref(frame)
+                    return frame
         return super().__new__(cls)
 
     def __init__(self, transcript):
@@ -187,8 +214,11 @@ class TranscriptFrame:
         self._initialized = True
         if type(self) is TranscriptFrame and isinstance(raw_intervals, (list, tuple)):
             try:
-                _TRANSCRIPT_FRAME_CACHE[transcript] = (
-                    raw_intervals, len(raw_intervals), backward, self)
+                # A frame owns its transcript for lazy exon access. A strong
+                # value here would keep the weak key alive forever.
+                _TRANSCRIPT_FRAME_CACHE[transcript] = FrameGeometry(
+                    raw_intervals, len(raw_intervals), backward, join, intervals,
+                    self.start, self.end, weakref.ref(self))
             except TypeError:
                 pass
 

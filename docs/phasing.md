@@ -25,7 +25,11 @@ effects = phased_variants.effects(phase_resolver=phaser)
 The resolver uses phased `GT` and `PS` fields from the loaded collection.
 Use one resolver per sample. Phase-set tags are local to their source VCF:
 matching tags in independently produced tumor and normal files do not establish
-relative phase. A joint call set or molecular evidence is needed.
+relative phase. The same rule applies when phased calls omit `PS`. To supply
+external phase evidence, construct the resolver from a jointly phased VCF
+containing both alleles and query it with variants from the separate files.
+A fully called homozygous ALT shares a copy with any called ALT on the same
+chromosome regardless of phase set.
 
 Individual effects remain alongside joint results. The built-in `dna` annotator
 returns a classified joint effect with phase/splice candidates, composing
