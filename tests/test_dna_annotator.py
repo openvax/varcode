@@ -970,7 +970,7 @@ def test_dna_utr_fast_path_parity_and_boundary_guards(monkeypatch):
 
 
 def test_dna_deep_intronic_fast_path_skips_cdna_sequence_load():
-    """Deep-intronic fast path uses exon geometry + protein sequence without loading cDNA."""
+    """The deep-intronic fast path uses exon coordinates and protein sequence without loading cDNA."""
     from varcode.effects.effect_classes import Intronic
 
     met = GENOME.transcript_by_id("ENST00000397752")

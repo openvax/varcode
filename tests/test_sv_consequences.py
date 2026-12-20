@@ -1,4 +1,4 @@
-"""Structural consequences use the spliced coding edit, not event geometry."""
+"""Structural consequences reflect the change to the spliced coding sequence."""
 
 import pytest
 from pyensembl import cached_release

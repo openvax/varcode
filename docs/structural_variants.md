@@ -60,15 +60,45 @@ sequence differs from the genomic span. This requires a Sniffles 1 or
 SURVIVOR 1 method or source, a multi-base REF and `SVTYPE=DEL`.
 
 Varcode reports ambiguous combinations such as `<DEL/INV>`, `<INVDUP>`
-and sequence-resolved `DUP/INS` as `sv_type="CPX"`. SURVIVOR sometimes
+and `DUP/INS` with a literal ALT as `sv_type="CPX"`. SURVIVOR sometimes
 reports a simpler SVTYPE than the original ALT. Read both `original_alt`
-and `info["svtype"]` when present. Coding consequences are `Unresolved`
-because these records leave the rearrangement ambiguous.
+and `info["svtype"]` when present. A literal sequence can still leave its
+placement unknown. Varcode reports the coding consequence as `Unresolved`
+when the record leaves the allele structure unresolved.
 
 Batch annotation warns and returns `Failure` for primary contigs absent
 from the annotation. To exclude those records before annotation, call
 `variants.on_annotated_contigs()` or pass `--skip-unannotated-contigs`.
 A missing mate alone leaves the primary breakend available for annotation.
+
+## Interpret a structural call
+
+A caller's **event description** names a proposed change, such as an
+inverted duplication. To compare callers, first ask which parts of the
+allele each record specifies.
+
+| Term | What it tells you |
+|---|---|
+| Breakpoint location | Where a reference segment ends or begins. `breakpoints` reports contigs and 1-based positions. |
+| Breakend orientation | Which side of the breakpoint is retained. `Breakend.keeps` is left, right or unknown. |
+| Adjacency | Which two breakends are joined. Each pair in `junctions` represents one novel DNA adjacency. |
+| Allele structure | The order, orientation and number of copies of the segments that make up the allele. |
+| Allele path | One proposed traversal of those segments, including any inserted bases. |
+| Allele sequence | The DNA bases obtained by following that path. |
+
+The [VCF specification](https://samtools.github.io/hts-specs/VCFv4.5.pdf)
+describes a novel adjacency using two breakends. A complex call can
+report two breakpoint locations while leaving their orientations or
+pairing unknown. An empty `junctions` tuple for such a call means Varcode
+could not infer an adjacency.
+
+**Transcript context** locates the call relative to a reference
+transcript's exons and introns. **Transcript structure** describes which
+segments a transcript contains and how they are spliced. Compare the
+resulting RNA bases for **transcript sequence** identity and the translated
+amino acids for **protein product** identity. Different transcripts can
+encode the same protein. A predicted product alone cannot establish
+expression.
 
 ## Locate a variant on a transcript
 
@@ -81,6 +111,8 @@ the reported bounds of HCC1395 call 7619 in VPS13B on GRCh38.
 from varcode import StructuralVariant, Variant
 
 call = StructuralVariant("8", 99034445, "CPX", end=99034464, genome=81)
+assert call.breakpoints == (("8", 99034445), ("8", 99034464))
+assert call.junctions == ()
 context = next(c for c in call.exon_contexts()
                if c.transcript.id == "ENST00000357162")
 assert context.locus_kind == "reported_span"
@@ -92,8 +124,8 @@ assert [(e.start, e.end) for e in context.flanking_exons] == [
 
 Exons 2 and 3 are useful starting points for a downstream assembly tool
 even if neither reported endpoint appears in the expressed sequence.
-The interval localizes the call. It does not establish a deletion, a new
-junction or which isoform is expressed.
+Here the transcript context is known. The allele structure and the
+expressed transcript sequence remain unresolved.
 
 A deletion can touch both an intron and an exon. The first base in this
 padded allele is retained.
@@ -149,6 +181,11 @@ assert result.status == "equivalent"
 assert (result.contig, result.start, result.end) == ("1", 2, 5)
 assert result.left_sequence == result.right_sequence == "AGTCGTC"
 ```
+
+The first allele path copies the reference segment GTC. The second inserts
+TCG at a different position. Both give the allele sequence `AGTCGTC` over
+the comparison interval. This match leaves the origin of the added bases
+open. It makes no claim about splicing or translation.
 
 For real data, omit `sequence_provider` to use the input genomes'
 [reference DNA](api_variants.md#chromosome-dna). A custom reader receives

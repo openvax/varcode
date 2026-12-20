@@ -72,18 +72,20 @@ SV_TYPES = frozenset({
     "INS",     # insertion (often mobile element; see INS:ME:* below)
     "CNV",     # copy number variant (unspecified direction)
     "BND",     # breakend (half of a translocation / complex rearrangement)
-    "CPX",     # complex event with unresolved structure
+    "CPX",     # complex call with unresolved allele structure
 })
+
+
+CPX_UNRESOLVED_REASON = "The CPX record leaves allele structure unresolved"
 
 
 class Breakend(NamedTuple):
     """One end of a novel adjacency.
 
-    ``position`` is the last base the rearrangement keeps on that side,
-    and ``keeps`` says which side that is: ``"left"`` keeps the bases up
-    to and including ``position``, ``"right"`` those from ``position``
-    on. ``keeps`` is ``None`` when the record didn't say — a breakend
-    ALT varcode couldn't read.
+    ``contig`` and ``position`` locate the retained base at the breakpoint.
+    ``keeps`` describes breakend orientation. ``"left"`` retains bases up to
+    and including ``position``. ``"right"`` retains bases from ``position``
+    onward. ``None`` means the orientation is unknown.
     """
 
     contig: str
@@ -456,15 +458,15 @@ class StructuralVariant(Variant):
 
     @property
     def junctions(self) -> Tuple[Tuple[Breakend, Breakend], ...]:
-        """The novel adjacencies this variant creates, each a pair of
-        :class:`Breakend` ends.
+        """Novel DNA adjacencies represented as pairs of :class:`Breakend` objects.
 
         One junction for a breakend record (its own position joined to
         its mate), and one for a deletion or tandem duplication. A
         symbolic inversion has two, since it joins both of its ends; an
         inversion built from one breakend pair has only the junction
-        that pair observed. Empty for insertions, CNVs and single
-        breakends, which have no second end to join.
+        that pair observed. Insertions, CNVs, single breakends and CPX
+        calls return an empty tuple. For CPX, the reported breakpoint
+        locations alone cannot establish which ends are adjacent.
 
         Positions follow the VCF symbolic-allele convention that
         ``start`` is the base before the event, so a deletion joins
@@ -572,11 +574,12 @@ class StructuralVariant(Variant):
 
     @property
     def breakpoints(self) -> Tuple[Tuple[str, int], ...]:
-        """Distinct ``(contig, position)`` breakpoints of this variant's
-        junctions, for consumers that read sequence around them
-        (cryptic-exon and splice-window scans). CPX reports both supplied
-        endpoints without assuming a junction. Other variants without
-        junctions report their start."""
+        """Distinct breakpoint locations as 1-based ``(contig, position)`` pairs.
+
+        CPX reports the supplied endpoints without assuming an adjacency.
+        Other variants without junctions report their start. For breakend
+        orientations and pairings, inspect ``junctions``.
+        """
         if self.sv_type == "CPX" and self.start != self.end:
             return ((self.contig, self.start), (self.contig, self.end))
         loci = []

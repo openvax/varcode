@@ -45,6 +45,16 @@ inline code for literal API symbols, parameters, fields, values, and commands.
 Do not combine bold and inline code styling just to emphasize a field or symbol
 name; explain it in a sentence or give it a row in a table.
 
+## Describing variant consequences
+
+Use the [structural variant terminology](../structural_variants.md#interpret-a-structural-call).
+Name the specific information available, such as breakpoint locations,
+breakend orientations, adjacencies, exon intervals or splice sites.
+Reserve *allele structure* for the arrangement of DNA segments. When two
+calls are equivalent, say whether they share an allele sequence, transcript
+structure, transcript sequence or protein product. State separately which
+properties remain unknown.
+
 ## Examples and presentation
 
 Prefer complete, copyable examples with imports and pinned reference releases

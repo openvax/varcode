@@ -18,8 +18,8 @@ reaches PyEnsembl as exons in transcript order (``exon_number``) that step
 back once, onto base 1. The step is the origin: contiguous sequence, not a
 splice junction.
 
-Varcode asks geometric questions about a transcript in its *frame*:
-coordinates in which the transcript runs monotonically along its strand.
+Varcode maps exon intervals into a transcript's *frame*, a coordinate
+system in which the transcript runs monotonically along its strand.
 On a linear contig the frame is the genome's own coordinates. For a
 transcript joined across an origin, the frame reads the stretch that starts
 at base 1 one contig length further on, which makes the transcript an
@@ -103,8 +103,8 @@ def in_transcript_order(blocks, backward):
 
 
 @dataclass(slots=True)
-class FrameGeometry:
-    """Cache geometry without owning the transcript, its exons or its frame."""
+class CachedExonIntervals:
+    """Cache exon intervals without retaining the transcript, exons or frame."""
 
     source: list | tuple
     count: int
@@ -216,7 +216,7 @@ class TranscriptFrame:
             try:
                 # A frame owns its transcript for lazy exon access. A strong
                 # value here would keep the weak key alive forever.
-                _TRANSCRIPT_FRAME_CACHE[transcript] = FrameGeometry(
+                _TRANSCRIPT_FRAME_CACHE[transcript] = CachedExonIntervals(
                     raw_intervals, len(raw_intervals), backward, join, intervals,
                     self.start, self.end, weakref.ref(self))
             except TypeError:

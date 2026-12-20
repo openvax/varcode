@@ -759,7 +759,7 @@ def _variant_cdna_span(transcript, frame, variant):
     return spans[0]
 
 
-def _transcript_intron_geometry(frame):
+def _introns_and_splice_windows(frame):
     """Return ``(introns, splice_windows)`` in ``TranscriptFrame`` coordinates.
 
     Each intron entry is ``(intron_idx, intron_span, donor_win, acceptor_win,
@@ -1028,7 +1028,7 @@ def _select_context_germline(
     from .germline_phasing import partition_local_phase_blocks
 
     frame = TranscriptFrame(transcript)
-    introns, splice_windows = _transcript_intron_geometry(frame)
+    introns, splice_windows = _introns_and_splice_windows(frame)
 
     # Stage 1: collect exonic (+ splice-signal flank) and somatic-overlapping variants.
     seen: set = set()
@@ -1094,7 +1094,7 @@ def _select_context_germline(
             or not has_complete_coding_sequence(transcript)):
         return collected_tuple, homozygous_all, ()
 
-    # Extract CDS geometry; fall back conservatively if stub transcript lacks offsets.
+    # Some transcript adapters lack coding sequence offsets.
     try:
         start_offsets = tuple(transcript.start_codon_spliced_offsets)
         stop_offsets = tuple(transcript.stop_codon_spliced_offsets)

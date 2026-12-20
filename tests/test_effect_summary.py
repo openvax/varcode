@@ -316,7 +316,7 @@ def test_equivalence_deduplication_and_validation(cftr_transcript):
         effect.format_summary("invalid")  # type: ignore[arg-type]
 
 
-def test_reverse_strand_splice_geometry():
+def test_reverse_strand_splice_site_context():
     # TP53 is on reverse strand (chr17, -) in GRCh38 Ensembl 81
     tp53_tx = ensembl_grch38.transcript_by_id("ENST00000269305")
     assert tp53_tx.on_backward_strand

@@ -319,7 +319,7 @@ def summarize_effect(
         )
 
     uncertainty_axes = infer_uncertainty_axes(effect)
-    splice_geom = detect_splice_geometry(effect)
+    splice_context = detect_splice_geometry(effect)
     transcript = effect.reference_transcript
 
     raw_candidates = effect.candidates
@@ -404,7 +404,7 @@ def summarize_effect(
                 effect_type=type(ceff).__name__,
                 label=safe_short_label(ceff),
                 mechanisms=mechs,
-                mechanism_label=mechanism_label(cand, splice_geom, transcript),
+                mechanism_label=mechanism_label(cand, splice_context, transcript),
                 phase_states=pstates,
                 protein=protein,
                 evidence=ev_summary,
@@ -498,7 +498,7 @@ def summarize_effect(
         notes=tuple(dict.fromkeys(agg_notes)),
     )
 
-    feature_context = build_feature_context(effect, uncertainty_axes, splice_geom)
+    feature_context = build_feature_context(effect, uncertainty_axes, splice_context)
     invariant = _detect_invariant(all_outcomes, search_status=search_status)
 
     orf = getattr(effect, "orf", None)

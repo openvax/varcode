@@ -20,13 +20,13 @@ from typing import Literal
 from .contigs import annotation_contig_name
 from .genome_sequence import reference_range
 from .genomic_layout import GenomicLayout, LayoutSegment, SequenceUnavailable, UnsupportedLayoutEdit
-from .structural_variant import StructuralVariant
+from .structural_variant import CPX_UNRESOLVED_REASON, StructuralVariant
 from .variant import Variant
 
 
 @dataclass(frozen=True, slots=True)
 class SequenceComparison:
-    """Result of comparing DNA over one common reference interval.
+    """Result of comparing allele sequences over one common reference interval.
 
     Inspect ``status`` explicitly. Truth testing raises TypeError so an
     unresolved result cannot be mistaken for either a match or a difference.
@@ -34,7 +34,7 @@ class SequenceComparison:
     Attributes
     ----------
     status : {"equivalent", "different", "unresolved"}
-        Exact string comparison, or unresolved when either path is unknown.
+        Exact DNA comparison, or unresolved when either allele sequence is unknown.
     reason : str or None
         Diagnostic for an unresolved comparison.
     contig : str or None
@@ -63,6 +63,8 @@ def edit_span(variant: Variant) -> tuple[int, int]:
     if not isinstance(variant, StructuralVariant):
         return variant.start, variant.end
     kind = variant.sv_type
+    if kind == "CPX":
+        raise UnsupportedLayoutEdit(CPX_UNRESOLVED_REASON)
     if kind not in ("DEL", "DUP", "INV", "INS"):
         raise UnsupportedLayoutEdit(f"{kind} does not specify a single local path")
     if (variant.info.get("imprecise") or variant.info.get("IMPRECISE")
@@ -128,7 +130,7 @@ def compare_variant_sequences(
         *,
         sequence_provider: Callable[[str, int, int], str] | None = None,
 ) -> SequenceComparison:
-    """Compare two local haplotypes by exact forward-strand DNA.
+    """Compare the forward DNA sequences of two local allele paths.
 
     Parameters
     ----------
@@ -149,7 +151,8 @@ def compare_variant_sequences(
         unresolved for missing or ambiguous DNA, conflicting REF, uncertain
         breakpoints, unsupported rearrangements, overlapping edits (including
         insertion anchors), incompatible loci or two empty sides.
-        This does not infer phase, genotype or mechanism.
+        Matching DNA can arise from different allele structures. The comparison
+        does not infer phase, genotype, event history or an expressed product.
 
     Raises
     ------

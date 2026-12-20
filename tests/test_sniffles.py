@@ -5,7 +5,9 @@ from pathlib import Path
 import pytest
 from pyensembl import cached_release
 
-from varcode import StructuralVariant, VariantCollection, load_vcf, parse_symbolic_alt
+from varcode import (
+    StructuralVariant, VariantCollection, compare_variant_sequences, load_vcf, parse_symbolic_alt,
+)
 from varcode.effects import Unresolved
 from varcode.effects.structural import predict_structural_variant_effect
 from varcode.genomic_layout import GenomicLayout, LayoutSegment, UnsupportedLayoutEdit
@@ -88,8 +90,13 @@ def test_compound_allele_does_not_imply_deletion_or_fusion():
     pos = tx.exons[4].start + 15
     v = parse_symbolic_alt(tx.contig, pos, "N", "<DEL/INV>",
                            info={"SVTYPE": "DEL", "END": pos + 6}, genome=genome)
+    comparison = compare_variant_sequences(v, [])
+    assert comparison.status == "unresolved"
+    assert "allele structure" in comparison.reason
     for effect in (predict_structural_variant_effect(v, tx), v.effect_on_transcript(tx)):
         assert isinstance(effect, Unresolved)
+        assert effect.mechanism == "complex_structural_variant"
+        assert effect.reason == comparison.reason
         assert effect.mutant_protein_sequence is None
     layout = GenomicLayout((LayoutSegment(tx.contig, pos, pos + 6, sequence="AGACTCA"),))
     with pytest.raises(UnsupportedLayoutEdit, match="CPX"):
