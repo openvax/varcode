@@ -12,7 +12,9 @@
 
 """Projection and translation of coordinate-aware genomic layouts."""
 
+from collections.abc import Iterator
 from dataclasses import dataclass, field
+from itertools import islice
 from typing import Any, Callable, Optional
 
 from serializable import DataclassSerializable
@@ -26,7 +28,9 @@ from .cryptic_exons import (
     score_donor,
 )
 from .circular_origin import TranscriptFrame
-from .genomic_layout import SequenceUnavailable
+from .genomic_layout import GenomicLayout, LayoutSegment, SequenceUnavailable
+from .product_coordinates import (
+    PositionCache, PositionRun, append_position_run, first_shifted_codon, position_tuple)
 from .effects.classify import attach_transcript_models, classify_from_protein_diff
 from .effects.codon_tables import (
     codon_table_for_transcript,
@@ -225,64 +229,56 @@ def _translate_from_start(transcript, cdna, start, pieces):
     return protein, True, start_codon, translated_completeness(coding, protein, codon_table)
 
 
-def _assemble_product(transcript, layout, intervals, junctions, evidence):
+def segment_position_runs(
+        segment: LayoutSegment, layout: GenomicLayout) -> Iterator[PositionRun]:
+    """Yield (first position, step, count) runs, splitting at circular origins."""
+    remaining = segment.length
+    if segment.start is None or segment.end is None:
+        yield None, 0, remaining
+        return
+    step = 1 if segment.strand == "+" else -1
+    first = segment.start if step == 1 else segment.end
+    length = layout.circular_contigs.get(segment.contig) if segment.contig is not None else None
+    if length is None:
+        yield first, step, remaining
+        return
+    if length <= 0:
+        raise ValueError("Circular contig length must be positive")
+    first = layout.genomic(segment.contig, first)
+    while remaining:
+        count = min(remaining, length - first + 1 if step == 1 else first)
+        yield first, step, count
+        remaining -= count
+        first = 1 if step == 1 else length
+
+
+def _assemble_product(transcript, layout, intervals, junctions, evidence, position_cache=None):
     """Assemble and translate one selected path without losing base origins."""
     pieces = tuple(layout.slice(start, end) for start, end in intervals)
     cdna = "".join(piece.materialize() for piece in pieces)
     target = _start_codon_first_position(transcript)
-    tx_contig = transcript.contig
-    circular_contigs = layout.circular_contigs
     start = None
-    genomic_positions = []
-    inserted_offsets = []
+    positions: list[PositionRun] = []
+    inserted: list[PositionRun] = []
     offset = 0
     for piece in pieces:
         for segment in piece.segments:
-            seg_len = segment.length
-            seg_start = segment.start
-            seg_end = segment.end
-            if seg_start is None or seg_end is None:
-                genomic_positions.extend([None] * seg_len)
-            else:
-                seg_contig = segment.contig
-                circular_len = (
-                    circular_contigs.get(seg_contig) if circular_contigs else None
-                )
-                if circular_len is None:
-                    if segment.strand == "+":
-                        if (start is None and target is not None
-                                and seg_contig == tx_contig
-                                and segment.origin_kind != "inverted"
-                                and seg_start <= target <= seg_end):
-                            start = offset + (target - seg_start)
-                        genomic_positions.extend(range(seg_start, seg_end + 1))
-                    else:
-                        if (start is None and target is not None
-                                and seg_contig == tx_contig
-                                and segment.origin_kind != "inverted"
-                                and seg_start <= target <= seg_end):
-                            start = offset + (seg_end - target)
-                        genomic_positions.extend(range(seg_end, seg_start - 1, -1))
-                else:
-                    raw_positions = (
-                        range(seg_start, seg_end + 1)
-                        if segment.strand == "+"
-                        else range(seg_end, seg_start - 1, -1)
-                    )
-                    wrapped = [((pos - 1) % circular_len) + 1 for pos in raw_positions]
-                    if (start is None and target is not None
-                            and seg_contig == tx_contig
-                            and segment.origin_kind != "inverted"):
-                        for idx, pos in enumerate(wrapped):
-                            if pos == target:
-                                start = offset + idx
-                                break
-                    genomic_positions.extend(wrapped)
             if segment.origin_kind == "inserted":
-                inserted_offsets.extend(range(offset, offset + seg_len))
-            offset += seg_len
+                append_position_run(inserted, offset, 1, segment.length)
+            for first, step, count in segment_position_runs(segment, layout):
+                # Start eligibility depends on the segment, even when two
+                # products ultimately share the same coordinate tuple.
+                if (start is None and target is not None and first is not None
+                        and segment.contig == transcript.contig
+                        and segment.origin_kind != "inverted"):
+                    index = (target - first) * step
+                    if 0 <= index < count:
+                        start = offset + index
+                append_position_run(positions, first, step, count)
+                offset += count
     protein, start_present, start_codon, completeness = _translate_from_start(
         transcript, cdna, start, pieces)
+    expand = position_tuple if position_cache is None else position_cache.position_tuple
     return RealizedTranscriptProduct(
         transcript=transcript,
         cdna_sequence=cdna,
@@ -294,10 +290,10 @@ def _assemble_product(transcript, layout, intervals, junctions, evidence):
             "protein_completeness": completeness.value,
             "start_codon": start_codon,
             "start_codon_offset": start,
-            "genomic_positions": tuple(genomic_positions),
+            "genomic_positions": expand(tuple(positions)),
             # None alone cannot distinguish a known insertion from unmapped
             # external RNA. Discovery consumes this explicit distinction.
-            "inserted_base_offsets": tuple(inserted_offsets),
+            "inserted_base_offsets": expand(tuple(inserted)),
         })
 
 
@@ -512,12 +508,12 @@ def _junctions_for_bounds(transcript, layout, selected, bounds):
 
 def realize_splice_plan(
         transcript, layout, plan, statuses, scan_flank=50, cryptic_policy=None,
-        runs=None):
+        runs=None, *, position_cache: PositionCache | None = None):
     """Realize exon-skip, retention and cryptic choices on one layout.
 
     Returns ``(product, unresolved_mechanisms)``. Sequence-free tier 0 can
-    still realize canonical and exon-skip paths; sequence-dependent choices
-    remain explicit instead of being guessed.
+    still realize canonical and exon-skip paths. Sequence-dependent choices
+    remain explicit. Share a position cache only within one prediction.
     """
     policy = (
         cryptic_policy
@@ -639,7 +635,8 @@ def realize_splice_plan(
     try:
         product = _assemble_product(
             transcript, layout, intervals,
-            _junctions_for_bounds(transcript, layout, selected, bounds), evidence)
+            _junctions_for_bounds(transcript, layout, selected, bounds), evidence,
+            position_cache=position_cache)
     except SequenceUnavailable:
         sequence_dependent = tuple(
             option.mechanism for _, option in plan.choices
@@ -734,7 +731,8 @@ def _unknown_codons(product):
                  if residue == "X")
 
 
-def classify_products(variant, transcript, baseline, mutant):
+def classify_products(
+        variant, transcript, baseline, mutant, *, position_cache: PositionCache | None = None):
     """Classify a mutant product against the patient's baseline product."""
     baseline_model = baseline.to_mutant_transcript()
     mutant_model = mutant.to_mutant_transcript()
@@ -774,27 +772,35 @@ def classify_products(variant, transcript, baseline, mutant):
             return finish(AlternateStartCodon(
                 variant, transcript, ref_codon=ref_codon, alt_codon=alt_codon))
         return finish(_unchanged_product_effect(variant, transcript, mutant))
-    def coding_sequence(product):
-        origins = product.evidence.get("genomic_positions", ())
-        target = _start_codon_first_position(transcript)
-        start = origins.index(target) if target in origins else 0
-        return (product.cdna_sequence or "")[start:], origins[start:]
 
-    reference_coding, reference_origins = coding_sequence(baseline)
-    mutant_coding, mutant_origins = coding_sequence(mutant)
-    reference_offsets = {p: i for i, p in enumerate(reference_origins) if p is not None}
-    shifted_codons = [min(i, reference_offsets[p]) // 3
-                      for i, p in enumerate(mutant_origins)
-                      if p in reference_offsets and (i - reference_offsets[p]) % 3]
-    first_changed = next((i for i, (a, b) in enumerate(zip(reference_coding, mutant_coding))
-                          if a != b), min(len(reference_coding), len(mutant_coding)))
-    frame_change = min(shifted_codons) if shifted_codons else first_changed // 3
+    target = _start_codon_first_position(transcript)
+    before = baseline.evidence.get("genomic_positions", ())
+    after = mutant.evidence.get("genomic_positions", ())
+    ref_start = before.index(target) if target in before else 0
+    mut_start = after.index(target) if target in after else 0
+    ref_cdna = baseline.cdna_sequence or ""
+    mut_cdna = mutant.cdna_sequence or ""
+    ref_length = max(0, len(ref_cdna) - ref_start)
+    mut_length = max(0, len(mut_cdna) - mut_start)
+    length_delta = mut_length - ref_length
+    frame_change = None
+    # Only the frameshift classifier consumes this offset. Cache the
+    # coordinate comparison, never the sequence-dependent fallback.
+    if length_delta % 3:
+        shifted = (first_shifted_codon if position_cache is None
+                   else position_cache.first_shifted_codon)
+        frame_change = shifted(before, after, ref_start, mut_start)
+        if frame_change is None:
+            paired = zip(islice(ref_cdna, ref_start, None), islice(mut_cdna, mut_start, None))
+            first_changed = next((i for i, (a, b) in enumerate(paired) if a != b),
+                                 min(ref_length, mut_length))
+            frame_change = first_changed // 3
     return classify_from_protein_diff(
         variant=variant,
         transcript=transcript,
         ref_protein=baseline.protein_sequence or "",
         mut_protein=mutant.protein_sequence or "",
-        length_delta=len(mutant_coding) - len(reference_coding),
+        length_delta=length_delta,
         frame_change_aa_offset=frame_change,
         mutant_transcript=mutant_model,
         baseline_transcript=baseline_model,

@@ -5,9 +5,11 @@ from types import SimpleNamespace
 import pytest
 
 from varcode.effects.effect_classes import Deletion, Insertion, Silent
-from varcode.genomic_layout import GenomicLayout
+from varcode.genomic_layout import GenomicLayout, LayoutSegment
 from varcode.nucleotides import reverse_complement
+from varcode.product_coordinates import PositionCache, first_shifted_codon
 from varcode.transcript_layout import (
+    _assemble_product,
     build_exon_runs,
     classify_products,
     realize_exon_path,
@@ -203,3 +205,44 @@ def test_reference_ambiguity_does_not_hide_or_invent_protein_changes(changed_unk
     assert effect.baseline_transcript.cdna_sequence == baseline.cdna_sequence
     assert effect.mutant_transcript.cdna_sequence == mutant.cdna_sequence
     assert effect.modifies_protein_sequence is (None if changed_unknown else True)
+
+
+@pytest.mark.parametrize("strand", ["+", "-"])
+def test_product_origins_wrap_in_molecule_order_with_multiple_laps(strand):
+    transcript = Transcript()
+    transcript.start_codon_positions = (1, 2, 3)
+    segment = LayoutSegment("x", 8, 31, strand, sequence="C" * 24)
+    layout = GenomicLayout((segment,), circular_contigs={"x": 10})
+    product = _assemble_product(transcript, layout, ((0, 24),), (), {})
+    expected = tuple((p - 1) % 10 + 1 for p in range(8, 32))
+    if strand == "-":
+        expected = expected[::-1]
+    assert product.evidence["genomic_positions"] == expected
+    assert product.evidence["start_codon_offset"] == expected.index(1)
+
+
+def test_identical_origins_do_not_share_start_eligibility_or_inserted_offsets():
+    cache = PositionCache()
+    transcript = Transcript()
+
+    def assemble(kind, gap):
+        layout = GenomicLayout((
+            LayoutSegment("x", 1, 3, sequence="ATG", origin_kind=kind),
+            LayoutSegment(None, None, None, sequence="GGT", origin_kind=gap),
+        ))
+        return _assemble_product(transcript, layout, ((0, 6),), (), {}, cache)
+
+    normal = assemble("reference", "inserted")
+    inverted = assemble("inverted", "unknown")
+    assert normal.evidence["genomic_positions"] == (1, 2, 3, None, None, None)
+    assert normal.evidence["genomic_positions"] is inverted.evidence["genomic_positions"]
+    assert normal.evidence["start_codon_offset"] == 0
+    assert inverted.evidence["start_codon_offset"] is None
+    assert normal.evidence["inserted_base_offsets"] == (3, 4, 5)
+    assert inverted.evidence["inserted_base_offsets"] == ()
+
+
+def test_frame_shift_accounts_for_unmapped_bases_and_last_copy_of_repeated_origins():
+    assert first_shifted_codon((1, 2, 3, 4, 5), (1, 2, 3, None, 4, 5), 0, 0) == 1
+    assert first_shifted_codon((1, 2, 3, 4, 5), (1, 2, 3, None, 4, 5), 3, 4) is None
+    assert first_shifted_codon((8, 9, 8, 9), (8, 9), 0, 0) == 0

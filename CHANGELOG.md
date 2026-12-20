@@ -1,5 +1,9 @@
 # Change Log
 
+## v15.4.1
+
+- Share identical coordinate tuples across phase and splice hypotheses within one transcript prediction and when reading an effect archive. Preserve per-product sequences, inserted bases and origin evidence (#907).
+
 ## v15.4.0
 
 - Add `Variant.exon_contexts()` for small and structural variants. Each transcript reports the overlapping and flanking exons, the exonic and intronic parts of the span, and the distance to the nearest exon. Insertions use the cut between bases. Complex calls retain their reported span without inferring a rearrangement.

@@ -80,6 +80,7 @@ def enumerate_and_attach_splice_outcomes(event, transcript, effect):
     from ..effect_candidates import EffectCandidate
     from ..effect_hypotheses import SplicePlan, SpliceSiteKey, enumerate_splice_plans
     from ..genomic_layout import GenomicLayout
+    from ..product_coordinates import PositionCache
     from ..splice_graph import SpliceSiteStatus, splice_axes
     from ..transcript_layout import build_exon_runs, classify_products, realize_splice_plan
     from ..transcript_model import provider_for_genome
@@ -119,6 +120,7 @@ def enumerate_and_attach_splice_outcomes(event, transcript, effect):
     runs = None
     run_keys = None
     baseline = None
+    position_cache = PositionCache()
     exon_numbers = {
         exon.exon_id: idx + 1 for idx, exon in enumerate(transcript.exons)
     }
@@ -145,7 +147,7 @@ def enumerate_and_attach_splice_outcomes(event, transcript, effect):
                 layout,
                 SplicePlan(choices=(), kept_runs=run_keys),
                 (),
-                runs=runs,
+                runs=runs, position_cache=position_cache,
             )
         assert runs is not None and run_keys is not None and baseline is not None
         status = SpliceSiteStatus(
@@ -165,10 +167,10 @@ def enumerate_and_attach_splice_outcomes(event, transcript, effect):
             if not mechs:
                 continue
             mutant, _ = realize_splice_plan(
-                transcript, layout, plan, (status,), runs=runs
+                transcript, layout, plan, (status,), runs=runs, position_cache=position_cache
             )
             classified = classify_products(
-                event.variant, transcript, baseline, mutant
+                event.variant, transcript, baseline, mutant, position_cache=position_cache
             )
             attached.append(
                 EffectCandidate(

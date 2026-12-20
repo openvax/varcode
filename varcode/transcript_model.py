@@ -48,6 +48,7 @@ from .germline import (
     check_max_hypotheses, detect_germline_overlap, partition_germline_by_phase)
 from .effects.hypothesis_limit import unresolved_hypothesis_limit
 from .nucleotides import reverse_complement
+from .product_coordinates import PositionCache
 from .splice_graph import (
     disrupted_splice_sites,
     enumerate_paired_splice_plans,
@@ -417,6 +418,9 @@ def _realize_outcomes(
                 flank = max(flank, frame.start - start + 50, end - frame.end + 50)
     reference = GenomicLayout.from_transcript(
         transcript, flank=flank, sequence_provider=sequence_provider)
+    # Coordinate paths can recur across both phase assignments and splice
+    # plans. Keep only the returned tuples alive once this prediction ends.
+    position_cache = PositionCache()
     for phase_hypothesis in phase_hypotheses:
         baseline_layout = reference.apply_variants(phase_hypothesis.cis)
         try:
@@ -523,7 +527,7 @@ def _realize_outcomes(
                     transcript, baseline_layout, baseline_plan,
                     baseline_status_tuple,
                     cryptic_policy=cryptic_policy,
-                    runs=baseline_runs)
+                    runs=baseline_runs, position_cache=position_cache)
                 baseline_products_by_plan[baseline_key] = baseline_product
             mutant_key = id(plan)
             mutant_product = mutant_products_by_plan.get(mutant_key)
@@ -532,7 +536,7 @@ def _realize_outcomes(
                     transcript, mutant_layout, plan,
                     mutant_status_tuple,
                     cryptic_policy=cryptic_policy,
-                    runs=mutant_runs)
+                    runs=mutant_runs, position_cache=position_cache)
                 mutant_products_by_plan[mutant_key] = mutant_product
             hypothesis = EffectHypothesis(
                 phase=_phase_items(phase_hypothesis),
@@ -548,7 +552,7 @@ def _realize_outcomes(
                 },
                 enumeration_index=enumeration_index)
             result = classify_products(
-                primary, transcript, baseline_product, mutant_product)
+                primary, transcript, baseline_product, mutant_product, position_cache=position_cache)
             result.variants = variants
             result.splice_signal = tuple(sorted(mutant_statuses)) or None
             outcome = ClassifiedOutcome(
