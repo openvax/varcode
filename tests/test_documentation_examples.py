@@ -77,6 +77,10 @@ def test_documentation_exon_contexts():
     _run(_blocks("docs/structural_variants.md", "## Locate a variant on a transcript")[:2])
 
 
+def test_documentation_compare_transcript_products():
+    _run(_blocks("docs/structural_variants.md", "## Compare transcript products")[:1])
+
+
 def test_documentation_compare_dna():
     _run(_blocks("docs/structural_variants.md", "## Compare the DNA")[:2])
 

@@ -7,6 +7,38 @@ from itertools import chain, islice, repeat
 PositionRun = tuple[int | None, int, int]
 
 
+def product_origins(product):
+    """Normalize explicit ancestry, never infer it by sequence alignment."""
+    evidence = product.evidence
+    origins = evidence.get("base_origins")
+    if origins is not None:
+        result = []
+        for origin in origins:
+            if origin is None:
+                result.append(None)
+            elif (len(origin) == 3 and isinstance(origin[0], str)
+                  and type(origin[1]) is int and origin[1] > 0 and origin[2] in ("+", "-")):
+                result.append(tuple(origin))
+            else:
+                raise ValueError("base_origins require (contig, positive position, strand) or None")
+        return tuple(result)
+    positions = evidence.get("genomic_positions")
+    transcript = product.transcript
+    if positions is None or transcript is None:
+        return None
+    if any(p is not None and (type(p) is not int or p < 1) for p in positions):
+        raise ValueError("genomic_positions require positive integers or None")
+    strand = "-" if transcript.on_backward_strand else "+"
+    opposite = "+" if strand == "-" else "-"
+    inverted = set()
+    for start, end in evidence.get("inverted_intervals", ()):
+        if not 0 <= start < end <= len(positions):
+            raise ValueError("Invalid inverted cDNA interval")
+        inverted.update(range(start, end))
+    return tuple(None if p is None else (str(transcript.contig), p, opposite if i in inverted else strand)
+                 for i, p in enumerate(positions))
+
+
 def append_position_run(
         runs: list[PositionRun], first: int | None, step: int, count: int) -> None:
     """Join contiguous runs split by edits that preserve coordinate order."""

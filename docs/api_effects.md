@@ -100,6 +100,23 @@ below are sequence heuristics, not probabilities that a candidate is expressed.
 
 ::: varcode.cryptic_exons.score_acceptor
 
+## Transcript product comparison
+
+See the [VPS13B example](structural_variants.md#compare-transcript-products)
+for coordinate conventions, normal selection and peptide interpretation.
+
+::: varcode.transcript_product
+
+::: varcode.compare_transcript_products
+
+::: varcode.RealizedTranscriptProduct
+
+::: varcode.ProductComparison
+
+::: varcode.ProductDifference
+
+::: varcode.PeptideWindow
+
 ## Protein collections
 
 See [protein collections and FASTA](proteome.md) for `varcode.to_proteome()`,

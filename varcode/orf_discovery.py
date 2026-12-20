@@ -105,31 +105,6 @@ class ORFDiscovery(DataclassSerializable):
         return bool(self.assessments) and all(item.status == "complete" for item in self.assessments)
 
 
-def _origins(product):
-    """Normalize explicit ancestry, never infer it by sequence alignment."""
-    evidence = product.evidence
-    origins = evidence.get("base_origins")
-    if origins is not None:
-        result = []
-        for origin in origins:
-            if origin is None:
-                result.append(None)
-            elif (len(origin) == 3 and isinstance(origin[0], str)
-                  and type(origin[1]) is int and origin[1] > 0 and origin[2] in ("+", "-")):
-                result.append(tuple(origin))
-            else:
-                raise ValueError("base_origins require (contig, positive position, strand) or None")
-        return tuple(result)
-    positions = evidence.get("genomic_positions")
-    transcript = product.transcript
-    if positions is None or transcript is None:
-        return None
-    if any(p is not None and (type(p) is not int or p < 1) for p in positions):
-        raise ValueError("genomic_positions require positive integers or None")
-    strand = "-" if transcript.on_backward_strand else "+"
-    return tuple(None if p is None else (str(transcript.contig), p, strand) for p in positions)
-
-
 def _translate(sequence, start, table, limit):
     amino_acids = []
     for offset in range(start, len(sequence) - 2, 3):
@@ -204,7 +179,7 @@ def discover_created_orfs_in_products(baseline, mutant, *, variant=None, policy=
         return assessment("unavailable", ("partial_rna_comparison",))
     if len(before) > policy.max_scan_bases:
         return assessment("bounded", ("baseline_scan_limit",))
-    old_origins, new_origins = _origins(baseline), _origins(mutant)
+    old_origins, new_origins = baseline.base_origins, mutant.base_origins
     if old_origins is None or new_origins is None:
         return assessment("unavailable", ("base_origins_unavailable",))
     if len(old_origins) != len(before) or len(new_origins) != len(after):

@@ -1,5 +1,10 @@
 # Change Log
 
+## v15.6.0
+
+- Compare predicted transcript products against supplied normal isoforms and patient haplotypes with `compare_transcript_products`. Group exact cDNA or protein sequences while retaining each hypothesis. Report changed bases, joins, translated codons, frame shifts and junction-spanning peptides (#259).
+- Build explicit exon paths with `transcript_product` and compare an exon omission to a gene's annotated isoforms with `varcode compare-products`. Preserve cDNA without a coding start and track inverted bases on their actual strand (#916).
+
 ## v15.5.2
 
 - Use “complex variant” in summaries and diagnostics. Preserve the original alleles and machine-readable variant type.

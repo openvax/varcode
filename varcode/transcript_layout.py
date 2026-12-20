@@ -201,7 +201,14 @@ def junction_signature(transcript, runs):
 
 
 def _start_codon_first_position(transcript):
-    positions = tuple(transcript.start_codon_positions)
+    # A bound ORF can supply its own start on a host without an annotated
+    # start. Consult the host annotation only if the position lookup fails.
+    try:
+        positions = tuple(transcript.start_codon_positions)
+    except ValueError:
+        if getattr(transcript, "start_codon_complete", None) is False:
+            return None
+        raise
     if not positions:
         return None
     return max(positions) if transcript.on_backward_strand else min(positions)
@@ -287,9 +294,12 @@ def _assemble_product(transcript, layout, intervals, junctions, evidence, positi
     start = None
     positions: list[PositionRun] = []
     inserted: list[PositionRun] = []
+    inverted = []
     offset = 0
     for piece in pieces:
         for segment in piece.segments:
+            if segment.origin_kind == "inverted":
+                inverted.append((offset, offset + segment.length))
             if segment.origin_kind == "inserted":
                 append_position_run(inserted, offset, 1, segment.length)
             for first, step, count in segment_position_runs(segment, layout):
@@ -321,6 +331,7 @@ def _assemble_product(transcript, layout, intervals, junctions, evidence, positi
             "start_codon": start_codon,
             "start_codon_offset": start,
             "genomic_positions": expand(tuple(positions)),
+            **({"inverted_intervals": tuple(inverted)} if inverted else {}),
             # None alone cannot distinguish a known insertion from unmapped
             # external RNA. Discovery consumes this explicit distinction.
             "inserted_base_offsets": expand(tuple(inserted)),

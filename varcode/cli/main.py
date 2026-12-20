@@ -6,6 +6,7 @@ Subcommands:
 ``effects``        annotate variants with predicted coding effects
 ``genes``          annotate variants with overlapping genes
 ``liftover``       map literal variants between assemblies
+``compare-products`` compare an exon omission with reference isoforms
 
 For backward compatibility, ``varcode --vcf x.vcf ...`` with no subcommand is
 the same as ``varcode effects --vcf x.vcf ...``.
@@ -19,7 +20,7 @@ import argcomplete
 from ..version import __version__
 from .help import HelpArgumentParser
 
-SUBCOMMANDS = ("effects", "genes", "liftover")
+SUBCOMMANDS = ("effects", "genes", "liftover", "compare-products")
 
 
 def build_parser(*, attach_subcommands=False):
@@ -37,7 +38,7 @@ def build_parser(*, attach_subcommands=False):
     subparsers = parser.add_subparsers(
         title="subcommands",
         dest="subcommand",
-        metavar="{effects,genes,liftover}",
+        metavar="{" + ",".join(SUBCOMMANDS) + "}",
     )
     effects_parser = subparsers.add_parser(
         "effects",
@@ -49,12 +50,15 @@ def build_parser(*, attach_subcommands=False):
     )
     liftover_parser = subparsers.add_parser(
         "liftover", help="map literal VCF alleles between assemblies and report failures")
+    products_parser = subparsers.add_parser(
+        "compare-products", help="compare a hypothetical exon omission with reference isoforms")
     if attach_subcommands:
+        from .products_script import attach_products_parser
         from .liftover_script import attach_liftover_parser
         from .effects_script import attach_effects_parser
         from .genes_script import attach_genes_parser
 
-        for subparser in (effects_parser, genes_parser, liftover_parser):
+        for subparser in (effects_parser, genes_parser, liftover_parser, products_parser):
             subparser.add_argument(
                 "--version",
                 action="version",
@@ -63,6 +67,7 @@ def build_parser(*, attach_subcommands=False):
         attach_effects_parser(effects_parser)
         attach_genes_parser(genes_parser)
         attach_liftover_parser(liftover_parser)
+        attach_products_parser(products_parser)
     return parser
 
 
@@ -73,7 +78,7 @@ def run_subcommand(name, args):
     Parameters
     ----------
     name : str
-        One of ``effects``, ``genes`` or ``liftover``.
+        One of ``effects``, ``genes``, ``liftover`` or ``compare-products``.
     args : list of str
         Arguments for the subcommand, excluding its name.
 
@@ -91,6 +96,8 @@ def run_subcommand(name, args):
         from .effects_script import main as subcommand_main
     elif name == "genes":
         from .genes_script import main as subcommand_main
+    elif name == "compare-products":
+        from .products_script import main as subcommand_main
     elif name == "liftover":
         from .liftover_script import main as subcommand_main
     else:

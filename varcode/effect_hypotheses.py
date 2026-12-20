@@ -30,6 +30,7 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Mapping, Optional, Tuple
 
 from .errors import HypothesisLimitError
+from .product_coordinates import product_origins
 
 if TYPE_CHECKING:
     from .mutant_transcript import MutantTranscript
@@ -187,6 +188,16 @@ class RealizedTranscriptProduct:
         default_factory=tuple)
     start_codon_present: Optional[bool] = None
     evidence: Mapping[str, Any] = field(default_factory=dict)
+
+    @property
+    def base_origins(self) -> tuple[tuple[str, int, str] | None, ...] | None:
+        """Oriented genomic bases in cDNA order, or None without a mapping.
+
+        Each mapped entry gives the contig, one-based position and strand.
+        An unmapped entry is None. Only offsets in the product's
+        inserted_base_offsets evidence identify known insertions.
+        """
+        return product_origins(self)
 
     def to_mutant_transcript(self) -> "MutantTranscript":
         """Expose this product through the standard transcript-sequence API.
