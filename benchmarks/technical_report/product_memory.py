@@ -48,7 +48,7 @@ def peak_mib():
     return size / (1024 ** 2 if sys.platform == "darwin" else 1024)
 
 
-def benchmark(hets, insertion):
+def benchmark(hets, insertion, intronic=False):
     transcript = Transcript()
     intron = "GT" + "C" * 96 + "AG"
     dna = intron.join(["GCT" * 1000] * 20)
@@ -57,6 +57,10 @@ def benchmark(hets, insertion):
     somatic = Variant("1", center, "G", "GT" if insertion else "T", genome=81)
     germline = [Variant("1", center + delta, "G", "A", genome=81)
                 for delta in range(6, 6 * hets + 1, 6)]
+
+    if intronic:
+        germline = [Variant("1", transcript.exons[i].end + 50, "C", "A", genome=81)
+                    for i in range(hets)]
 
     def sequence(contig, start, end):
         return dna[start - 1:end]
@@ -82,7 +86,7 @@ def benchmark(hets, insertion):
                                 product.junction_signature, product.start_codon_present,
                                 product.evidence)).encode())
     return dict(version=varcode.__version__, hypotheses=len(outcomes),
-                insertion=insertion, vectors=len(vectors), seconds=round(elapsed, 4),
+                insertion=insertion, intronic=intronic, vectors=len(vectors), seconds=round(elapsed, 4),
                 before_mib=round(before, 2), peak_mib=round(peak, 2), sha256=digest.hexdigest())
 
 
@@ -90,5 +94,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--hets", type=int, choices=range(7), default=6)
     parser.add_argument("--insertion", action="store_true")
+    parser.add_argument("--intronic", action="store_true",
+                        help="Use heterozygous intronic sites sharing the same mature sequence")
     args = parser.parse_args()
-    print(json.dumps(benchmark(args.hets, args.insertion)))
+    print(json.dumps(benchmark(args.hets, args.insertion, args.intronic)))

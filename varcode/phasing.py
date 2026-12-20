@@ -392,6 +392,13 @@ class VCFPhaseResolver:
         except Exception:
             return None
 
+    def _phase_sources(self, variant):
+        """VCFs containing this sample's call, after genotype conflict checks."""
+        return {
+            source for source, records in self._collection.source_to_metadata_dict.items()
+            if self._sample in ((records.get(variant) or {}).get("sample_info") or {})
+        }
+
     def _haplotype_slots(self, genotype, variant) -> tuple[int, ...]:
         """All indices into ``genotype.alleles`` carrying this variant's alt (#844).
 
@@ -429,7 +436,7 @@ class VCFPhaseResolver:
         or missing/uncalled alleles).
 
         Per VCF 4.3 §1.6.2, phased genotypes on the same chromosome that omit
-        ``PS`` share an implicit chromosome-wide phase set (#845).
+        ``PS`` share an implicit chromosome-wide phase set within a single VCF (#845).
         """
         # Phase sets and homozygous shortcuts never span different chromosomes (#842).
         if v1.contig != v2.contig:
@@ -456,6 +463,8 @@ class VCFPhaseResolver:
         if not g1.phased or not g2.phased:
             return None
         if g1.phase_set != g2.phase_set:
+            return None
+        if self._phase_sources(v1).isdisjoint(self._phase_sources(v2)):
             return None
         if len(g1.alleles) != len(g2.alleles):
             return None
@@ -487,7 +496,7 @@ class VCFPhaseResolver:
         copies: in polyploid samples (e.g. triploid ``1|1|0``, ``0|1|1``,
         ``1|0|1`` in the same phase set), every pair shares a copy while no
         single copy carries all three variants. Grouping directly by phased
-        copy slots within each ``(contig, phase_set, ploidy)`` block preserves
+        copy slots within each ``(source, contig, phase_set, ploidy)`` block preserves
         the actual per-copy combinations without inventing absent chimeras.
 
         Parameters
@@ -528,19 +537,20 @@ class VCFPhaseResolver:
             elif gt.phased:
                 slots = self._haplotype_slots(gt, variant)
                 if slots:
-                    block_key = (gt.phase_set, len(gt.alleles))
-                    bucket["blocks"].setdefault(block_key, []).append((idx, gt, slots))
+                    for source in self._phase_sources(variant):
+                        block_key = (source, gt.phase_set, len(gt.alleles))
+                        bucket["blocks"].setdefault(block_key, []).append((idx, gt, slots))
             elif gt.carries_alt(alt_idx):
                 bucket["unphased"].append(idx)
 
         groups: set[frozenset[int]] = set()
         for bucket in by_contig.values():
             hom: list[int] = bucket["hom"]
-            blocks: dict[tuple[Any, int], list[tuple[int, Any, tuple[int, ...]]]] = bucket["blocks"]
+            blocks: dict[tuple[Any, Any, int], list[tuple[int, Any, tuple[int, ...]]]] = bucket["blocks"]
             unphased: list[int] = bucket["unphased"]
             single_complete_block = (len(blocks) == 1 and not unphased)
 
-            for (_, ploidy), entries in blocks.items():
+            for (_, _, ploidy), entries in blocks.items():
                 gt_by_idx = {idx: gt for idx, gt, _ in entries}
                 block_copies: list[tuple[int, frozenset[int]]] = []
                 for copy_idx in range(ploidy):

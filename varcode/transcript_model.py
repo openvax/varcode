@@ -57,6 +57,7 @@ from .splice_graph import (
 from .transcript_layout import (
     DEFAULT_CRYPTIC_SPLICE_POLICY,
     CrypticSplicePolicy,
+    ProductCache,
     build_exon_runs,
     classify_products,
     realize_splice_plan,
@@ -195,6 +196,45 @@ def refine_transcript_model_effect(effect, observed):
     return _reconcile(effect, observed_tuple)
 
 
+def is_internal_exon_inversion(variant, transcript):
+    """Can one intact sense exon carry the entire inverted interval?
+
+    Use the same certainty and two-junction checks as DNA sequence comparison.
+    Keep both exon boundaries and the translation start outside the inversion.
+    """
+    from .sequence_equivalence import edit_span
+
+    if variant.sv_type != "INV":
+        return False
+    try:
+        start, end = edit_span(variant)
+    except UnsupportedLayoutEdit:
+        return False
+    if (start >= end or variant.contig != transcript.contig
+            or not has_complete_coding_sequence(transcript)):
+        return False
+    if any(start <= p <= end for p in transcript.start_codon_positions):
+        return False
+    frame = TranscriptFrame(transcript)
+    return any(left < a and b < right for a, b in frame.images(start, end)
+               for left, right in frame.exon_intervals)
+
+
+def inversion_conflict(inversion, variants, *, inherited=False):
+    """Check overlaps without inferring an order for two acquired edits."""
+    for other in variants:
+        if other is inversion or other.contig != inversion.contig:
+            continue
+        if (inherited and not getattr(other, "is_structural", False)
+                and len(other.ref) == len(other.alt)):
+            # A germline substitution precedes the inversion on this copy.
+            continue
+        low, high = _variant_genomic_span(other)
+        if low <= inversion.affected_end and high >= inversion.affected_start:
+            return True
+    return False
+
+
 def predict_transcript_model_effect(
         variants, transcript, germline_variants=(), phase_resolver=None,
         sequence_provider=None, max_hypotheses=64, max_phase_hypotheses=None,
@@ -261,7 +301,8 @@ def predict_transcript_model_effect(
             from .effects.structural import overlapping_exons
             v_symbolic_intronic_ins = not overlapping_exons(v, transcript)
         return (
-            v_sv_type in ("BND", "CNV", "CPX", "INV")
+            v_sv_type in ("BND", "CNV", "CPX")
+            or (v_sv_type == "INV" and not is_internal_exon_inversion(v, transcript))
             or v_assembled
             or v_nonlocal
             or v_junction
@@ -319,6 +360,13 @@ def predict_transcript_model_effect(
             primary, transcript, mechanism="structural_haplotype",
             reason=("Composition across a supplied assembly or nonlocal junction "
                     "requires mapped patient-baseline coordinates"))
+    for inversion in structural_somatic:
+        if inversion.sv_type == "INV" and inversion_conflict(inversion, somatic_variants):
+            unresolved = Unresolved(
+                primary, transcript, mechanism="structural_haplotype",
+                reason="Overlapping somatic inversion edits need an explicit allele path")
+            unresolved.variants = variants
+            return unresolved
     if not is_coding_eligible(transcript, annotate_noncanonical_coding):
         return NoncodingTranscript(primary, transcript)
     if not has_complete_coding_sequence(transcript):
@@ -420,10 +468,15 @@ def _realize_outcomes(
         transcript, flank=flank, sequence_provider=sequence_provider)
     # Coordinate paths can recur across both phase assignments and splice
     # plans. Keep only the returned tuples alive once this prediction ends.
-    position_cache = PositionCache()
+    position_cache = None
+    inversions = tuple(v for v in somatic_variants if getattr(v, "sv_type", None) == "INV")
     for phase_hypothesis in phase_hypotheses:
         baseline_layout = reference.apply_variants(phase_hypothesis.cis)
         try:
+            if inversions and any(
+                    inversion_conflict(v, phase_hypothesis.cis, inherited=True)
+                    for v in inversions):
+                raise ValueError("Inversion overlaps a cis germline indel or structural edit")
             mutant_layout = baseline_layout.apply_variants(somatic_variants)
         except (
             ReferenceMismatchError,
@@ -515,6 +568,10 @@ def _realize_outcomes(
         except HypothesisLimitError as error:
             raise HypothesisLimitError(max_hypotheses) from error
 
+        if position_cache is None:
+            position_cache = (
+                ProductCache(transcript, reference.sequence_provider)
+                if len(phase_hypotheses) > 1 or len(plans) > 1 else PositionCache())
         baseline_status_tuple = tuple(baseline_statuses.values())
         mutant_status_tuple = tuple(mutant_statuses.values())
         baseline_products_by_plan = {}

@@ -1,5 +1,13 @@
 # Change Log
 
+## v15.5.0
+
+- Release unused transcript frames and transcripts while retaining reusable exon geometry (#910).
+- Scope explicit and implicit VCF phase blocks to the source file and sample (#911).
+- Reuse sequence fragments and translations across hypotheses within one prediction. Add complete WGS callset benchmarks (#133).
+- Add `Variant.liftover`, `VariantCollection.liftover` and `varcode liftover` for validated literal allele placement with source provenance and explicit failures (#243).
+- Compose precise exon-internal inversions with splice alternatives and phased or unphased inherited substitutions (#259).
+
 ## v15.4.1
 
 - Share identical coordinate tuples across phase and splice hypotheses within one transcript prediction and when reading an effect archive. Preserve per-product sequences, inserted bases and origin evidence (#907).

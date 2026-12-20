@@ -261,6 +261,56 @@ intervals remain accepted. No source mapping is modified in place.
 
 ::: varcode.SV_TYPES
 
+## Assembly liftover
+
+Use a directed [ORFdata](https://github.com/openvax/orfdata) chain and
+genomic FASTAs for both assemblies. Install a pinned chain once with
+`orfdata.liftover.download_chain("GRCh37", "GRCh38")`. Loading a chain
+checks the resource locally.
+
+```python
+from orfdata.liftover import load_chain
+from varcode import Genome, load_vcf
+
+calls = load_vcf("tumor.vcf", genome=Genome(75, fasta="GRCh37.fa"),
+                 distinct=False, parse_structural_variants=True)
+target = Genome(93, fasta="GRCh38.fa")
+chain = load_chain("GRCh37", "GRCh38")
+batch = calls.liftover(target, chain=chain)
+for result in batch.results:
+    if result.variant is None:
+        print(result.original, result.status, result.reason)
+target_calls = batch.mapped
+```
+
+The CLI writes a TSV with one row per allele, including failures.
+
+```sh
+varcode liftover --vcf tumor.vcf --source 75 --target 93 \
+  --source-fasta GRCh37.fa --target-fasta GRCh38.fa \
+  --chain GRCh37_to_GRCh38.chain.gz > placements.tsv
+```
+
+Coordinates are 1-based inclusive. Varcode trims shared flanks before
+mapping. Reverse placements reverse complement both alleles. An insertion
+maps the two adjacent bases flanking the cut and uses the lower target
+coordinate as its anchor. Both flanks must agree with the target. Use
+`left_align_indels` separately when comparing placements in repeats.
+
+For aliases of the same assembly, omit the chain. Varcode validates the
+unchanged coordinates against the target and reports `identity`. Across
+assemblies, a successful `mapped` call needs one complete block placement
+and matching target DNA. Inspect `unmapped`, `partial`, `ambiguous`,
+`reference_unavailable`, `reference_mismatch` and `unsupported` results
+before comparing callsets. Structural alleles and breakends need additional
+junction and orientation checks and are unsupported. Original metadata
+(including source-coordinate INFO fields) stays in the source convention.
+No genotypes or annotations are rewritten for a new build.
+
+::: varcode.LiftoverResult
+
+::: varcode.LiftoverBatch
+
 ## DNA sequence equivalence
 
 See [comparing haplotypes](structural_variants.md#compare-the-dna) for examples.

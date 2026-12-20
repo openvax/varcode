@@ -17,6 +17,7 @@ from varcode import (
     DNAEffectAnnotator, EffectAnnotator, EffectCandidate, EffectCollection, EffectReference,
     EffectSummary, EvidenceSummary, FeatureContext, InvariantSummary, OutcomeSummary,
     ProteinCompleteness, candidate_provenance, ProteinPreview, ReferenceAnchor,
+    Genome, LiftoverBatch, LiftoverResult,
     GeneLike, Genotype, GermlineContext, InvalidContigError, MutationEffect, MutantTranscript,
     ORFAnnotation, ReferenceSegment, SpanningDeletionRecord, StructuralVariant,
     TranscriptLike,
@@ -78,6 +79,14 @@ def check_candidate_traversal(effect: MutationEffect) -> None:
     for terminal in iter_candidate_effects(effect):
         assert_type(terminal, MutationEffect | None)
     iter_candidate_paths("not an effect")  # ty: ignore[invalid-argument-type]
+
+
+def check_liftover(variant: Variant, variants: VariantCollection, genome: Genome) -> None:
+    assert_type(variant.liftover(genome), LiftoverResult)
+    assert_type(variant.liftover(genome).variant, Variant | None)
+    assert_type(variants.liftover(genome), LiftoverBatch)
+    assert_type(variants.liftover(genome).mapped, VariantCollection)
+    variant.liftover("hg38")  # ty: ignore[invalid-argument-type]
 
 
 def check_inputs(variant: Variant, other: object, path: Path) -> None:

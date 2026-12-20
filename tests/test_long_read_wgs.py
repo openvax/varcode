@@ -211,14 +211,20 @@ def test_cli_germline_windows_and_overlap_preserve_other_alleles(normal):
 def test_default_window_for_repeated_normal_inputs(normal, tmp_path):
     second = tmp_path / "second.vcf"
     second.write_text(normal.read_text().split("chr1\t80")[0] +
+                      "chr2\t10099\tinside\tA\tG\t60\tPASS\t.\tGT:PS\t0|1:90\n"
                       "chr2\t10100\tedge\tC\tT\t60\tPASS\t.\tGT:PS\t0|1:90\n")
     args = make_variants_parser(include_germline=True).parse_args([
         "--germline-vcf", str(normal), "--germline-vcf", str(second)])
     somatic = [Variant("2", 100, "C", "T", genome=81)]
     with pytest.warns(UserWarning, match="10000 bp"):
         ctx = germline_context_from_args(args, somatic_variants=somatic)
-    assert [v.start for v in ctx] == [100, 10100]
-    assert VCFPhaseResolver(ctx.variants, "NORMAL").in_cis(*ctx) is True
+    assert [v.start for v in ctx] == [100, 10099, 10100]
+    first, inside, edge = ctx
+    phase = VCFPhaseResolver(ctx.variants, "NORMAL")
+    assert [ctx.variants.genotype(v, "NORMAL").phase_set for v in ctx] == [90, 90, 90]
+    assert phase.in_cis(first, edge) is None
+    assert phase.in_cis(inside, edge) is True
+    assert phase.cis_groups(ctx.variants) == ((inside, edge),)
     assert ctx.resolve_overlaps(somatic, "keep") is ctx
     with pytest.raises(ValueError, match="overlap_policy"):
         ctx.resolve_overlaps(somatic, "unknown")

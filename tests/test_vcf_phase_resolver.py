@@ -730,3 +730,42 @@ def test_mixed_germline_somatic_copy_phasing_edge_cases(tmp_path):
         (gb, g_unphased),
     }
     assert all(h.phase_state == "unknown" for h in phase_ext.hypotheses())
+
+
+def phase_subset(tmp_path, name, rows, implicit=False):
+    lines = VCF_BODY.splitlines()
+    calls = [lines[5 + row] for row in rows]
+    if implicit:
+        calls = [line.replace("GT:PS", "GT").split(":")[0] for line in calls]
+    path = tmp_path / (name + ".vcf")
+    path.write_text("\n".join(lines[:5] + calls) + "\n")
+    return load_vcf(str(path), genome=93)
+
+
+@pytest.mark.parametrize("implicit", [False, True])
+@pytest.mark.parametrize("row", [1, 2])
+def test_phase_is_local_to_source_unless_joint_evidence(tmp_path, implicit, row):
+    left = phase_subset(tmp_path, "left", [0, 5], implicit)
+    right = phase_subset(tmp_path, "right", [row], implicit)
+    a, hom = left
+    b, = right
+    phase = VCFPhaseResolver(left.union(right), "tumor")
+    assert phase.in_cis(a, b) is None
+    assert phase.cis_groups([a, b]) == ()
+    assert phase.in_cis(hom, b) is True
+    assert phase.cis_groups([hom, b]) == ((hom, b),)
+
+    joint = phase_subset(tmp_path, "joint", [0, row], implicit)
+    evidence = VCFPhaseResolver(joint, "tumor")
+    assert evidence.in_cis(a, b) is (row == 1)
+    assert evidence.cis_groups([a, b]) == (((a, b),) if row == 1 else ())
+
+
+def test_shared_call_does_not_bridge_independent_vcfs(tmp_path):
+    left = phase_subset(tmp_path, "left", [0, 1], implicit=True)
+    right = phase_subset(tmp_path, "right", [1, 3], implicit=True)
+    phase = VCFPhaseResolver(left.union(right), "tumor")
+    a, b = left
+    _, c = right
+    assert phase.in_cis(a, c) is None
+    assert phase.cis_groups([a, b, c]) == ((a, b), (b, c))

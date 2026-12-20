@@ -184,6 +184,43 @@ tests one explicit hypothesis. A match alone cannot establish that
 the sample carries it. Comparison leaves record identity, collection
 deduplication, genotype and phasing unchanged.
 
+## Internal inversions and splice alternatives
+
+A precise inversion with both junctions strictly inside one coding
+transcript exon can preserve that exon's splice boundaries. The DNA
+annotator keeps the inverted interval in molecule order when that exon
+is retained. It applies inherited substitutions to the patient copy
+before reversing and complementing the interval. If that exon is skipped,
+the inverted bases are absent from the spliced product.
+
+For example, this CFTR model combines an inversion and a donor change on
+one copy. The inherited substitution has unknown phase.
+
+```python
+from pyensembl import cached_release
+from varcode import Variant, parse_symbolic_alt, predict_transcript_model_effect
+
+genome = cached_release(81)
+tx = genome.transcript_by_id("ENST00000003084")
+inv = parse_symbolic_alt("7", 117531096, "N", "<INV>", {"END": 117531104}, genome=genome)
+donor = Variant("7", 117531115, "G", "A", genome)
+inherited = Variant("7", 117531100, "T", "A", genome)
+effect = predict_transcript_model_effect((inv, donor), tx, germline_variants=(inherited,))
+paths = [o for c in effect.candidates for o in c.outcomes]
+assert {o.hypothesis.phase[0][1] for o in paths} == {"cis", "trans"}
+```
+
+Compare each outcome's `baseline` and `mutant`. Their evidence records
+genomic positions in product order and translation completeness when
+available. A missing sequence is unresolved. Competing hypotheses do
+not demonstrate expression. RNA reconstruction belongs in Isovar.
+
+This local projection requires an intact translation start outside the
+inversion. Events crossing exon boundaries, imprecise calls, single
+junctions and supplied assemblies retain structural handling. Overlapping
+acquired edits need an explicit path. A conflicting inherited indel leaves
+the cis product unresolved while preserving the trans alternative.
+
 ## Reading SV results
 
 Varcode reports what an SV does to each transcript, not just the type of DNA

@@ -14,6 +14,7 @@
 
 from collections.abc import Iterator
 from dataclasses import dataclass, field
+from functools import lru_cache, partial
 from itertools import islice
 from typing import Any, Callable, Optional
 
@@ -80,12 +81,13 @@ class _ExonFragment:
     last_genomic_position: int
 
 
-def _gap_is_inserted(layout, start, end):
+def _continuous_exon_gap(layout, start, end):
     if start == end:
         return True
     gap = layout.slice(start, end)
     return bool(gap.segments) and all(
-        segment.contig is None for segment in gap.segments)
+        segment.contig is None or segment.origin_kind == "inverted"
+        for segment in gap.segments)
 
 
 def build_exon_runs(transcript, layout):
@@ -94,7 +96,8 @@ def build_exon_runs(transcript, layout):
     Point edits, internal deletions, and contiguous intra-exonic tandem
     duplications (with no intervening intron) remain part of one exon run.
     Duplicated exons separated by an intron are distinct occurrences, while
-    inverted (antisense) sequence is intentionally excluded.
+    whole inverted exons are excluded. An inversion flanked by two sense
+    fragments of the same exon stays inside that exon in molecule order.
     """
     # Exons in the transcript's frame, as from_transcript lays it out.
     exons = TranscriptFrame(transcript).exon_intervals
@@ -136,7 +139,7 @@ def build_exon_runs(transcript, layout):
         if merged:
             previous = merged[-1]
             if (previous.exon_number == fragment.exon_number
-                    and _gap_is_inserted(
+                    and _continuous_exon_gap(
                         layout, previous.layout_end, fragment.layout_start)):
                 merged[-1] = _ExonFragment(
                     exon_number=previous.exon_number,
@@ -204,7 +207,25 @@ def _start_codon_first_position(transcript):
     return max(positions) if transcript.on_backward_strand else min(positions)
 
 
-def _translate_from_start(transcript, cdna, start, pieces):
+class ProductCache(PositionCache):
+    """Bounded immutable sequence reuse for one transcript prediction.
+
+    Layout segments include sequence overrides and orientation. The provider
+    and transcript (including its genetic code) are fixed for the prediction.
+    Junctions, evidence, products and effect objects always remain separate.
+    """
+
+    def __init__(self, transcript, provider):
+        super().__init__()
+        self.transcript = transcript
+        self.provider = provider
+        self.bases = lru_cache(maxsize=256)(
+            partial(LayoutSegment.materialize, sequence_provider=provider))
+        self.join = lru_cache(maxsize=32)("".join)
+        self.translate = lru_cache(maxsize=32)(partial(_translate_from_start, transcript))
+
+
+def _translate_from_start(transcript, cdna, start, sec_offsets):
     """Return protein, start presence and codon at the mapped CDS start."""
     if start is None:
         return "", False, None, ProteinCompleteness.UNKNOWN
@@ -221,8 +242,7 @@ def _translate_from_start(transcript, cdna, start, pieces):
         coding,
         codon_table=codon_table,
         to_stop=True,
-        selenocysteine={pos - start for pos in
-                        layout_selenocysteine(transcript, pieces)})
+        selenocysteine={pos - start for pos in sec_offsets})
     # Recognized and source-declared initiators encode Met at this start,
     # even when their internal translation is another residue (e.g. CTG/GTG).
     protein = "M" + protein[1:]
@@ -255,7 +275,14 @@ def segment_position_runs(
 def _assemble_product(transcript, layout, intervals, junctions, evidence, position_cache=None):
     """Assemble and translate one selected path without losing base origins."""
     pieces = tuple(layout.slice(start, end) for start, end in intervals)
-    cdna = "".join(piece.materialize() for piece in pieces)
+    segments = (s for piece in pieces for s in piece.segments)
+    cache = position_cache if isinstance(position_cache, ProductCache) else None
+    if cache is not None:
+        if cache.transcript is not transcript or cache.provider is not layout.sequence_provider:
+            raise ValueError("Product cache belongs to a different transcript or provider")
+        cdna = cache.join(tuple(map(cache.bases, segments)))
+    else:
+        cdna = "".join(s.materialize(layout.sequence_provider) for s in segments)
     target = _start_codon_first_position(transcript)
     start = None
     positions: list[PositionRun] = []
@@ -276,8 +303,11 @@ def _assemble_product(transcript, layout, intervals, junctions, evidence, positi
                         start = offset + index
                 append_position_run(positions, first, step, count)
                 offset += count
-    protein, start_present, start_codon, completeness = _translate_from_start(
-        transcript, cdna, start, pieces)
+    # Identical bases can map an annotated Sec codon differently.
+    sec = frozenset(layout_selenocysteine(transcript, pieces)) if start is not None else frozenset()
+    protein, start_present, start_codon, completeness = (
+        cache.translate(cdna, start, sec) if cache is not None
+        else _translate_from_start(transcript, cdna, start, sec))
     expand = position_tuple if position_cache is None else position_cache.position_tuple
     return RealizedTranscriptProduct(
         transcript=transcript,
