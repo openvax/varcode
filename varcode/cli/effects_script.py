@@ -37,7 +37,8 @@ def add_effects_args(parser):
     )
     parser.add_argument(
         "--extra-orfs", action="append", metavar="EVIDENCE",
-        help="Add ORFdata consequences: all, ribosome, ms, proteomics or immunopeptidomics. "
+        help="Add ORFdata consequences and predicted AUG initiation changes. "
+             "Choose all, ribosome, ms, proteomics or immunopeptidomics. "
              "Repeat to include ORFs with any selected evidence. Uses the ORF catalogues "
              "installed for the genome; `orfdata setup` installs more.",
     )

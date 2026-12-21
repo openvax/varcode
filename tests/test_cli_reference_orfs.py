@@ -47,6 +47,9 @@ def test_cli_orf_selection_and_csv_round_trip(tmp_path):
           "--extra-orfs", "ms", "--output-csv", str(path)])
     frame = pd.read_csv(path)
     assert "c7riboseqorf56" in set(frame.orf_id.dropna())
+    assert frame.loc[frame.orf_id == "c7riboseqorf56", "orf_initiation_deltas"].item() == "[40]"
+    assert frame.loc[frame.orf_id.isna(), "orf_initiation_deltas"].isna().all()
     restored = EffectCollection.from_csv(path)
     annotation = next(a for a in restored.orf_annotations if a.orf_id == "c7riboseqorf56")
     assert annotation.effect.short_description == "p.P2A"
+    assert annotation.outcomes[0].initiation_efficiency_delta == 40

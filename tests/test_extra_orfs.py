@@ -225,6 +225,9 @@ def test_binding_failure_retains_source_record(native):
     assert annotation.record is missing
     assert annotation.unresolved_reason
     assert annotation.reference is None and annotation.effect is None
+    row = effects.to_dataframe().dropna(subset=["orf_id"]).iloc[0]
+    assert row.orf_source == missing.source
+    assert row.orf_initiation_deltas == "[]"
 
 
 def test_collection_exclusions_remain_visible(native):
