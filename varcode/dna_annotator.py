@@ -33,7 +33,7 @@
 from __future__ import annotations
 
 from dataclasses import replace
-from typing import Any, Optional, Tuple
+from typing import TYPE_CHECKING, Any, Optional, Tuple
 from weakref import WeakKeyDictionary
 
 from .effect_candidates import EffectCandidate
@@ -70,6 +70,9 @@ from .transcript_model import (
 )
 from .version import __version__ as _varcode_version
 
+
+if TYPE_CHECKING:
+    from .sequence_equivalence import LocalEdit
 
 LARGE_INSERTION_THRESHOLD = 50
 DEFAULT_MATE_SEARCH_WINDOW_BP = 25_000
@@ -261,20 +264,23 @@ def _canonical_junctions_around(
     return tuple(junctions)
 
 
-def _needs_open_template(variant: Any) -> bool:
-    if getattr(variant, "alt_assembly", None):
-        return False
-    if getattr(variant, "is_structural", False):
-        return getattr(variant, "sv_type", None) in ("INS", "DEL", "DUP", "INV", "BND")
-    alt = getattr(variant, "trimmed_alt", "")
-    ref = getattr(variant, "trimmed_ref", "")
-    return (len(alt) - len(ref)) >= LARGE_INSERTION_THRESHOLD
+def large_insertion(variant: Any) -> LocalEdit | None:
+    """Return the shared DNA edit for a net gain of at least 50 bases."""
+    if len(getattr(variant, "alt_assembly", None) or getattr(variant, "alt", "")) < LARGE_INSERTION_THRESHOLD:
+        return None
+    from .sequence_equivalence import local_edit
+    edit = local_edit(variant)
+    if (edit is not None and edit.alt and edit.start0 > 0
+            and len(edit.alt) - (edit.end0 - edit.start0) >= LARGE_INSERTION_THRESHOLD):
+        return edit
+    return None
 
 
 def _build_open_template_evidence(
     variant: Any,
     transcript: Any,
     *,
+    insertion: LocalEdit | None,
     mate_window_bp: int = DEFAULT_MATE_SEARCH_WINDOW_BP,
 ) -> dict[str, Any]:
     """Compute deterministic search-template metadata for an SV or large insertion."""
@@ -285,20 +291,18 @@ def _build_open_template_evidence(
     sv_type = getattr(variant, "sv_type", None)
     is_bnd = sv_type == "BND" or getattr(variant, "mate_contig", None) is not None
 
-    if getattr(variant, "is_structural", False):
+    inserted_seq = None
+    if insertion is not None:
+        flanks = insertion.retained_flanks
+        assert flanks is not None
+        span_start, span_end = flanks[0].position, flanks[1].position
+        inserted_seq = insertion.alt
+    else:
         span_start, span_end = affected_span(variant)
-        if span_end is None:
-            span_end = span_start
-    else:
-        span_start = variant.trimmed_base1_start
-        span_end = variant.trimmed_base1_end
-
     if strand == "+":
-        five_prime_bp = span_start
-        three_prime_bp = span_end
+        five_prime_bp, three_prime_bp = span_start, span_end
     else:
-        five_prime_bp = span_end
-        three_prime_bp = span_start
+        five_prime_bp, three_prime_bp = span_end, span_start
 
     # Locate last intact 5' exon.
     last_intact_idx: Optional[int] = None
@@ -359,16 +363,6 @@ def _build_open_template_evidence(
             exons[three_prime_reentry_idx], strand
         )
         three_prime_entry_frame = _cds_entry_frame_at(transcript, reentry_acceptor)
-
-    # Inserted sequence (literal bases on point insertion or SV alt_assembly/info).
-    inserted_seq: Optional[str] = None
-    if not getattr(variant, "is_structural", False):
-        if len(variant.trimmed_alt) > len(variant.trimmed_ref):
-            inserted_seq = str(variant.trimmed_alt).upper()
-    else:
-        info = getattr(variant, "info", None) or {}
-        if isinstance(info, dict) and isinstance(info.get("SVINSSEQ"), str):
-            inserted_seq = info["SVINSSEQ"].upper()
 
     # Mate search region for BND / translocations.
     mate_search_region: Optional[JunctionTuple] = None
@@ -449,27 +443,22 @@ def _build_open_template_evidence(
     return evidence
 
 
-def _is_literal_large_insertion(variant: Any) -> bool:
-    if getattr(variant, "is_structural", False):
-        if getattr(variant, "sv_type", None) != "INS":
-            return False
-        info = getattr(variant, "info", None) or {}
-        return isinstance(info, dict) and isinstance(info.get("SVINSSEQ"), str) and bool(info["SVINSSEQ"])
-    alt = getattr(variant, "trimmed_alt", "")
-    ref = getattr(variant, "trimmed_ref", "")
-    return (len(alt) - len(ref)) >= LARGE_INSERTION_THRESHOLD
-
-
 def _attach_open_template(effect: Any, variant: Any, transcript: Any) -> None:
-    if variant is None or transcript is None or not _needs_open_template(variant):
+    if variant is None or transcript is None:
+        return
+    insertion = large_insertion(variant)
+    if insertion is None and (
+            getattr(variant, "alt_assembly", None)
+            or getattr(variant, "sv_type", None) not in ("INS", "DEL", "DUP", "INV", "BND")):
         return
     existing_mt = getattr(effect, "mutant_transcript", None)
+    if existing_mt is None and insertion is None:
+        return
+    anchor_ev = _build_open_template_evidence(variant, transcript, insertion=insertion)
     if existing_mt is not None:
-        anchor_ev = _build_open_template_evidence(variant, transcript)
         merged = {**(existing_mt.evidence or {}), **anchor_ev}
         effect.mutant_transcript = replace(existing_mt, evidence=merged)
-    elif _is_literal_large_insertion(variant):
-        anchor_ev = _build_open_template_evidence(variant, transcript)
+    else:
         anchor_ev.setdefault("sequence_status", "open_search_template")
         effect.mutant_transcript = MutantTranscript(
             reference_transcript=transcript,
@@ -824,7 +813,7 @@ def _try_dna_fast_path(
     """Safe fast-path for noncoding, incomplete, and interior coding small variants."""
     if getattr(variant, "is_structural", False) or getattr(variant, "alt_assembly", None):
         return None
-    if _needs_open_template(variant):
+    if large_insertion(variant) is not None:
         return None
     if cryptic_policy is not None and cryptic_policy.splice_scorer is not None:
         return None

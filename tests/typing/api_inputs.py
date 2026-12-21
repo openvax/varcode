@@ -23,7 +23,7 @@ from varcode import (
     TranscriptLike,
     Unresolved, Variant, VariantCollection, VCFPhaseResolver, Zygosity,
     bind_orf_reference, combine_cis_snvs,
-    compare_variant_sequences, SequenceComparison,
+    allele_key, local_edit, LocalEdit, compare_variant_sequences, SequenceComparison,
     compare_transcript_products, transcript_product, germline_transcript_products, RealizedTranscriptProduct,
     ProductComparison, ProductDifference, PeptideWindow,
     effect_collection_from_json,
@@ -110,6 +110,9 @@ def check_product_inputs(tx: Transcript, path: ClassifiedOutcome, germline: Germ
 
 
 def check_inputs(variant: Variant, other: object, path: Path) -> None:
+    assert_type(local_edit(variant), LocalEdit | None)
+    assert_type(allele_key(variant), tuple[object, ...])
+    allele_key(other)  # ty: ignore[invalid-argument-type]
     match = compare_variant_sequences(variant, [variant], sequence_provider=lambda c, a, b: "T")
     assert_type(match, SequenceComparison)
     assert_type(match.left_sequence, str | None)

@@ -728,24 +728,27 @@ class StructuralVariant(Variant):
             self.contig, self.start, self.end,
             self.sv_type, self._sv_alt, self.reference_name)
 
-    def _sv_identity(self):
-        """What the record said, beyond the base variant's locus. The
-        base :class:`Variant` identity compares ref/alt, which are
-        placeholders on an SV, so two different SV records at one
-        position would otherwise compare equal and
-        ``load_vcf(distinct=True)`` would drop one."""
+    @property
+    def imprecise(self) -> bool:
+        """Whether an explicit flag or a breakpoint interval indicates uncertainty."""
+        return bool(self.info.get("imprecise") or self.info.get("IMPRECISE")
+                    or self.ci_start not in (None, (0, 0)) or self.ci_end not in (None, (0, 0)))
+
+    def structural_fields(self) -> tuple[object, ...]:
+        """Allele-defining fields beyond the locus, REF, ALT and mate contig.
+
+        Both record equality and cross-format matching use these fields.
+        A symbolic breakend or inversion can specify its orientation in INFO.
+        """
+        from .sv_allele_parser import breakend_sides, decode_breakend_info_sides
+        sides = None
+        if self.sv_type in ("BND", "INV") and not breakend_sides(self.alt):
+            sides = decode_breakend_info_sides(self.info)
         return (
-            self.sv_type,
-            self.end,
-            self.affected_start,
-            self.affected_end,
-            self._sv_alt,
-            self.mate_contig,
-            self.mate_start,
-            self.mate_orientation,
-            self.alt_assembly,
-            self.ci_start,
-            self.ci_end)
+            self.sv_type, self.affected_start, self.affected_end,
+            self.mate_start, self.mate_orientation, sides, self.alt_assembly,
+            self.ci_start, self.ci_end, self.imprecise, self.info.get("svlen"),
+        )
 
     def __eq__(self, other) -> bool:
         if self is other:
@@ -754,7 +757,8 @@ class StructuralVariant(Variant):
             return False
         return (
             Variant.__eq__(self, other)
-            and self._sv_identity() == other._sv_identity())
+            and self.mate_contig == other.mate_contig
+            and self.structural_fields() == other.structural_fields())
 
     def __hash__(self) -> int:
         return Variant.__hash__(self)

@@ -33,6 +33,7 @@ from ..csv_helpers import (
     warn_on_version_drift,
     write_csv_with_metadata,
 )
+from ..orf_serialization import ReferenceGenomeSnapshot
 from ..reference_metadata import (
     REFERENCE_COLUMNS, reference_metadata, common_reference_metadata, csv_genomes,
 )
@@ -54,23 +55,45 @@ if TYPE_CHECKING:
     from .effect_classes import MutationEffect
 
 
-def _variant_key(variant: object) -> tuple[object, ...]:
-    """Normalized coordinate/allele identity key for matching equivalent variants."""
-    contig = getattr(variant, "contig", None)
-    start = getattr(variant, "start", None)
-    if contig is None or start is None:
-        return (variant,)
-    end = getattr(variant, "end", None)
-    return (
-        str(contig),
-        int(start),
-        int(end) if end is not None else None,
-        getattr(variant, "ref", None),
-        getattr(variant, "alt", None),
-        getattr(variant, "sv_type", None),
-        getattr(variant, "mate_contig", None),
-        getattr(variant, "mate_start", None),
-    )
+def feature_key(feature):
+    """Match an annotation ID within its reference and annotation release."""
+    genome = getattr(feature, "genome", None)
+    identifier = getattr(feature, "id", None)
+    if genome is None or identifier is None:
+        return (feature,)
+    return (ReferenceGenomeSnapshot.capture(genome), identifier)
+
+
+def effect_variants(effect, include_haplotype_members):
+    """Yield the indexed variant records of one effect in source order."""
+    members = getattr(effect, "variants", ()) if include_haplotype_members else ()
+    if members:
+        yield from members
+    if not members or effect.variant is not None:
+        yield effect.variant
+
+
+def group_effects_by_identity(collection, members, identity):
+    """Group once per member identity, preferring live objects as dictionary keys."""
+    representatives = {}
+    grouped = {}
+    for effect in collection:
+        seen = set()
+        for member in members(effect):
+            key = identity(member) if member is not None else None
+            if key not in representatives:
+                representatives[key] = member
+                grouped[key] = []
+            elif (isinstance(getattr(representatives[key], "genome", None), ReferenceGenomeSnapshot)
+                  and not isinstance(getattr(member, "genome", None), ReferenceGenomeSnapshot)):
+                representatives[key] = member
+            if key not in seen:
+                grouped[key].append(effect)
+                seen.add(key)
+    return {
+        representatives[key]: collection.clone_with_new_elements(effects)
+        for key, effects in grouped.items()
+    }
 
 
 def _effect_genome(effect):
@@ -197,8 +220,8 @@ class EffectCollection(Collection["MutationEffect"]):
     ) -> Self:
         """Select every effect covering ``variant``.
 
-        Matches by normalized coordinates and alleles so distinct equivalent
-        :class:`~varcode.Variant` instances match reliably.
+        Uses :func:`varcode.allele_key` to match across VCF representations and
+        archived references. The original record stays on each effect.
 
         Parameters
         ----------
@@ -217,24 +240,23 @@ class EffectCollection(Collection["MutationEffect"]):
             New collection preserving annotator provenance, sort order, and
             subclass type. Empty when no effect matches ``variant``.
         """
-        target_key = _variant_key(variant)
-        matched = []
-        for effect in self:
-            if _variant_key(effect.variant) == target_key:
-                matched.append(effect)
-                continue
-            if include_haplotype_members:
-                members = getattr(effect, "variants", ()) or ()
-                if any(_variant_key(member) == target_key for member in members):
-                    matched.append(effect)
-        return self.clone_with_new_elements(matched)
+        from ..sequence_equivalence import allele_key
+        target = allele_key(variant)
+        return self.clone_with_new_elements(
+            effect for effect in self
+            if any(member is not None and allele_key(member) == target
+                   for member in effect_variants(effect, include_haplotype_members)))
 
     def groupby_variant(
             self,
             *,
             include_haplotype_members: bool = False,
     ) -> dict[Variant, Self]:
-        """Group effects by variant.
+        """Group effects by :func:`varcode.allele_key`.
+
+        Keys are representative input variants, preferring a live reference
+        when available. Use :meth:`effects_for_variant` to query another
+        spelling of the same edit.
 
         Parameters
         ----------
@@ -252,35 +274,9 @@ class EffectCollection(Collection["MutationEffect"]):
             Mapping from each variant key to a cloned collection of matching
             effects. Empty collection returns ``{}``.
         """
-        if not include_haplotype_members:
-            return self.groupby(key_fn=lambda effect: effect.variant)
-
-        canonical_variants: dict[tuple[object, ...], Variant] = {}
-        grouped: dict[tuple[object, ...], list[MutationEffect]] = {}
-        for effect in self:
-            raw_members = getattr(effect, "variants", ()) or ()
-            if raw_members:
-                members = (
-                    (*raw_members, effect.variant)
-                    if effect.variant is not None
-                    else raw_members
-                )
-            else:
-                members = (effect.variant,)
-            seen_for_effect: set[tuple[object, ...]] = set()
-            for member in members:
-                key = _variant_key(member)
-                if key in seen_for_effect:
-                    continue
-                seen_for_effect.add(key)
-                if key not in canonical_variants:
-                    canonical_variants[key] = member
-                    grouped[key] = []
-                grouped[key].append(effect)
-        return {
-            canonical_variants[key]: self.clone_with_new_elements(effects)
-            for key, effects in grouped.items()
-        }
+        from ..sequence_equivalence import allele_key
+        return group_effects_by_identity(
+            self, lambda e: effect_variants(e, include_haplotype_members), allele_key)
 
     @property
     def orf_annotations(self) -> tuple[ORFAnnotation, ...]:
@@ -298,7 +294,8 @@ class EffectCollection(Collection["MutationEffect"]):
         return to_proteome(self, sample_id=sample_id, run_id=run_id)
 
     def groupby_transcript(self) -> dict[TranscriptLike | None, Self]:
-        return self.groupby(key_fn=lambda effect: effect.reference_transcript)
+        """Group by host transcript within an annotation release, including archived ORFs."""
+        return group_effects_by_identity(self, lambda e: (e.reference_transcript,), feature_key)
 
     def groupby_transcript_name(self) -> dict[str | None, Self]:
         return self.groupby(key_fn=lambda effect: effect.transcript_name)
@@ -307,7 +304,8 @@ class EffectCollection(Collection["MutationEffect"]):
         return self.groupby(key_fn=lambda effect: effect.transcript_id)
 
     def groupby_gene(self) -> dict[GeneLike | None, Self]:
-        return self.groupby(key_fn=lambda effect: effect.gene)
+        """Group by gene within an annotation release, including archived ORFs."""
+        return group_effects_by_identity(self, lambda e: (e.gene,), feature_key)
 
     def groupby_gene_name(self) -> dict[str | None, Self]:
         return self.groupby(key_fn=lambda effect: effect.gene_name)
@@ -430,10 +428,12 @@ class EffectCollection(Collection["MutationEffect"]):
             New collection preserving annotator provenance and sort order.
             Idempotent across repeated calls.
         """
+        from ..sequence_equivalence import allele_key
+
         def placement_key(effect: MutationEffect) -> tuple[object, ...]:
             reference = effect.orf
             if reference is None:
-                return (effect.transcript_id,)
+                return feature_key(effect.reference_transcript)
             from ..orf import orf_annotation_key
             return orf_annotation_key(reference)
 
@@ -443,7 +443,7 @@ class EffectCollection(Collection["MutationEffect"]):
             if len(members) > 1 and effect.transcript_id is not None:
                 bucket = absorbed.setdefault(placement_key(effect), set())
                 for member in members:
-                    bucket.add(_variant_key(member))
+                    bucket.add(allele_key(member))
 
         if not absorbed:
             return self.clone_with_new_elements(self.elements)
@@ -455,7 +455,7 @@ class EffectCollection(Collection["MutationEffect"]):
                 kept.append(effect)
                 continue
             placement_absorbed = absorbed.get(placement_key(effect))
-            if placement_absorbed is not None and _variant_key(effect.variant) in placement_absorbed:
+            if placement_absorbed is not None and allele_key(effect.variant) in placement_absorbed:
                 continue
             kept.append(effect)
         return self.clone_with_new_elements(kept)

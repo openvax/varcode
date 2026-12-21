@@ -371,7 +371,7 @@ def effect_associated_with_protein_coding_gene(effect):
     """
     return apply_to_gene_if_exists(
         effect=effect,
-        fn=lambda g: g.biotype == "protein_coding",
+        fn=lambda g: getattr(g, "biotype", None) == "protein_coding",
         default=False)
 
 

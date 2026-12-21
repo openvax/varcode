@@ -313,6 +313,44 @@ No genotypes or annotations are rewritten for a new build.
 
 ::: varcode.LiftoverBatch
 
+## Local DNA edits
+
+Use `local_edit` to identify the replaced reference slice and the flanks that
+remain on either side. A padded deletion after position 100 that removes
+500 bases has the same representation as a symbolic deletion ending at 600.
+
+```python
+from varcode import Variant, allele_key, local_edit, parse_symbolic_alt
+
+literal = Variant("1", 100, "A" + "C" * 500, "A", genome=81)
+symbolic = parse_symbolic_alt("1", 100, "N", "<DEL>", {"END": 600}, genome=81)
+edit = local_edit(symbolic)
+assert edit == local_edit(literal)
+assert (edit.start0, edit.end0, edit.alt) == (100, 600, "")
+left, right = edit.retained_flanks
+assert (left.position, right.position) == (100, 601)
+assert allele_key(symbolic) == allele_key(literal)
+```
+
+`edit.alt == ""` means no inserted bases. `edit.alt is None` leaves the
+replacement unknown. When `local_edit` itself returns `None`, inspect the
+record's breakpoint confidence intervals and oriented junctions. No DNA
+or RNA is fetched. The positions describe the declared reference. A caller
+using a terminal flank must check that the base exists.
+
+`EffectCollection.groupby_variant()` returns one representative record
+per allele, preferring a live reference when available. Each effect retains
+its own input. Query any encoding with `effects.effects_for_variant(call)`.
+The DNA key assumes valid input on the named assembly. Gene and transcript
+groups also use the annotation release. For a repeat-shifted edit or a
+comparison involving several records, compare the realized DNA instead.
+
+::: varcode.local_edit
+
+::: varcode.LocalEdit
+
+::: varcode.allele_key
+
 ## DNA sequence equivalence
 
 See [comparing haplotypes](structural_variants.md#compare-the-dna) for examples.

@@ -66,3 +66,17 @@ def test_mixed_group_does_not_apply_inherited_allele_twice(allele):
     assert outcome.hypothesis.phase == ((allele, "cis"),)
     assert outcome.baseline.protein_sequence[158] == "S"
     assert outcome.mutant.protein_sequence[158] == "T"
+
+
+def test_phase_conflicts_use_the_same_local_edit_for_both_formats(allele):
+    from varcode import parse_symbolic_alt
+    from varcode.germline import partition_germline_by_phase
+    from varcode.germline_conflicts import has_cis_conflict
+
+    literal = Variant("7", 117531103, "ATC", "", genome=81)
+    symbolic = parse_symbolic_alt("7", 117531102, "N", "<DEL>", {"END": 117531105}, genome=81)
+    snv = Variant("7", 117531105, "C", "T", genome=81)
+    assert not has_cis_conflict([literal, symbolic])
+    for deletion in (literal, symbolic):
+        phase = partition_germline_by_phase(allele, [deletion, snv])
+        assert {h.cis for h in phase.hypotheses()} == {(deletion,), (snv,)}

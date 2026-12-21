@@ -1,5 +1,12 @@
 # Change Log
 
+## v15.9.0
+
+- Use `local_edit` for a forward DNA replacement and its retained flanks. Use `allele_key` to group equivalent literal and structural insertions and deletions without fetching a reference. Lookup, ranking, phased effects and matched-normal comparisons now share the same matching rules (#929).
+- Keep distinct inserted sequences, unresolved insertion lengths, affected intervals, breakpoint uncertainty, orientations and genome builds separate (#929, #932).
+- Provide the same large-insertion template for literal and assembled alleles and include each host base once on both strands (#933).
+- Group ordinary and additional open reading frame (ORF) effects together by their host gene and transcript after JSON or CSV reload. Preserve ranking inputs and tolerate missing gene biotypes in older archives (#930, #931).
+
 ## v15.8.2
 
 - Collapse phased effects within each bound ORF model. A joint effect can no longer hide a separate consequence from a different source or coding start that shares its identifier (#927).

@@ -433,3 +433,61 @@ def test_shifted_insertion_requires_legacy_source_and_consistent_span():
     for wrong in ({"END": 11}, {"SVLEN": 4}):
         with pytest.raises(ValueError, match="Legacy pbsv INS"):
             parse_symbolic_alt("1", 10, "G", "GACT", {**info, **wrong}, vcf_sources=("pbsv 2.0.1",))
+
+
+def test_one_500_base_insertion_across_vcf_encodings(tmp_path):
+    from varcode import EffectCollection, allele_key, detect_germline_overlap, local_edit
+    from varcode.transcript_model import predict_transcript_model_effect
+
+    # Same CFTR junction encoded literally, with INSSEQ and with Severus REF=N.
+    seq = "ACGT" * 125
+    path = tmp_path / "insertions.vcf"
+    path.write_text(
+        '##fileformat=VCFv4.2\n'
+        '##INFO=<ID=SVTYPE,Number=1,Type=String,Description="SV type">\n'
+        '##INFO=<ID=INSSEQ,Number=1,Type=String,Description="Inserted bases">\n'
+        '#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n'
+        f'7\t117530914\tliteral\tG\tG{seq}\t.\tPASS\t.\n'
+        f'7\t117530914\tsymbolic\tG\t<INS>\t.\tPASS\tSVTYPE=INS;INSSEQ={seq}\n'
+        f'7\t117530914\tseverus\tN\t{seq}\t.\tPASS\tSVTYPE=INS\n')
+    calls = load_vcf(path, genome=81, parse_structural_variants=True, sort_key=None)
+    literal, symbolic, severus = calls
+    assert not isinstance(literal, StructuralVariant)
+    assert symbolic.alt == "<INS>" and severus.alt == seq
+    assert len(set(calls)) == 3
+    edit, = {local_edit(v) for v in calls}
+    assert (edit.start0, edit.end0, edit.alt) == (117530914, 117530914, seq)
+    assert len({allele_key(v) for v in calls}) == 1
+    assert detect_germline_overlap(literal, [symbolic])
+    assert detect_germline_overlap(severus, [literal])
+    assert not detect_germline_overlap(symbolic, [Variant("7", literal.start, "", seq[:-1] + "G", genome=81)])
+
+    effects = calls.effects()
+    coding = effects.groupby_transcript_id()["ENST00000003084"]
+    assert {e.variant for e in coding} == set(calls)
+    assert {e.short_description for e in coding} == {"p.V97fs"}
+    segments, = {e.mutant_transcript.evidence["template_segments"] for e in coding}
+    assert segments[0][3] == 117530914 and segments[-1][2] == 117530915
+    assert {e.mutant_transcript.evidence["inserted_sequence"] for e in coding} == {seq}
+    protein, = {e.mutant_protein_sequence for e in coding}
+    assert protein
+    # A joint prediction must apply the repeated edit only once.
+    joint = predict_transcript_model_effect(calls, coding[0].transcript)
+    assert joint.mutant_protein_sequence == protein
+    for collection in (effects, EffectCollection.from_json(effects.to_json())):
+        for members in (True, False):
+            group, = collection.groupby_variant(include_haplotype_members=members).values()
+            assert len(group) == len(effects)
+            for call in calls:
+                assert len(collection.effects_for_variant(call, include_haplotype_members=members)) == len(effects)
+
+
+def test_deletion_overlap_uses_deleted_interval_from_either_side():
+    from varcode import allele_key
+
+    structural = parse_symbolic_alt("chr7", 117530914, "N", "<DEL>", {"END": 117530916}, genome=81)
+    literal = Variant("7", 117530914, "GTT", "G", genome=81)
+    assert allele_key(literal) == allele_key(structural)
+    for tumor, normal in ((literal, structural), (structural, literal)):
+        with pytest.raises(ValueError, match="1 exact somatic/germline overlap"):
+            GermlineContext.from_variants([normal]).resolve_overlaps([tumor], "error")

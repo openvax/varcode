@@ -138,3 +138,32 @@ def test_different_contigs_and_builds_cannot_share_a_window():
         compare_variant_sequences(v, ["G"])
     with pytest.raises(TypeError, match="Variant"):
         compare_variant_sequences(v, "")
+
+
+@pytest.mark.parametrize("length", [10, 500, 2_630_382])
+def test_deletion_retained_bases_are_independent_of_format_and_size(length):
+    from varcode import allele_key, local_edit
+
+    # A symbolic call needs only its bounds, regardless of deletion length.
+    symbolic = parse_symbolic_alt("1", 100, "N", "<DEL>", {"END": 100 + length}, genome=81)
+    edit = local_edit(symbolic)
+    assert edit.alt == ""
+    assert edit.retained_flanks == (("1", 100, "left"), ("1", 101 + length, "right"))
+    assert edit.retained_flanks == symbolic.junctions[0]
+    if length <= 500:
+        literal = Variant("chr1", 100, "A" + "C" * length, "A", genome=81)
+        assert local_edit(literal) == edit
+        assert allele_key(literal) == allele_key(symbolic)
+
+
+def test_local_edit_trims_both_flanks_and_keeps_unknowns_explicit():
+    from varcode import local_edit
+
+    edit = local_edit(Variant("1", 100, "AGCT", "AACT", genome=81))
+    assert (edit.start0, edit.end0, edit.alt) == (100, 101, "A")
+    assert edit.retained_flanks == (("1", 100, "left"), ("1", 102, "right"))
+    assert local_edit(Variant("1", 1, "TC", "C", genome=81)).retained_flanks is None
+    unknown = local_edit(StructuralVariant("1", 100, "INS", genome=81))
+    assert unknown.alt is None and unknown.start0 == unknown.end0 == 100
+    assert local_edit(StructuralVariant("1", 100, "DEL", end=600, ci_start=(-2, 1), genome=81)) is None
+    assert local_edit(StructuralVariant("1", 100, "INV", end=600, genome=81)) is None

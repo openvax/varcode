@@ -6,6 +6,7 @@ liftover, or open reference data. Callers supply the reference vocabulary.
 
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
+from functools import lru_cache
 import re
 from typing import Literal
 
@@ -153,6 +154,16 @@ def annotation_contig_name(
     if convert_ucsc and is_hg19_mitochondrion(contig, reference_name, chrm_is_rcrs):
         return "chrM"
     return normalize_contig_name(contig, reference_name=reference_name, convert_ucsc=convert_ucsc)
+
+
+@lru_cache(maxsize=4096)
+def allele_contig(
+        contig: str | int, reference_name: str | None = None, chrm_is_rcrs: bool = False,
+) -> str:
+    """Resolve a record's contig for indexed comparisons, retaining unplaced '0'."""
+    if contig == "0" or (type(contig) is int and contig == 0):
+        return "0"
+    return annotation_contig_name(contig, reference_name, chrm_is_rcrs=chrm_is_rcrs)
 
 
 def convert_ucsc_contig_name(contig: str, reference_name: str | None) -> str:
