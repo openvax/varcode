@@ -17,7 +17,6 @@ import warnings
 
 from ..circular_origin import transcript_exons, transcripts_at_locus
 from .effect_classes import GeneFusion, TranslocationToIntergenic, TranslocationToUnannotatedContig
-from .effect_helpers import exon_length
 from .structural_fusion_models import build_multi_segment_fusion_model
 from .structural_models import (
     build_fusion_mutant_transcript,
@@ -26,7 +25,7 @@ from .structural_models import (
     feature_contains_breakend,
     retains_five_prime_end,
 )
-from .transcript_helpers import is_coding_eligible
+from .transcript_helpers import exon_length, is_coding_eligible
 
 # How far past a junction end a sense-oriented coding transcript may start and
 # still be a 3' fusion partner: LINX's limit for fusions other than known pairs

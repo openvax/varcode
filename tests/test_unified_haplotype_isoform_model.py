@@ -194,8 +194,7 @@ def _make_synthetic_genome(tmp_path):
 # =====================================================================
 
 
-def test_root_api_surface_is_strictly_reduced_and_retired_symbols_removed():
-    assert len(varcode.__all__) == 109
+def test_retired_symbols_and_direct_imports_stay_out_of_the_public_api():
     retired_symbols = (
         "ProteinDiffEffectAnnotator",
         "FastEffectAnnotator",
@@ -270,7 +269,8 @@ def test_root_api_surface_is_strictly_reduced_and_retired_symbols_removed():
     ):
         assert getattr(varcode, submod).__name__ == f"varcode.{submod}"
 
-    # Utility transcript-ID cache uses weak references so temporary genomes can be freed.
+
+def test_transcript_id_cache_releases_temporary_genomes():
     import gc
     import weakref
     import varcode.util as varcode_util

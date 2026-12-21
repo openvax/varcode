@@ -420,6 +420,16 @@ def test_frame_of_an_origin_join():
     frame = TranscriptFrame(transcript)
     assert frame.contig_length == 400
     assert frame.exon_intervals == ((300, 330), (340, 400), (401, 460))
+    # Only the first two exons have a splice junction. The origin is continuous.
+    window, = frame.splice_windows
+    assert frame.exons_with_splice_flanks() == ((300, 336), (337, 400), (401, 460))
+    assert window.span == (331, 339)
+    assert not window.touches(327, 327)
+    assert window.touches(328, 328)
+    assert not window.touches_canonical(330, 330)
+    assert window.touches_canonical(330, 331)
+    assert window.touches_canonical(339, 340)
+    assert not window.touches_canonical(340, 340)
     assert frame.images(50, 310) == ((50, 310), (450, 710))
     assert frame.images(100, 200) == ((100, 200),)
     assert not frame.overlaps(61, 299) and frame.overlaps(60, 61)

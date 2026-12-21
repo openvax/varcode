@@ -35,6 +35,8 @@ itself: the exon on the far side of base 1 ends at the contig's last base.
 
 import weakref
 from dataclasses import dataclass
+from functools import cached_property
+from itertools import pairwise
 
 
 @dataclass(frozen=True)
@@ -117,6 +119,45 @@ class CachedExonIntervals:
 
 
 _TRANSCRIPT_FRAME_CACHE: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()
+
+
+def variant_genomic_span(variant) -> tuple[int, int]:
+    """One-based inclusive extent used for phasing, anchored before an insertion."""
+    if getattr(variant, "is_structural", False):
+        start, end = int(variant.affected_start), int(variant.affected_end)
+        return min(start, end), max(start, end)
+    start = getattr(variant, "trimmed_base1_start", None)
+    start = int(variant.start if start is None else start)
+    end = getattr(variant, "trimmed_base1_end", None)
+    if end is None:
+        end = getattr(variant, "end", None)
+    return start, max(start, int(end) if end is not None else start)
+
+
+def intervals_overlap(a_start: int, a_end: int, b_start: int, b_end: int) -> bool:
+    """Whether two inclusive intervals share a base."""
+    return a_start <= b_end and b_start <= a_end
+
+
+@dataclass(frozen=True, slots=True)
+class SpliceWindow:
+    """Intron and flanking splice signals in frame coordinates, indexed by upstream exon."""
+
+    index: int
+    span: tuple[int, int]
+    donor: tuple[int, int]
+    acceptor: tuple[int, int]
+
+    def touches_canonical(self, start: int, end: int) -> bool:
+        """The first and last two intronic bases also catch spans crossing either edge."""
+        lo, hi = self.span
+        return (intervals_overlap(start, end, lo, lo + 1)
+                or intervals_overlap(start, end, hi - 1, hi))
+
+    def touches(self, start: int, end: int) -> bool:
+        """Include the full donor and acceptor windows used in splice scoring."""
+        return (intervals_overlap(start, end, *self.donor)
+                or intervals_overlap(start, end, *self.acceptor))
 
 
 class TranscriptFrame:
@@ -242,6 +283,74 @@ class TranscriptFrame:
     def exon_number_before_origin(self):
         """One-based number of the exon that reaches the origin, or ``None``."""
         return None if self.join is None else self.join.exon_index + 1
+
+    @cached_property
+    def splice_windows(self) -> tuple[SpliceWindow, ...]:
+        """Donor (3 exonic, 6 intronic) and acceptor (3 intronic, 1 exonic) spans."""
+        windows = []
+        for i, (first, second) in enumerate(pairwise(self.exon_intervals)):
+            if i + 1 == self.exon_number_before_origin:
+                continue
+            if self.backward:
+                donor, acceptor = first[0], second[1]
+                window = SpliceWindow(i, (acceptor + 1, donor - 1),
+                                      (donor - 6, donor + 2), (acceptor, acceptor + 3))
+            else:
+                donor, acceptor = first[1], second[0]
+                window = SpliceWindow(i, (donor + 1, acceptor - 1),
+                                      (donor - 2, donor + 6), (acceptor - 3, acceptor))
+            windows.append(window)
+        return tuple(windows)
+
+    def exons_with_splice_flanks(self) -> tuple[tuple[int, int], ...]:
+        """Extend each exon into its adjoining splice windows, in transcript order."""
+        bounds = [list(interval) for interval in self.exon_intervals]
+        for window in self.splice_windows:
+            i = window.index
+            if self.backward:
+                bounds[i][0] = window.donor[0]
+                bounds[i + 1][1] = window.acceptor[1]
+            else:
+                bounds[i][1] = window.donor[1]
+                bounds[i + 1][0] = window.acceptor[0]
+        return tuple((start, end) for start, end in bounds)
+
+    def spliced_interval(self, start: int, end: int) -> tuple[int, int] | None:
+        """Map two exonic endpoints to ascending inclusive, zero-based cDNA offsets."""
+        try:
+            left = int(self.transcript.spliced_offset(self.genomic(start)))
+            right = int(self.transcript.spliced_offset(self.genomic(end)))
+        except (AttributeError, KeyError, ValueError):
+            return None
+        return min(left, right), max(left, right)
+
+    def clipped_exon_spans(
+        self, variant
+    ) -> tuple[tuple[tuple[int, int], ...], bool, bool, bool]:
+        """Return cDNA intersections, single-exon containment and 5'/3' overhang flags.
+
+        Phase selection handles structural edits separately. A literal interval
+        can intersect multiple exons or wrap across the contig origin.
+        """
+        exons = self.exon_intervals
+        if not exons or getattr(variant, "is_structural", False):
+            return (), False, False, False
+        spans = []
+        single = True
+        crosses_low = crosses_high = False
+        low, high = (exons[-1], exons[0]) if self.backward else (exons[0], exons[-1])
+        for start, end in self.images(*variant_genomic_span(variant)):
+            crosses_low |= start < low[0] <= end
+            crosses_high |= start <= high[1] < end
+            single &= any(lo <= start and end <= hi for lo, hi in exons)
+            for lo, hi in exons:
+                if intervals_overlap(start, end, lo, hi):
+                    span = self.spliced_interval(max(start, lo), min(end, hi))
+                    if span is not None:
+                        spans.append(span)
+        if self.backward:
+            return tuple(spans), single, crosses_high, crosses_low
+        return tuple(spans), single, crosses_low, crosses_high
 
     def images(self, start, end):
         """Images of genomic ``start..end`` in the frame.

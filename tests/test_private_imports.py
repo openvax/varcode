@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ast
+from importlib import import_module
 import inspect
 from pathlib import Path
 
@@ -15,6 +16,20 @@ from varcode.effects import (
 )
 
 PACKAGE_ROOT = Path(varcode.__file__).resolve().parent
+
+
+def test_public_imports_resolve_to_the_objects_declared_for_type_checkers():
+    """Catch missing, extra or misdirected exports even if the count is unchanged."""
+    tree = ast.parse((PACKAGE_ROOT / "__init__.py").read_text(encoding="utf-8"))
+    declared = {}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom) and node.level == 1 and node.module:
+            module = import_module(f"varcode.{node.module}")
+            for name in node.names:
+                declared[name.asname or name.name] = getattr(module, name.name)
+    assert set(varcode.__all__) == set(declared) == set(dir(varcode))
+    for name, target in declared.items():
+        assert getattr(varcode, name) is target, name
 
 
 def _iter_package_sources() -> list[tuple[str, Path, ast.Module]]:

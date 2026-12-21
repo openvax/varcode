@@ -25,9 +25,8 @@ from ..mutant_transcript import AssembledAllele, MutantTranscript, ReferenceSegm
 from ..protein_completeness import ProteinCompleteness, translated_completeness
 from ..structural_variant import affected_span, junction_span_details
 from ..sv_allele_parser import breakend_local_side
-from .effect_helpers import exon_length
 from .selenocysteine import segment_selenocysteine
-from .transcript_helpers import has_complete_coding_sequence, poly_a_completion
+from .transcript_helpers import exon_length, has_complete_coding_sequence, poly_a_completion
 
 
 def exon_cdna_ranges(transcript):

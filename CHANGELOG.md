@@ -1,5 +1,11 @@
 # Change Log
 
+## v15.7.1
+
+- Use the same exon boundaries, splice windows and transcript offsets for local phasing and matched-normal DNA prediction.
+- Derive the package export list from the lazy import table and check each export against its type declaration. The public names and their order are unchanged.
+- Remove the unused splice heuristic in the internal `varcode.effects.effect_helpers` module (#920). Code importing `exon_length` directly from that module should use `varcode.effects.transcript_helpers`.
+
 ## v15.7.0
 
 - Map each predicted peptide to its coding bases, crossed junctions and changed or shifted residues. Report exact codon matches in incomplete normal transcripts separately from known protein matches (#259).
