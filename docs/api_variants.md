@@ -237,6 +237,8 @@ it does not establish that the queried region is absent.
 
 ::: varcode.ExonContext
 
+::: varcode.ExonBoundary
+
 See [interpreting a structural call](structural_variants.md#interpret-a-structural-call)
 for allele structure and breakend terminology. The
 [transcript context examples](structural_variants.md#locate-a-variant-on-a-transcript)

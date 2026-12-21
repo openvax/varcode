@@ -634,8 +634,12 @@ def test_exon_context_at_a_continuous_origin_join(circle):
     assert cut.is_exonic and not cut.is_splice_boundary
     assert cut.overlapping_exons == tuple(cut.transcript.exons[1:])
     assert cut.flanking_exons == (cut.transcript.exons[0],)
+    positions = cut.upstream_boundaries[0].position, cut.downstream_boundaries[0].position
+    assert positions == ((LENGTH, 1) if circle.strand == "+" else (1, LENGTH))
     span, = StructuralVariant("C", LENGTH - 1, "DEL", LENGTH + 2,
                               genome=circle.genome).exon_contexts()
     pieces = ((LENGTH - 1, LENGTH), (1, 2))
     assert span.exonic_intervals == (pieces if circle.strand == "+" else pieces[::-1])
+    positions = span.upstream_boundaries[0].position, span.downstream_boundaries[0].position
+    assert positions == ((LENGTH - 2, 3) if circle.strand == "+" else (3, LENGTH - 2))
     assert not span.is_intronic

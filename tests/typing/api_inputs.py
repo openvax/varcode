@@ -10,7 +10,7 @@ from orfdata import InitiationEfficiency, ORFRecord, ReferenceORF
 from pyensembl import Exon, Transcript
 
 from varcode import (
-    AssembledAllele, ExonContext,
+    AssembledAllele, ExonBoundary, ExonContext,
     Candidate, CandidatePath, classification_priority, get_effect_candidates,
     iter_candidate_effects, iter_candidate_paths,
     ContigResolution, ContigResolver, CrypticSplicePolicy,
@@ -137,6 +137,11 @@ def check_inputs(variant: Variant, other: object, path: Path) -> None:
     for context in variant.exon_contexts():
         assert_type(context.overlapping_exons, tuple[Exon, ...])
         assert_type(context.upstream_exon, Exon | None)
+        assert_type(context.upstream_boundaries, tuple[ExonBoundary, ...])
+        for edge in context.downstream_boundaries:
+            assert_type(edge.exon, Exon)
+            assert_type(edge.position, int)
+            assert_type(edge.exon_number, int)
         assert_type(context.intronic_intervals, tuple[tuple[int, int], ...])
     variant.exon_contexts("exon")  # ty: ignore[too-many-positional-arguments]
     assert_type(variant == other, bool)

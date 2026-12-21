@@ -144,6 +144,7 @@ if _TYPE_CHECKING:
         make_fusion_outcome as make_fusion_outcome,
         make_rna_outcome as make_rna_outcome,
     )
+    from .exon_context import ExonBoundary as ExonBoundary
     from .exon_context import ExonContext as ExonContext
     from .liftover import LiftoverBatch as LiftoverBatch, LiftoverResult as LiftoverResult
     from .effect_hypotheses import RealizedTranscriptProduct as RealizedTranscriptProduct
@@ -205,6 +206,7 @@ _PUBLIC_MODULES = {
     "iter_candidate_paths": ".effect_traversal",
     "iter_candidate_effects": ".effect_traversal",
     "Variant": ".variant",
+    "ExonBoundary": ".exon_context",
     "ExonContext": ".exon_context",
     "EffectCollection": ".effects",
     "GeneLike": ".protocols",
