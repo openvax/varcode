@@ -190,6 +190,14 @@ def test_documentation_api_objects_have_one_heading():
         assert not re.search(r"^### `varcode\.", text, re.M)
 
 
+def test_documentation_orf_initiation_keeps_unresolved_alternatives():
+    namespace = _run(_blocks("docs/uorf_annotations.md", "### Compare initiation across outcomes")[:1])
+    outcomes = namespace["annotation"].outcomes
+    assert namespace["deltas"] == [-34, None, None]
+    assert [outcome.initiation_efficiency_delta for outcome in outcomes] == namespace["deltas"]
+    assert all(isinstance(outcome.effect, varcode.Unresolved) for outcome in outcomes[1:])
+
+
 def test_documentation_splice_accessors():
     namespace = _run(_blocks("docs/splice_variants.md"))
     assert isinstance(namespace["effect"], Deletion)

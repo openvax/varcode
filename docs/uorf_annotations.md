@@ -133,7 +133,9 @@ parent RNA and reference context, so their reconstruction needs no catalogue
 download or annotation lookup. These snapshots describe the archived RNA;
 they do not provide a genome database for new annotation.
 
-Dataframe/CSV summaries add `orf_id`, `orf_source` and `orf_unresolved_reason`.
+DataFrame and CSV summaries add `orf_id`, `orf_source`, `orf_unresolved_reason`
+and [`orf_initiation_deltas`](#compare-initiation-across-outcomes). A bound ORF
+supplies its own source when it has no catalogue record.
 `effects.to_csv()` also includes an `effect_json` archive column when extra
 ORFs are present; `EffectCollection.from_csv()` restores those graphs and
 rejects edited identity columns that disagree with their payloads.
@@ -246,6 +248,34 @@ Use `annotation.to_dict()` only when exporting JSON. A private coding view
 adapts this ORF to the existing transcript-model engine. It does not relabel
 a noncoding PyEnsembl transcript.
 
+### Compare initiation across outcomes
+
+The CLI (`varcode effects --extra-orfs`) and DataFrame summaries preserve
+one signed change per outcome in a JSON array. Read the array in the same
+order as `annotation.outcomes`. In this example with transcript sequences
+alone, one outcome is scorable and two splice alternatives remain unresolved.
+
+```python
+import json
+from orfdata import load_uorf_catalog
+from pyensembl import cached_release
+from varcode import Variant
+
+genome = cached_release(95)
+record = load_uorf_catalog().get("c10norep100")
+reference = record.bind(genome.transcript_by_id(record.transcript_id))
+variant = Variant("10", 72088991, "C", "G", genome=genome)
+effects = variant.effects(extra_orfs=[reference])
+annotation, = effects.orf_annotations
+frame = effects.to_dataframe()
+cell = frame.loc[frame.orf_id == annotation.orf_id, "orf_initiation_deltas"].item()
+deltas = json.loads(cell)  # [-34, None, None]
+```
+
+Zero means equal predicted scores. A JSON `null` marks an unscored outcome,
+`[]` means there were no outcomes, and a blank cell identifies an ordinary
+effect in the same table. The column is absent from tables without ORFs.
+
 For each outcome, `outcome.baseline.initiation_efficiency` and
 `outcome.mutant.initiation_efficiency` (when a mutant exists) use the
 spliced sequence of that product. The [Noderer 2014 model](https://doi.org/10.15252/msb.20145136)
@@ -254,9 +284,17 @@ in ORFdata reports relative mammalian reporter units and 95% bounds.
 from the mutant estimate, including any phased background in that pair.
 For example, the TPST1 change at GRCh38 chr7 position 66205480 from A to C
 changes the prediction from 77 to 58 (−19) while retaining the protein sequence.
+If that allele is inherited, a somatic C to G at 66205486 gives 58 to 101
+(+43) in cis and 77 to 117 (+40) in trans. Keep the alternatives separate
+when phase is unknown.
+
 An absent product, lost or non-AUG start, or incomplete or ambiguous
 11-base window leaves the delta unknown (`None`). These local predictions
-do not measure protein expression or change effect classification.
+do not measure protein expression or change effect classification. Interpret
+them in the mammalian reporter system used by the model. Avoid extrapolating
+them to mitochondrial or nonmammalian translation.
+
+### Reference validation
 
 Binding checks the entire spliced path, protein, stop, assembly and available
 species identity. Literal genomic REF mismatches raise, including VCF padding.

@@ -1,5 +1,10 @@
 # Change Log
 
+## v15.8.1
+
+- Preserve each ORF outcome's initiation efficiency change in CLI, DataFrame and CSV summaries. Unscored outcomes remain `null`, including lost starts.
+- Fix DataFrame and CSV export for bound ORFs supplied without a catalogue record (#923).
+
 ## v15.8.0
 
 - ORF products expose ORFdata's mammalian AUG initiation prediction. Each paired outcome reports the mutant minus baseline change in relative reporter units when both contexts are scorable. Unavailable predictions remain unknown. Existing effect classes and translation evidence are unchanged.

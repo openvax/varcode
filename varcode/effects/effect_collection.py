@@ -16,6 +16,7 @@ from __future__ import annotations
 
 from collections import OrderedDict
 from collections.abc import Iterable, Mapping
+import json
 import os
 from typing import TYPE_CHECKING, Literal, Self
 
@@ -604,6 +605,10 @@ class EffectCollection(Collection["MutationEffect"]):
     ) -> pd.DataFrame:
         """Build a summary; optionally retain full graphs in ``effect_json``.
 
+        With extra ORFs, ``orf_initiation_deltas`` holds the predicted changes
+        in relative mammalian reporter units as a JSON array in outcome order.
+        Unscored outcomes retain their position as null.
+
         ``deletion_notation="range"`` renders protein deletion labels using
         endpoint positions instead of the default full deleted sequence.
         ``include_summary=True`` appends compact uncertainty-aware columns
@@ -618,7 +623,7 @@ class EffectCollection(Collection["MutationEffect"]):
         validate_deletion_notation(deletion_notation)
         structural_columns = STRUCTURAL_VARIANT_COLUMNS if any(
             getattr(e.variant, "is_structural", False) for e in self) else ()
-        orf_columns = ("orf_id", "orf_source", "orf_unresolved_reason") if any(
+        orf_columns = ("orf_id", "orf_source", "orf_unresolved_reason", "orf_initiation_deltas") if any(
             e.orf_annotation is not None for e in self) else ()
         discovery_columns = ("discovered_orf_id", "discovered_orf_termination") if any(
             e.discovered_orf is not None for e in self) else ()
@@ -670,8 +675,12 @@ class EffectCollection(Collection["MutationEffect"]):
                 row['discovered_orf_termination'] = effect.discovered_orf.termination
             if annotation is not None:
                 row['orf_id'] = annotation.orf_id
-                row['orf_source'] = annotation.record.source
+                model = annotation.record if annotation.record is not None else annotation.reference
+                row['orf_source'] = model.source
                 row['orf_unresolved_reason'] = annotation.unresolved_reason
+                row['orf_initiation_deltas'] = json.dumps([
+                    outcome.initiation_efficiency_delta for outcome in annotation.outcomes
+                ])
             if include_summary:
                 summary = summarize_effect(effect)
                 row['effect_compact'] = summary.format("compact")

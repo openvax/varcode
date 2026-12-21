@@ -9,6 +9,8 @@ import pytest
 from pyensembl import cached_release
 
 from varcode import (
+    EffectCollection,
+    GermlineContext,
     ReferenceMismatchError,
     Variant,
     annotate_orf_product,
@@ -78,6 +80,47 @@ def test_start_loss_has_no_numeric_initiation_delta(native):
     assert outcome.mutant.initiation_efficiency is None
     assert outcome.initiation_efficiency_delta is None
     assert outcome.to_dict()["initiation_efficiency_delta"] is None
+
+
+def test_tpst1_initiation_changes_follow_each_patient_haplotype(native, tmp_path):
+    record, transcript = native
+    somatic = Variant("7", 66205486, "C", "G", genome=transcript.genome)
+    inherited = Variant("7", 66205480, "A", "C", genome=transcript.genome)
+    effects = somatic.effects(extra_orfs=[record.bind(transcript)],
+                              germline=GermlineContext.from_variants([inherited]))
+    path = tmp_path / "phased.csv"
+    effects.to_csv(path)
+    restored = EffectCollection.from_csv(path)
+    annotation, = restored.orf_annotations
+    changes = {}
+    for outcome in annotation.outcomes:
+        (_, phase), = outcome.hypothesis.phase
+        changes[phase] = (outcome.baseline.initiation_efficiency.efficiency,
+                          outcome.mutant.initiation_efficiency.efficiency,
+                          outcome.initiation_efficiency_delta)
+    assert changes == {"cis": (58, 101, 43), "trans": (77, 117, 40)}
+    exported = effects.to_dataframe().orf_initiation_deltas.dropna().item()
+    assert json.loads(exported) == [o.initiation_efficiency_delta for o in annotation.outcomes]
+
+
+def test_tpst1_upstream_deletion_reanchors_start_and_unchanged_score_is_zero(native):
+    shifted, = annotation(native, 66205480, "A", "").outcomes
+    assert shifted.mutant.initiation_context.start_offset == shifted.baseline.initiation_context.start_offset - 1
+    assert shifted.initiation_efficiency_delta == -21
+    outside, = annotation(native, 66205488, "G", "T").outcomes
+    assert outside.initiation_efficiency_delta == 0
+
+
+def test_reverse_strand_initiation_uses_transcript_bases(catalog):
+    record = catalog.get("c10norep123")
+    genome = cached_release(95)
+    transcript = genome.transcript_by_id(record.transcript_id)
+    variant = Variant("10", 89643853, "T", "C", genome=genome)
+    outcome, = annotate_orf_variants([variant], record.bind(transcript)).outcomes
+    assert transcript.strand == "-"
+    assert outcome.baseline.initiation_context.upstream[-3:] == "ATA"
+    assert outcome.mutant.initiation_context.upstream[-3:] == "GTA"
+    assert outcome.initiation_efficiency_delta == -3
 
 
 def test_ref_mismatch_and_assembly_fail(native):

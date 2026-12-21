@@ -51,6 +51,17 @@ def test_source_defined_complete_orf_uses_public_effects_and_exports(reverse, sp
     assert annotation.outcomes[0].mutant.protein_sequence == "MEPG"
     assert annotation.reference.transcript.id == "source-rna"
     assert_roundtrip(annotation)
+    # This ORF has only three bases before the start. It has no catalogue
+    # record, but the bound source and the unscored outcome must survive.
+    frame = effects.to_dataframe()
+    row = frame[frame.orf_id == "source-orf"].iloc[0]
+    assert row.orf_source == "test-source"
+    assert row.orf_initiation_deltas == "[null]"
+    csv_path = tmp_path / "effects.csv"
+    effects.to_csv(csv_path)
+    restored, = EffectCollection.from_csv(csv_path).orf_annotations
+    assert restored.reference.source == "test-source"
+    assert restored.outcomes[0].initiation_efficiency_delta is None
     loaded = EffectCollection.from_json(effects.to_json())
     assert loaded.orf_annotations[0].to_dict() == annotation.to_dict()
     proteome = to_proteome(effects, sample_id="sample-1")
