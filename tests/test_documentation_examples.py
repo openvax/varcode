@@ -77,6 +77,12 @@ def test_documentation_exon_contexts():
     _run(_blocks("docs/structural_variants.md", "## Locate a variant on a transcript")[:2])
 
 
+def test_documentation_competing_starts():
+    results = _run(_blocks("docs/created_orfs.md", "## Compare competing starts")[:1])
+    assert (results["lead"], results["in_frame"]) == (449, 496)
+    assert len(results["unavailable"]) == 2
+
+
 def test_documentation_proposed_start():
     _run(_blocks("docs/created_orfs.md", "## Translate a proposed start")[:1])
 

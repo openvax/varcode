@@ -1,4 +1,91 @@
-# Discovering newly created ORF starts
+# Translation starts and competing open reading frames
+
+## Compare competing starts
+
+[ORFdata](https://github.com/openvax/orfdata/blob/main/docs/initiation-models.md)
+compares possible translation starts on the complete spliced sequences that
+Varcode predicts from DNA. This is opt-in. The conventional effect and its
+priority stay intact. A gained or lost start can change access to downstream
+starts even when their own flanking bases are unchanged.
+
+For [BRCA2 c.67+3A>G](https://pmc.ncbi.nlm.nih.gov/articles/PMC4041856/),
+inspect the exon-2 omission alongside the unchanged and unresolved paths.
+The example uses Ensembl 81. It requires no alignments or external model weights.
+
+```python
+from pyensembl import cached_release
+from varcode import (
+    Variant, compare_initiation, compare_transcript_products,
+    initiation_sites, iter_transcript_outcomes,
+)
+from varcode.effects import StartLoss
+
+genome = cached_release(81)
+tx = genome.transcript_by_id("ENST00000380152")
+effect = Variant("13", 32316530, "A", "G", genome=genome).effect_on_transcript(tx)
+skip, = [o for o, path in iter_transcript_outcomes(effect)
+         if o is not None and isinstance(o.effect, StartLoss)]
+changes = compare_initiation(skip.baseline, skip.mutant)
+lead = changes.leading_initiation.primary_offset
+in_frame = changes.frame_preserving.best_offset
+print(lead, in_frame, changes.canonical_output.direction)
+
+for offset in (lead, in_frame):
+    if offset is None:
+        continue
+    site = changes.pair_for_alt(offset)
+    print(site.ref_offset, offset, site.alt_candidate.aa_length, site.route_changed)
+    proposed = skip.mutant.translate_from(offset, start_codon=site.alt_codon)
+    difference, = compare_transcript_products([proposed], normals=[skip.baseline]).paths
+    print(difference.novel_residues)
+
+unavailable = [row for row in initiation_sites(effect) if row.status == "unavailable"]
+```
+
+For this path, ORFdata 0.73.0 gives the following sequence-based predictions.
+
+| Question | Result |
+|---|---|
+| Which start is provisionally favored? | c.323 at mutant offset 449, yielding 12 amino acids |
+| Which start preserves the original frame? | c.370 at mutant offset 496, yielding 3,295 amino acids |
+| How do the two local AUG scores change? | Both stay the same. The annotated start is missing upstream. |
+
+Inspect `changes.leading_initiation.alternative_offsets` and
+`changes.frame_preserving.alternative_offsets` when several starts compete.
+`canonical_output` describes a predicted direction with reasons. It cannot
+establish abundance, decay, or absence of translation. A missing Noderer
+score means the model could not score that context. The start can still be
+a candidate. Include other compatible normal products for peptide screening.
+
+Run the same comparison from the command line with a separate site file.
+
+```bash
+varcode effects --genome GRCh38:81 --variant 13 32316530 A G \
+  --output-csv effects.csv --initiation-csv sites.csv
+```
+
+- `effect_index` is the zero-based data row in the effects file after any
+  filters. `path_index` is the zero-based position in
+  `iter_transcript_outcomes(effect)`. Each phase and splice alternative
+  keeps its own index. Filtering to coding effects can exclude leader changes.
+- Start and stop offsets give the first base of each codon on the respective
+  spliced sequence. Each `*_bases` field lists three one-based genomic origins
+  in transcript order, separated by `|`. A dot marks an inserted base.
+  A partner-derived start can be absent from the host and present in a
+  normal partner isoform.
+- `no_sites` indicates that the model found no candidate. `unavailable`
+  records a missing pair or sequence, ambiguous placement, or unsupported
+  translation. Loss of all exons can yield `empty_mutant_sequence`, while
+  an unresolved sequence gives `missing_transcript_sequence`.
+  Direct `compare_initiation` calls raise `ValueError` for these
+  inputs. A repeated alternate copy can map to the same normal base. A base
+  with several possible normal origins cannot be paired uniquely.
+- The table streams all sites, including retained starts. Proteins are
+  translated on request. The comparison uses the transcript's genetic
+  code. Biological end completeness stays unknown unless supplied in
+  `five_prime_complete` or `three_prime_complete` product evidence.
+
+## Discover newly created starts
 
 `discover_created_orfs` searches **paired RNA products** for newly created start
 codons. It is opt-in and leaves the ordinary transcript consequences unchanged.

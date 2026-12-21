@@ -7,13 +7,14 @@ from types import NotImplementedType
 from typing import Any, assert_type
 
 from orfdata import InitiationEfficiency, ORFRecord, ReferenceORF
+from orfdata.models import InitiationComparison
 from pyensembl import Exon, Transcript
 
 from varcode import (
     AssembledAllele, ExonBoundary, ExonContext,
     Candidate, CandidatePath, classification_priority, get_effect_candidates,
     iter_candidate_effects, iter_candidate_paths, iter_transcript_outcomes,
-    ClassifiedOutcome, product_coordinate_map,
+    ClassifiedOutcome, product_coordinate_map, compare_initiation, initiation_sites, InitiationSite,
     ContigResolution, ContigResolver, CrypticSplicePolicy,
     DNAEffectAnnotator, EffectAnnotator, EffectCandidate, EffectCollection, EffectReference,
     EffectSummary, EvidenceSummary, FeatureContext, InvariantSummary, OutcomeSummary,
@@ -99,6 +100,9 @@ def check_product_inputs(tx: Transcript, path: ClassifiedOutcome, germline: Germ
     ref = transcript_product(tx)
     assert_type(ref, RealizedTranscriptProduct)
     assert_type(ref.base_origins, tuple[tuple[str, int, str] | None, ...] | None)
+    assert_type(compare_initiation(path.baseline, path.mutant), InitiationComparison)
+    assert_type(next(initiation_sites(path.effect)), InitiationSite)
+    compare_initiation(path.effect, ref)  # ty: ignore[invalid-argument-type]
     for outcome, candidates in iter_transcript_outcomes(path.effect):
         assert_type(candidates, CandidatePath)
         assert_type(outcome, ClassifiedOutcome | None)

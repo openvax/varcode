@@ -214,6 +214,10 @@ Varcode uses the installed ones, or none, and warns with the `orfdata` command
 that installs the rest. CSV files containing extra ORFs include an `effect_json` column
 so `EffectCollection.from_csv()` can restore the complete consequences.
 
+Add [`--initiation-csv sites.csv`](created_orfs.md#compare-competing-starts)
+to compare competing translation starts for each retained transcript path.
+This uses the installed transcript sequences and runs offline.
+
 Inputs can be combined and repeated: `--vcf`, `--maf`, `--variant`, and
 `--json-variants`. `--genome GRCh38:93` pins Ensembl release 93;
 `--genome GRCh38:2026_04` pins the April 2026 annotation, as in Python.

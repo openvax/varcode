@@ -13,6 +13,8 @@
 
 """Implementation of the ``varcode effects`` CLI subcommand."""
 
+import csv
+from pathlib import Path
 import sys
 
 import argcomplete
@@ -34,6 +36,11 @@ def add_effects_args(parser):
     parser.add_argument(
         "--output-csv", "--output", "-o", dest="output_csv",
         help="CSV output: variant coordinates, gene/transcript IDs, effect type and description, plus SV fields",
+    )
+    parser.add_argument(
+        "--initiation-csv", metavar="PATH",
+        help="Write an additional CSV of competing translation starts for each retained effect and "
+             "transcript path. Includes mapped start and stop bases, phase and unresolved comparisons.",
     )
     parser.add_argument(
         "--extra-orfs", action="append", metavar="EVIDENCE",
@@ -102,6 +109,13 @@ def main(args_list=None):
     with exit_on_user_error(arg_parser, errors=(ValueError, OSError, ImportError)):
         if args.output_csv:
             check_output_directory(args.output_csv)
+        if args.initiation_csv:
+            check_output_directory(args.initiation_csv)
+            destination = Path(args.initiation_csv).resolve()
+            other_files = [args.output_csv, args.genome_fasta, *args.vcf, *args.maf,
+                           *args.germline_vcf, *args.json_variants]
+            if any(destination == Path(f).resolve() for f in other_files if f):
+                raise ValueError("--initiation-csv requires a separate path from the inputs and --output-csv")
         variants = variant_collection_from_args(args)
         germline_context = germline_context_from_args(args, somatic_variants=variants)
         from ..extra_orfs import prepare_extra_orfs
@@ -136,6 +150,15 @@ def main(args_list=None):
         effects = effects.clone_with_new_elements(list(variant_to_effect_dict.values()))
 
     effects = effects.clone_with_new_elements(list(effects) + failures)
+
+    if args.initiation_csv:
+        from ..initiation import InitiationSite, initiation_sites
+
+        with exit_on_user_error(arg_parser), open(args.initiation_csv, "w", newline="") as stream:
+            writer = csv.writer(stream)
+            writer.writerow(("effect_index", *InitiationSite._fields))
+            for index, effect in enumerate(effects):
+                writer.writerows((index, *site) for site in initiation_sites(effect))
 
     effects_dataframe = effects.to_dataframe(include_archive=True)
     if args.skip_errors or failures:

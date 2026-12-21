@@ -64,6 +64,10 @@ def cdkn2a():
 
 
 def test_published_cdkn2a_start_gain_has_independent_refseq_peptide(cdkn2a):
+    from orfdata.models import CoordinateMap, TranscriptInput
+    from orfdata.models import compare_initiation as compare_sequences
+    from varcode import compare_initiation
+
     fixture, transcript, variant = cdkn2a
     expected, native = fixture["refseq"], fixture["native"]
     sequence = expected["sequence"]
@@ -86,6 +90,17 @@ def test_published_cdkn2a_start_gain_has_independent_refseq_peptide(cdkn2a):
     candidate = outcome.mutant.translate_from(start)
     assert candidate.protein_sequence == expected["expected_protein"]
     assert candidate.evidence["stop_codon_offset"] == native["stop_offset"]
+    comparison = compare_initiation(outcome.baseline, outcome.mutant)
+    # Isovar can reconstruct the identical mature molecules from the shared
+    # fixture alone. Rankings use sequence and annotation, independent of alphabet.
+    rna = compare_sequences(
+        TranscriptInput(sequence[low:high].replace("T", "U"), cds_start=native["cds_start"],
+                        cds_end=native["cds_start"] + 3 * (len(transcript.protein_sequence) + 1)),
+        modified[low:high].replace("T", "U"), CoordinateMap.identity(high - low))
+    assert comparison.paired_candidates == rna.paired_candidates
+    assert comparison.alternate.ranked_candidates == rna.alternate.ranked_candidates
+    assert comparison.canonical_output == rna.canonical_output
+    assert comparison.canonical_output.direction == "decreased"
     report = discover_created_orfs(ordinary)
     assert report.complete
     gained, = report.effects
@@ -279,6 +294,8 @@ def test_malformed_origins_and_reference_mismatch_raise():
 
 
 def test_phase_alternatives_use_actual_baseline_and_preserve_hypotheses(cdkn2a):
+    from varcode import initiation_sites
+
     _, tx, variant = cdkn2a
     # G>T in the same start triplet abolishes the gained AUG if inherited in cis.
     germline = Variant("9", 21974860, "C", "A", genome=variant.genome)
@@ -288,6 +305,10 @@ def test_phase_alternatives_use_actual_baseline_and_preserve_hypotheses(cdkn2a):
     assert sorted(len(item.effects) for item in report.assessments) == [0, 1]
     gained, = report.effects
     assert any(state == "trans" for _, state in gained.hypothesis.phase)
+    sites = list(initiation_sites(root))
+    assert len({r.path_index for r in sites}) == 2
+    assert {r.phase.split("=")[-1] for r in sites} == {"cis", "trans"}
+    assert {r.phase.split("=")[-1] for r in sites if r.start_gained and r.alt_start == 236} == {"trans"}
     limited = discover_created_orfs(root, policy=ORFDiscoveryPolicy(max_products=1))
     assert not limited.complete and limited.assessments[-1].reasons == ("product_limit",)
 
