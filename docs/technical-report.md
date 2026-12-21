@@ -6,7 +6,7 @@ Unified mutant-transcript modeling, polyploid and germline phasing, structural-v
 
 *¹ Personalized Immunotherapy Research Lab (PIRL), Lineberger Comprehensive Cancer Center, University of North Carolina at Chapel Hill, Chapel Hill, NC, USA · ² Hammer Lab, Department of Genetics and Genomic Sciences, Icahn School of Medicine at Mount Sinai, New York, NY, USA · \*Correspondence: alex.rubinsteyn@unc.edu*
 
-**Varcode 15.9.0 · December 21, 2026** · [Download Technical Report PDF](assets/technical-report/varcode-technical-report.pdf) · [Download Word](assets/technical-report/varcode-technical-report.docx) · [Preprint PDF](https://github.com/openvax/varcode/blob/main/preprint/varcode-preprint-main.pdf) · [Benchmark suite](https://github.com/openvax/varcode/blob/main/benchmarks/technical_report/run_benchmarks.py)
+**Varcode 15.10.0 · December 21, 2026** · [Download Technical Report PDF](assets/technical-report/varcode-technical-report.pdf) · [Download Word](assets/technical-report/varcode-technical-report.docx) · [Preprint PDF](https://github.com/openvax/varcode/blob/main/preprint/varcode-preprint-main.pdf) · [Benchmark suite](https://github.com/openvax/varcode/blob/main/benchmarks/technical_report/run_benchmarks.py)
 
 ### Abstract
 
@@ -272,6 +272,8 @@ For [scoped normal VCFs](germline.md#whole-genome-matched-normals), Varcode merg
 ### Transcript-relative exon context
 
 [`Variant.exon_contexts()`](structural_variants.md#locate-a-variant-on-a-transcript) intersects the genomic locus with each transcript’s exons and the gaps between consecutive exons in [annotation order](https://www.gencodegenes.org/pages/data_format.html). Coordinates follow the [one-based inclusive Ensembl convention](https://www.ensembl.org/info/website/upload/gff.html). A span can intersect both feature types. Insertions probe the two bases adjacent to the cut and consume neither. The query excludes [VCF padding](https://samtools.github.io/hts-specs/VCFv4.2.pdf) for symbolic reference spans, localizes breakends separately and preserves the reported bounds of complex variants without inferring a sequence product.
+
+The same exon traversal supplies candidate boundaries and the host segments of open DNA templates. On each side, Varcode clips the nearest exon to the retained bases and lists more distant exons in order. It excludes deleted exons and respects the retained side of each [oriented breakend](https://samtools.github.io/hts-specs/VCFv4.3.pdf). The work scales with exon count, without fetching the intervening genomic sequence or enumerating exon pairs. Tests on Ensembl 81 include a 1.2 Mb DMD deletion, a whole VPS13B exon deletion and three encodings of one 500-base CFTR insertion.
 
 Of 60 complex calls on GRCh38 with Ensembl 115, 37 overlapped 362 transcript loci, 16 lacked transcript overlap and seven were on unannotated contigs. Two calls overlapped both exons and introns on at least one transcript. The reported interval of HCC1395 call 7619 lay between exons 2 and 3 of all three overlapping protein-coding VPS13B transcripts. Call 5614 intersected exons 4 through 7 and four introns of ENST00000370435. These results establish transcript context. Which splice junctions occur in expressed transcripts remains unknown.
 

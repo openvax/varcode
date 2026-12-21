@@ -457,6 +457,12 @@ def test_one_500_base_insertion_across_vcf_encodings(tmp_path):
     assert len(set(calls)) == 3
     edit, = {local_edit(v) for v in calls}
     assert (edit.start0, edit.end0, edit.alt) == (117530914, 117530914, seq)
+    contexts = [next(c for c in v.exon_contexts() if c.transcript.id == "ENST00000003084")
+                for v in calls]
+    assert contexts[0] == contexts[1] == contexts[2]
+    before, after = contexts[0].upstream_boundaries[0], contexts[0].downstream_boundaries[0]
+    assert before.exon == after.exon
+    assert (before.position, after.position) == (117530914, 117530915)
     assert len({allele_key(v) for v in calls}) == 1
     assert detect_germline_overlap(literal, [symbolic])
     assert detect_germline_overlap(severus, [literal])
@@ -466,6 +472,8 @@ def test_one_500_base_insertion_across_vcf_encodings(tmp_path):
     coding = effects.groupby_transcript_id()["ENST00000003084"]
     assert {e.variant for e in coding} == set(calls)
     assert {e.short_description for e in coding} == {"p.V97fs"}
+    assert {e.mutant_transcript.evidence["last_intact_exon"] for e in coding} == {before.exon_number}
+    assert {e.mutant_transcript.evidence["three_prime_reentry_exon"] for e in coding} == {after.exon_number}
     segments, = {e.mutant_transcript.evidence["template_segments"] for e in coding}
     assert segments[0][3] == 117530914 and segments[-1][2] == 117530915
     assert {e.mutant_transcript.evidence["inserted_sequence"] for e in coding} == {seq}

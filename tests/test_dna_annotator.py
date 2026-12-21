@@ -284,6 +284,40 @@ def test_same_intronic_template_on_reverse_strand_for_literal_and_assembled_inse
             "C" * (before[3] - anchor) + "ACT" * 20 + "C" * (anchor - after[2] + 1))
 
 
+def test_open_template_excludes_whole_deleted_exon_and_its_bases():
+    tx = GENOME.transcript_by_id("ENST00000357162")
+    call = parse_symbolic_alt("8", 99038422, "N", "<DEL>", {"END": 99038566}, genome=GENOME)
+    ev = call.effect_on_transcript(tx).mutant_transcript.evidence
+    assert (ev["last_intact_exon"], ev["skip_fallback_exon"], ev["three_prime_reentry_exon"]) == (2, 1, 4)
+    assert ev["breakpoint_in_intron"]
+    assert ev["template_segments"] == (
+        ("five_prime_host", "8", 99013266, 99038422, "+"),
+        ("three_prime_host", "8", 99038567, 99103120, "+"))
+
+
+def test_open_template_uses_split_exon_bases_for_reverse_frames():
+    tx = GENOME.transcript_by_id("ENST00000269305")
+    call = StructuralVariant("17", 7676271, "DEL", 7676523, genome=GENOME)
+    ev = call.effect_on_transcript(tx).mutant_transcript.evidence
+    assert (ev["last_intact_exon"], ev["skip_fallback_exon"], ev["three_prime_reentry_exon"]) == (2, 1, 4)
+    before, after = ev["template_segments"]
+    assert (before[2], after[3]) == (7676524, 7676270)
+    start = min(tx.start_codon_spliced_offsets)
+    assert ev["exit_frame"] == (tx.spliced_offset(7676524) - start + 1) % 3
+    assert ev["three_prime_entry_frame"] == (tx.spliced_offset(7676270) - start) % 3
+
+
+def test_open_template_retains_three_prime_host_after_partner():
+    tx = GENOME.transcript_by_id("ENST00000357162")
+    call = parse_symbolic_alt("8", 99038445, "N", "]10:40000000]N", genome=GENOME)
+    ev = call.effect_on_transcript(tx).mutant_transcript.evidence
+    assert ev["last_intact_exon"] is ev["skip_fallback_exon"] is ev["exit_frame"] is None
+    assert ev["three_prime_reentry_exon"] == 3
+    assert ev["template_segments"] == (
+        ("mate_search_window", "10", 39975001, 40000000, "+"),
+        ("three_prime_host", "8", 99038445, 99096432, "+"))
+
+
 def test_open_mutant_transcript_template_for_gene_to_intergenic_both_strands():
     """Gene->intergenic translocations attach open MutantTranscript templates on + and - strands."""
     # + strand: MET intron 14 -> intergenic chr6:44218908 moving '+'

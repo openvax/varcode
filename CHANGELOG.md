@@ -1,5 +1,10 @@
 # Change Log
 
+## v15.10.0
+
+- `variant.exon_contexts()` now gives nearest-first `upstream_boundaries` and `downstream_boundaries`, including partial exons and alternatives on either strand. `flanking_exons` still returns the nearest outside exons (#937).
+- Open DNA templates use those same boundaries for host segments, exon numbers and reading frames. Exclude deleted bases and follow the retained side of an oriented breakend, including a 3′ host following its partner (#938).
+
 ## v15.9.0
 
 - Use `local_edit` for a forward DNA replacement and its retained flanks. Use `allele_key` to group equivalent literal and structural insertions and deletions without fetching a reference. Lookup, ranking, phased effects and matched-normal comparisons now share the same matching rules (#929).

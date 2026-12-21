@@ -515,6 +515,8 @@ class Variant(Serializable):
         -------
         tuple of ExonContext
             One result per transcript and locus, including noncoding transcripts.
+            Each context lists candidate upstream and downstream exon boundaries
+            nearest first, with an empty tuple for a missing or discarded side.
             Empty for a null allele or when no transcript overlaps. A cut must
             lie inside the transcript, with a reference base on each side.
 

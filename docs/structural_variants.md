@@ -121,12 +121,17 @@ assert context.is_intronic and not context.is_exonic
 assert context.distance_to_nearest_exon == 3959
 assert [(e.start, e.end) for e in context.flanking_exons] == [
     (99013760, 99013935), (99038423, 99038566)]
+assert [(b.exon_number, b.position) for b in context.upstream_boundaries] == [
+    (2, 99013935), (1, 99013347)]
+assert [(b.exon_number, b.position) for b in context.downstream_boundaries[:2]] == [
+    (3, 99038423), (4, 99096312)]
 ```
 
-Exons 2 and 3 are useful starting points for a downstream assembly tool
-even if neither reported endpoint appears in the expressed sequence.
-Here the transcript context is known. The allele structure and the
-expressed transcript sequence remain unresolved.
+[Isovar](https://github.com/openvax/isovar/issues/902) can start with
+exons 2 and 3 and check exon 4 if reads suggest a skip. Either side can
+move independently. The two lists describe possible search locations.
+An exon 2 to 4 join remains hypothetical. Varcode does not fetch reads,
+pair the candidates or choose a splice product.
 
 A deletion can touch both an intron and an exon. The first base in this
 padded allele is retained.
@@ -138,6 +143,9 @@ context = next(c for c in deletion.exon_contexts()
 assert context.is_mixed
 assert context.intronic_intervals == ((99038421, 99038422),)
 assert context.exonic_intervals == ((99038423, 99038424),)
+edge = context.downstream_boundaries[0]
+assert (edge.exon_number, edge.position, edge.keeps) == (3, 99038425, "right")
+assert edge.exon == context.overlapping_exons[0]
 ```
 
 - Each interval is one-based and inclusive, with the lower coordinate
@@ -147,11 +155,23 @@ assert context.exonic_intervals == ((99038423, 99038424),)
 - `upstream_exon` and `downstream_exon` are the nearest exons outside
   the span. Each can be `None`. `overlapping_exons` contains the exons
   that intersect the span.
+- Each [candidate boundary](api_variants.md#varcode.ExonBoundary)
+  gives the exon, its number from the transcript's 5′ end and the
+  retained genomic base closest to the change. `keeps="left"` includes
+  the exon through that base and `"right"` includes it from that base on.
+  Upstream keeps right on a reverse transcript. Both lists run from
+  nearest to farthest. A missing or discarded side gives an empty tuple.
+- A split exon can contribute to both lists. A fully deleted exon
+  contributes to neither. An explicit tandem duplication can exit and
+  re-enter the copied interval. For an inversion, an unspecified copy
+  gain or a complex interval, the lists describe the outside pieces.
+  See `allele_junctions()` for individual oriented DNA joins.
 - An insertion is the cut after the anchor. It consumes no reference
   bases, so both interval tuples are empty. Check `is_exonic`,
   `is_intronic` or `is_splice_boundary` for its location.
 - A paired breakend or symbolic translocation describes two separate
-  anchor positions. A VCF half-record describes its local anchor.
+  anchor positions. A VCF half-record describes its local anchor. When
+  orientation is unknown either side is a candidate at the reported base.
 - The method returns an empty tuple for a null allele or no overlapping
   transcripts. An unannotated primary contig raises `InvalidContigError`.
 

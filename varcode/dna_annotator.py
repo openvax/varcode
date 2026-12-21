@@ -36,6 +36,7 @@ from dataclasses import replace
 from typing import TYPE_CHECKING, Any, Optional, Tuple
 from weakref import WeakKeyDictionary
 
+from .circular_origin import TranscriptFrame
 from .effect_candidates import EffectCandidate
 from .effects.classify import classify_from_protein_diff
 from .effects.codon_tables import STANDARD, codon_table_for_transcript
@@ -56,13 +57,12 @@ from .effects.transcript_helpers import (
     is_coding_eligible,
 )
 from .errors import ReferenceMismatchError
+from .exon_context import ExonBoundary, exon_loci, transcript_exon_context
 from .genome_sequence import reference_range
 from .genomic_layout import SequenceUnavailable, UnsupportedLayoutEdit
 from .mutant_transcript import MutantTranscript
 from .nucleotides import reverse_complement
 from .splice_graph import variant_has_ml_splice_info
-from .structural_variant import affected_span
-from .sv_allele_parser import breakend_sides
 from .transcript_layout import CrypticSplicePolicy
 from .transcript_model import (
     annotate_transcript_with_context,
@@ -210,7 +210,8 @@ def _cds_bounds(transcript: Any) -> Optional[Tuple[int, int]]:
     return cds_start, cds_end
 
 
-def _cds_prefix_up_to(transcript: Any, genomic_pos: int) -> Optional[str]:
+def _cds_frame_at(transcript: Any, genomic_pos: int, *, after: bool) -> int | None:
+    """Frame immediately after a retained exit base or before a re-entry base."""
     bounds = _cds_bounds(transcript)
     if bounds is None:
         return None
@@ -219,41 +220,26 @@ def _cds_prefix_up_to(transcript: Any, genomic_pos: int) -> Optional[str]:
         offset = transcript.spliced_offset(genomic_pos)
     except (KeyError, ValueError):
         return None
-    if offset < cds_start:
+    if offset < cds_start or (not after and offset > cds_end):
         return None
-    stop_limit = min(offset + 1, cds_end + 1)
-    return str(transcript.sequence[cds_start:stop_limit])
-
-
-def _cds_entry_frame_at(transcript: Any, genomic_pos: int) -> Optional[int]:
-    bounds = _cds_bounds(transcript)
-    if bounds is None:
-        return None
-    cds_start, cds_end = bounds
-    try:
-        offset = transcript.spliced_offset(genomic_pos)
-    except (KeyError, ValueError):
-        return None
-    if offset < cds_start or offset > cds_end:
-        return None
-    return (offset - cds_start) % 3
+    return (min(offset, cds_end) + int(after) - cds_start) % 3
 
 
 def _canonical_junctions_around(
-    transcript: Any,
+    frame: TranscriptFrame,
     exon_numbers: Tuple[int, ...],
 ) -> Tuple[JunctionTuple, ...]:
-    strand = "-" if transcript.on_backward_strand else "+"
-    exons = transcript.exons
+    strand = "-" if frame.backward else "+"
+    exons = frame.exons
     seen: set[JunctionTuple] = set()
     junctions: list[JunctionTuple] = []
     for num in exon_numbers:
         for left_idx in (num - 2, num - 1, num):
-            if 0 <= left_idx < len(exons) - 1:
+            if 0 <= left_idx < len(exons) - 1 and left_idx + 1 != frame.exon_number_before_origin:
                 _, donor = _exon_donor_and_acceptor(exons[left_idx], strand)
                 acceptor, _ = _exon_donor_and_acceptor(exons[left_idx + 1], strand)
                 converted = _exon_join_to_junction(
-                    transcript.contig, donor, acceptor, strand
+                    frame.contig, donor, acceptor, strand
                 )
                 if converted is not None:
                     c, s, e, st, _ = converted
@@ -276,6 +262,26 @@ def large_insertion(variant: Any) -> LocalEdit | None:
     return None
 
 
+def host_template_segments(
+    frame: TranscriptFrame, boundaries: tuple[ExonBoundary, ...], breakpoint: int | None,
+) -> list[TemplateSegment]:
+    """Extend a retained DNA end through its nearest exon and one fallback."""
+    if not boundaries or breakpoint is None:
+        return []
+    outer = boundaries[1] if len(boundaries) > 1 else boundaries[0]
+    start, end = frame.exon_intervals[outer.exon_number - 1]
+    if outer.keeps == "left":
+        end = frame.position(breakpoint)
+    else:
+        start = frame.position(breakpoint)
+    pieces = frame.genomic_intervals(start, end)
+    strand = "-" if frame.backward else "+"
+    upstream = (outer.keeps == "right") == frame.backward
+    label = "five_prime_host" if upstream else "three_prime_host"
+    return [(label, str(frame.contig), a, b, strand)
+            for a, b in (reversed(pieces) if frame.backward else pieces)]
+
+
 def _build_open_template_evidence(
     variant: Any,
     transcript: Any,
@@ -284,148 +290,56 @@ def _build_open_template_evidence(
     mate_window_bp: int = DEFAULT_MATE_SEARCH_WINDOW_BP,
 ) -> dict[str, Any]:
     """Compute deterministic search-template metadata for an SV or large insertion."""
-    strand = "-" if transcript.on_backward_strand else "+"
-    exons = transcript.exons
-    contig = str(transcript.contig)
-
-    sv_type = getattr(variant, "sv_type", None)
-    is_bnd = sv_type == "BND" or getattr(variant, "mate_contig", None) is not None
-
-    inserted_seq = None
-    if insertion is not None:
-        flanks = insertion.retained_flanks
-        assert flanks is not None
-        span_start, span_end = flanks[0].position, flanks[1].position
-        inserted_seq = insertion.alt
-    else:
-        span_start, span_end = affected_span(variant)
-    if strand == "+":
-        five_prime_bp, three_prime_bp = span_start, span_end
-    else:
-        five_prime_bp, three_prime_bp = span_end, span_start
-
-    # Locate last intact 5' exon.
-    last_intact_idx: Optional[int] = None
-    breakpoint_in_intron = True
-    for idx, ex in enumerate(exons):
-        if ex.start <= five_prime_bp <= ex.end:
-            last_intact_idx = idx
-            breakpoint_in_intron = False
+    frame = TranscriptFrame(transcript)
+    for locus in exon_loci(variant, insertion):
+        context = transcript_exon_context(frame, locus)
+        if context is not None:
             break
-        if strand == "+" and ex.end < five_prime_bp:
-            last_intact_idx = idx
-        elif strand == "-" and ex.start > five_prime_bp:
-            last_intact_idx = idx
-
-    last_intact_num = last_intact_idx + 1 if last_intact_idx is not None else None
-    skip_fallback_num = (
-        last_intact_num - 1
-        if last_intact_num is not None and last_intact_num > 1
-        else None
-    )
-
-    if last_intact_idx is not None:
-        _, last_donor = _exon_donor_and_acceptor(exons[last_intact_idx], strand)
-        cds_prefix = (
-            _cds_prefix_up_to(transcript, last_donor)
-            if breakpoint_in_intron
-            else _cds_prefix_up_to(transcript, five_prime_bp)
-        )
     else:
-        cds_prefix = None
-    exit_frame = len(cds_prefix) % 3 if cds_prefix is not None else None
+        return {}
 
-    # Locate 3' re-entry exon on the same transcript (not applicable for BND).
-    three_prime_reentry_idx: Optional[int] = None
-    if not is_bnd:
-        for idx, ex in enumerate(exons):
-            if strand == "+":
-                if ex.start > three_prime_bp:
-                    three_prime_reentry_idx = idx
-                    break
-                if ex.start <= three_prime_bp <= ex.end:
-                    three_prime_reentry_idx = idx
-                    break
-            else:
-                if ex.end < three_prime_bp:
-                    three_prime_reentry_idx = idx
-                    break
-                if ex.start <= three_prime_bp <= ex.end:
-                    three_prime_reentry_idx = idx
-                    break
+    strand = "-" if frame.backward else "+"
+    contig = str(frame.contig)
+    before, after = context.upstream_boundaries, context.downstream_boundaries
+    five_prime_bp, three_prime_bp = locus.left_end, locus.right_start
+    if frame.backward:
+        five_prime_bp, three_prime_bp = three_prime_bp, five_prime_bp
+    # An unoriented breakend permits two searches, but neither direction
+    # is sufficient to construct an ordered template.
+    if locus.kind == "breakend" and five_prime_bp is not None and three_prime_bp is not None:
+        return {}
 
-    three_prime_reentry_num = (
-        three_prime_reentry_idx + 1 if three_prime_reentry_idx is not None else None
-    )
-    three_prime_entry_frame: Optional[int] = None
-    if three_prime_reentry_idx is not None:
-        reentry_acceptor, _ = _exon_donor_and_acceptor(
-            exons[three_prime_reentry_idx], strand
-        )
-        three_prime_entry_frame = _cds_entry_frame_at(transcript, reentry_acceptor)
+    last_intact_num = before[0].exon_number if before else None
+    skip_fallback_num = before[1].exon_number if len(before) > 1 else None
+    three_prime_reentry_num = after[0].exon_number if after else None
+    exit_frame = _cds_frame_at(transcript, before[0].position, after=True) if before else None
+    three_prime_entry_frame = _cds_frame_at(transcript, after[0].position, after=False) if after else None
+    breakpoint_in_intron = (before[0].position != frame.genomic(five_prime_bp)
+                            if before and five_prime_bp is not None else context.is_intronic)
+    relevant_exons = tuple(n for n in (last_intact_num, three_prime_reentry_num) if n is not None)
+    wt_junctions = _canonical_junctions_around(frame, relevant_exons)
 
-    # Mate search region for BND / translocations.
-    mate_search_region: Optional[JunctionTuple] = None
-    if is_bnd and getattr(variant, "mate_contig", None) is not None:
-        mate_contig = str(variant.mate_contig)
-        mate_pos = int(variant.mate_start)
-        mate_strand = "+"
-        sym_alt = getattr(variant, "symbolic_alt", "") or ""
-        sides = breakend_sides(sym_alt) if sym_alt else None
-        mate_side = sides[1] if sides is not None else None
-        if mate_side is None:
-            junctions = getattr(variant, "junctions", ())
-            if junctions:
-                mate_side = junctions[0][1].keeps
-        if mate_side is not None:
-            mate_strand = "+" if mate_side == "right" else "-"
-        if mate_strand == "+":
-            m_start = mate_pos
-            m_end = mate_pos + mate_window_bp - 1
+    template_segments = host_template_segments(frame, before, five_prime_bp)
+    inserted_seq = insertion.alt if insertion is not None else None
+    if inserted_seq and five_prime_bp is not None:
+        template_segments.append(("inserted_sequence", contig, five_prime_bp, five_prime_bp, strand))
+
+    # For a 3′ host the partner precedes it, so traverse the mate window
+    # toward the junction. For a 5′ host traverse away from the junction.
+    mate_search_region: JunctionTuple | None = None
+    mate = locus.partner
+    if mate is not None and mate.keeps is not None:
+        if mate.keeps == "left":
+            m_start = max(1, mate.position - mate_window_bp + 1)
+            m_end = mate.position
         else:
-            m_start = max(1, mate_pos - mate_window_bp + 1)
-            m_end = mate_pos
-        mate_search_region = (mate_contig, m_start, m_end, mate_strand)
+            m_start = mate.position
+            m_end = mate.position + mate_window_bp - 1
+        mate_strand = "+" if (mate.keeps == "right") == (five_prime_bp is not None) else "-"
+        mate_search_region = (mate.contig, m_start, m_end, mate_strand)
+        template_segments.append(("mate_search_window", *mate_search_region))
 
-    # Wild-type junctions competing with novel mutant splicing near breakpoint.
-    relevant_exons = tuple(
-        n
-        for n in (last_intact_num, three_prime_reentry_num)
-        if n is not None
-    )
-    wt_junctions = _canonical_junctions_around(transcript, relevant_exons)
-
-    # Ordered 5'->3' mutant pre-mRNA template segments.
-    template_segments: list[TemplateSegment] = []
-    if last_intact_idx is not None:
-        anchor_start_idx = max(0, last_intact_idx - 1)
-        if strand == "+":
-            host_s = int(exons[anchor_start_idx].start)
-            host_e = int(five_prime_bp)
-        else:
-            host_s = int(five_prime_bp)
-            host_e = int(exons[anchor_start_idx].end)
-        if host_s <= host_e:
-            template_segments.append(("five_prime_host", contig, host_s, host_e, strand))
-
-    if inserted_seq:
-        template_segments.append(
-            ("inserted_sequence", contig, int(five_prime_bp), int(five_prime_bp), strand)
-        )
-
-    if mate_search_region is not None:
-        mc, ms, me, mstrand = mate_search_region
-        template_segments.append(("mate_search_window", mc, ms, me, mstrand))
-    elif three_prime_reentry_idx is not None:
-        reentry_end_idx = min(len(exons) - 1, three_prime_reentry_idx + 1)
-        if strand == "+":
-            tail_s = int(three_prime_bp) + (1 if not inserted_seq else 0)
-            tail_e = int(exons[reentry_end_idx].end)
-        else:
-            tail_s = int(exons[reentry_end_idx].start)
-            tail_e = int(three_prime_bp) - (1 if not inserted_seq else 0)
-        if tail_s <= tail_e:
-            template_segments.append(("three_prime_host", contig, tail_s, tail_e, strand))
+    template_segments.extend(host_template_segments(frame, after, three_prime_bp))
 
     evidence: dict[str, Any] = {
         "last_intact_exon": last_intact_num,
@@ -455,6 +369,8 @@ def _attach_open_template(effect: Any, variant: Any, transcript: Any) -> None:
     if existing_mt is None and insertion is None:
         return
     anchor_ev = _build_open_template_evidence(variant, transcript, insertion=insertion)
+    if not anchor_ev:
+        return
     if existing_mt is not None:
         merged = {**(existing_mt.evidence or {}), **anchor_ev}
         effect.mutant_transcript = replace(existing_mt, evidence=merged)
