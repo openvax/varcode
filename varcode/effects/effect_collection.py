@@ -420,9 +420,9 @@ class EffectCollection(Collection["MutationEffect"]):
         Single-variant effects on transcripts without a joint cis group,
         unphased or trans variants, effects without a transcript (such as
         :class:`Intergenic` or :class:`Failure`), and all joint haplotype
-        effects are preserved intact. Extra-ORF effects are matched per
-        ``(transcript_id, orf_id)`` placement so canonical-transcript and
-        extra-ORF consequences do not collide.
+        effects are preserved intact. Extra ORFs match by the same bound
+        coding model used for annotation. Sources and alternative starts
+        remain distinct even when they share an ORF identifier.
 
         Returns
         -------
@@ -430,16 +430,18 @@ class EffectCollection(Collection["MutationEffect"]):
             New collection preserving annotator provenance and sort order.
             Idempotent across repeated calls.
         """
-        def _placement_key(effect: MutationEffect) -> tuple[str | None, str | None]:
-            orf_ann = getattr(effect, "orf_annotation", None)
-            orf_id = getattr(orf_ann, "orf_id", None) if orf_ann is not None else None
-            return (effect.transcript_id, orf_id)
+        def placement_key(effect: MutationEffect) -> tuple[object, ...]:
+            reference = effect.orf
+            if reference is None:
+                return (effect.transcript_id,)
+            from ..orf import orf_annotation_key
+            return orf_annotation_key(reference)
 
-        absorbed: dict[tuple[str | None, str | None], set[tuple[object, ...]]] = {}
+        absorbed: dict[tuple[object, ...], set[tuple[object, ...]]] = {}
         for effect in self:
             members = getattr(effect, "variants", ()) or ()
             if len(members) > 1 and effect.transcript_id is not None:
-                bucket = absorbed.setdefault(_placement_key(effect), set())
+                bucket = absorbed.setdefault(placement_key(effect), set())
                 for member in members:
                     bucket.add(_variant_key(member))
 
@@ -452,7 +454,7 @@ class EffectCollection(Collection["MutationEffect"]):
             if len(members) > 1 or effect.transcript_id is None:
                 kept.append(effect)
                 continue
-            placement_absorbed = absorbed.get(_placement_key(effect))
+            placement_absorbed = absorbed.get(placement_key(effect))
             if placement_absorbed is not None and _variant_key(effect.variant) in placement_absorbed:
                 continue
             kept.append(effect)
@@ -868,9 +870,9 @@ class EffectCollection(Collection["MutationEffect"]):
         # EffectCollection (openvax/varcode#274). Declaring both in
         # dtype is a no-op for whichever column is absent.
         reject_structural_csv(df)
-        if "discovered_orf_id" in df and df["discovered_orf_id"].notna().any():
+        if "discovered_orf_id" in df and df["discovered_orf_id"].ne("").any():
             raise ValueError("Discovered ORF CSV rows require effect_json; canonical reannotation loses discovery")
-        if "orf_id" in df and df["orf_id"].notna().any():
+        if "orf_id" in df and df["orf_id"].ne("").any():
             raise ValueError("Extra ORF CSV rows require their reference coding models; "
                              "canonical transcript re-annotation would lose the ORF. "
                              "Use EffectCollection.to_csv() or to_json() for full exports.")

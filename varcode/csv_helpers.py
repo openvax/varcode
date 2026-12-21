@@ -39,7 +39,9 @@ import pandas as pd
 
 HEADER_PREFIX = "#"
 _GZIP_MAGIC = b"\x1f\x8b"
-_DEFAULT_LITERAL_CSV_COLUMNS = frozenset(("chr", "contig", "ref", "alt"))
+_DEFAULT_LITERAL_CSV_COLUMNS = frozenset({
+    "chr", "contig", "ref", "alt", "transcript_id", "orf_id", "orf_source", "discovered_orf_id",
+})
 # Matches pandas default NA strings for non-literal columns while preserving
 # literal contig names ("NA", "NULL", "None", "N/A", ...) and empty indel alleles.
 _PANDAS_DEFAULT_NA_VALUES = (
@@ -271,10 +273,9 @@ def read_csv_with_metadata(
     Leading ``#`` lines are parsed as metadata and skipped before handing the
     body to :func:`pandas.read_csv` *without* ``comment="#"``, so embedded
     ``#`` characters inside contig names (e.g. ``chr1#alt``, #840) never
-    truncate data rows. Columns listed in ``literal_columns`` (by default
-    ``chr``, ``contig``, ``ref``, ``alt``) disable pandas NA substitution so
-    literal contig names like ``NA`` and ``NULL`` (#839) and empty indel
-    alleles are preserved verbatim.
+    truncate data rows. By default, contigs, alleles, transcript IDs, ORF
+    identifiers and ORF sources are read as literal text. This preserves
+    leading zeros, names like ``NA`` and ``NULL``, and empty cells.
     """
     with open_csv_text(path, "r") as f:
         metadata, leading_lines, header_line = _scan_leading_header(f)

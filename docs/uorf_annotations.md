@@ -115,7 +115,10 @@ This returns the ordinary UTR consequences alongside the `p.P2A` consequence in
 `c7riboseqorf56`. Omitting `extra_orfs` retains ordinary annotation without loading
 ORFdata. `extra_orfs` also accepts a bound reference ORF or an iterable of bound
 ORFs, including ORFdata collections; `VariantCollection.effects(extra_orfs=...)`
-reuses an iterable across all variants. Several ORFs on one RNA remain separate.
+reuses an iterable across all variants. With `collapse_cis=True`, a joint
+effect replaces individual effects only for the same bound ORF model.
+Two sources can reuse an ORF identifier, and alternative starts on the same
+transcript keep their own consequences.
 No MS threshold is imposed by Varcode.
 
 Added entries are ordinary Varcode effect classes and participate in collection
@@ -138,7 +141,9 @@ and [`orf_initiation_deltas`](#compare-initiation-across-outcomes). A bound ORF
 supplies its own source when it has no catalogue record.
 `effects.to_csv()` also includes an `effect_json` archive column when extra
 ORFs are present; `EffectCollection.from_csv()` restores those graphs and
-rejects edited identity columns that disagree with their payloads.
+rejects edited identity columns that disagree with their payloads. Transcript
+IDs, ORF IDs and sources are literal strings. For example, `00042` and `42`
+are distinct, and `NA` is a valid identifier even alongside empty cells.
 `to_dataframe(include_archive=True)` provides the same full rows.
 Legacy CSV summaries lacking the archive still cannot reconstruct ORF models
 and are rejected. Ordinary CSV files retain their existing format.

@@ -183,6 +183,35 @@ def test_same_identifier_in_different_sources_keeps_distinct_cis_groups():
     joint = [a for a in effects.orf_annotations if len(a.variants) == 2]
     assert len(joint) == 2
     assert {a.reference.model.source for a in joint} == {"one", "two"}
+    # A filtered collection can retain a joint effect for just one source.
+    subset = effects.filter(lambda e: e.orf is not None and (e.orf.source == "one" or len(e.variants) == 1))
+    kept = subset.collapse_cis_haplotypes().orf_annotations
+    assert sorted((a.reference.source, len(a.variants)) for a in kept) == [
+        ("one", 2), ("two", 1), ("two", 1)]
+
+
+@pytest.mark.parametrize("second_source", ["panelA", "panelB"])
+def test_cis_collapse_keeps_a_singleton_at_a_different_orf_start(second_source):
+    # Choose two in-frame AUGs in TPST1. Only the longer model spans both edits.
+    genome = cached_release(95)
+    transcript = genome.transcript_by_id("ENST00000304842")
+    models = [
+        orfdata.TranscriptORF.at(transcript, 425, orf_id="orf1", source="panelA"),
+        orfdata.TranscriptORF.at(transcript, 509, orf_id="orf1", source=second_source),
+    ]
+    variants = VariantCollection([
+        Variant("7", 66240429, "G", "C", genome=genome),
+        Variant("7", 66240513, "G", "C", genome=genome),
+    ])
+    resolver = SimpleNamespace(in_cis=lambda *args, **kwargs: True)
+    effects = variants.effects(extra_orfs=models, phase_resolver=resolver)
+    direct = variants.effects(extra_orfs=models, phase_resolver=resolver, collapse_cis=True)
+    for result in (direct, effects.collapse_cis_haplotypes(), direct.collapse_cis_haplotypes()):
+        assert sorted(
+            (a.reference.start, a.reference.source, len(a.variants),
+             a.outcomes[0].initiation_efficiency_delta)
+            for a in result.orf_annotations
+        ) == [(425, "panelA", 2, 29), (509, second_source, 1, 20)]
 
 
 def test_scope_validation_includes_annotation_and_empty_collections(native):
