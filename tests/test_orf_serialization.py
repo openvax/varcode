@@ -128,6 +128,20 @@ def test_csv_archive_rejects_missing_or_stale_payloads(native, tmp_path):
         EffectCollection.from_csv(path)
 
 
+@pytest.mark.parametrize("column", ["orf_id", "discovered_orf_id"])
+def test_csv_summary_distinguishes_empty_orf_columns_from_literal_na(native, tmp_path, column):
+    variant, _, _ = native
+    frame = variant.effects().to_dataframe()
+    path = tmp_path / "summary.csv"
+    frame[column] = ""
+    frame.to_csv(path, index=False)
+    assert len(EffectCollection.from_csv(path, genome=variant.genome)) == len(frame)
+    frame.loc[0, column] = "NA"
+    frame.to_csv(path, index=False)
+    with pytest.raises(ValueError, match="ORF CSV rows require"):
+        EffectCollection.from_csv(path, genome=variant.genome)
+
+
 def test_orf_graph_unknown_schema_is_rejected(native):
     variant, reference, _ = native
     effect = variant.effects(extra_orfs=[reference]).orf_annotations[0].effect

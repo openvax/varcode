@@ -40,6 +40,28 @@ def assert_roundtrip(annotation):
     return restored.orf_annotation
 
 
+@pytest.mark.parametrize("transcript_id,orf_id,source", [
+    ("tx", "00042", "panel"),
+    ("tx", "42", "panel"),
+    ("tx", "NA", "panel"),
+    ("001", "orf1", "NULL"),
+    ("NA", "orf1", "001"),
+])
+def test_mixed_effect_csv_preserves_literal_identifiers(tmp_path, transcript_id, orf_id, source):
+    tx, original = source_orf()
+    model = orfdata.TranscriptORF.at(
+        replace(original.transcript, id=transcript_id), 3, orf_id=orf_id, source=source)
+    effects = tx.variant(6, "A", "G").effects(extra_orfs=[model])
+    path = tmp_path / "mixed.csv.gz"
+    effects.to_csv(path)
+    restored = EffectCollection.from_csv(path)
+    assert any(effect.orf is None for effect in restored)
+    annotation, = restored.orf_annotations
+    assert annotation.effect.transcript_id == transcript_id
+    assert annotation.orf_id == orf_id
+    assert annotation.reference.source == source
+
+
 @pytest.mark.parametrize("reverse,split", [(False, False), (True, False), (False, True), (True, True)])
 def test_source_defined_complete_orf_uses_public_effects_and_exports(reverse, split, tmp_path):
     tx, reference = source_orf(reverse, split)

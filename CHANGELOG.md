@@ -1,5 +1,10 @@
 # Change Log
 
+## v15.8.2
+
+- Collapse phased effects within each bound ORF model. A joint effect can no longer hide a separate consequence from a different source or coding start that shares its identifier (#927).
+- Preserve literal transcript IDs, ORF IDs and sources such as `00042` and `NA` when reading effect CSVs. Empty cells remain distinct and archive checks still detect edited identifiers (#926).
+
 ## v15.8.1
 
 - Preserve each ORF outcome's initiation efficiency change in CLI, DataFrame and CSV summaries. Unscored outcomes remain `null`, including lost starts.
