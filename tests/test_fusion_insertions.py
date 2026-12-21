@@ -14,7 +14,7 @@ from types import SimpleNamespace
 import pytest
 from pyensembl import cached_release
 
-from varcode import StructuralVariant
+from varcode import StructuralVariant, allele_junctions, as_literal_variant
 from varcode.effects.codon_tables import translate_sequence
 from varcode.effects import GeneFusion
 from varcode.effects.structural import build_fusion_mutant_transcript
@@ -46,6 +46,12 @@ def test_reciprocal_junction_sequence_in_all_orientations(first_side, second_sid
     assert a.junction_inserted_sequence(junction[::-1]) == reverse_complement(insert)
     a.source_variants = (a, b)
     assert a.junction_inserted_sequence(junction) == insert
+    forward, = allele_junctions(a)
+    backward, = allele_junctions(b)
+    assert (forward.first, forward.second) == junction
+    assert forward.inserted_sequence == insert
+    assert forward.reversed() == backward
+    assert as_literal_variant(a, max_ref_bases=100) is None
 
 
 @pytest.mark.parametrize("ref,alt", [

@@ -358,6 +358,15 @@ def _int_info(info: Optional[Mapping[str, Any]], key: str) -> Optional[int]:
     return None if value is None or value == '.' else _integer_value(value, key)
 
 
+def insertion_evidence(
+        info: Mapping[str, Any] | None,
+) -> tuple[int | None, str | None, str | None]:
+    """Read one ALT's reported insertion length and both sequence claims."""
+    length = _int_info(info, "SVLEN")
+    return (abs(length) if length is not None else None,
+            _string_info(info, "INSSEQ"), _string_info(info, "SVINSSEQ"))
+
+
 def _end_info(info: Optional[Mapping[str, Any]]) -> Optional[int]:
     return _int_info(info, 'END')
 
@@ -625,14 +634,16 @@ def parse_symbolic_alt(
                                 for writer in allele_writers(info, vcf_sources))
                     and _int_info(info, "SVLEN") == len(alt) - 1):
                 alt_assembly = alt_assembly[1:]
-        elif top == "INS":
-            alt_assembly = (
-                _string_info(info, "INSSEQ")
-                or _string_info(info, "SVINSSEQ"))
-            if not alt_assembly:
-                length = _int_info(info, "SVLEN")
-                if length is not None:
-                    sv_info["svlen"] = abs(length)
+        if top == "INS":
+            length, primary, alternate = insertion_evidence(info)
+            alt_assembly = alt_assembly or primary or alternate
+            if length is not None and (not alt_assembly or length != len(alt_assembly)):
+                sv_info["SVLEN"] = length
+            # Keep the caller's preferred assembly, but retain disagreements
+            # so a downstream conversion cannot claim an exact allele.
+            for name, sequence in (("INSSEQ", primary), ("SVINSSEQ", alternate)):
+                if sequence and alt_assembly and sequence != alt_assembly and sequence.upper() != alt_assembly.upper():
+                    sv_info[name] = sequence
 
         if top == "CPX":
             if svtype_from_info:

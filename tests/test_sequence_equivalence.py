@@ -4,7 +4,8 @@ from pyensembl import cached_release
 import pytest
 
 from varcode import (
-    Genome, StructuralVariant, Variant, compare_variant_sequences, load_vcf, parse_symbolic_alt,
+    Genome, StructuralVariant, Variant, allele_junctions, allele_key, as_literal_variant,
+    compare_variant_sequences, load_vcf, local_edit, parse_symbolic_alt,
 )
 
 
@@ -142,23 +143,22 @@ def test_different_contigs_and_builds_cannot_share_a_window():
 
 @pytest.mark.parametrize("length", [10, 500, 2_630_382])
 def test_deletion_retained_bases_are_independent_of_format_and_size(length):
-    from varcode import allele_key, local_edit
-
     # A symbolic call needs only its bounds, regardless of deletion length.
     symbolic = parse_symbolic_alt("1", 100, "N", "<DEL>", {"END": 100 + length}, genome=81)
     edit = local_edit(symbolic)
     assert edit.alt == ""
     assert edit.retained_flanks == (("1", 100, "left"), ("1", 101 + length, "right"))
     assert edit.retained_flanks == symbolic.junctions[0]
+    join, = allele_junctions(symbolic)
+    assert join.inserted_sequence == ""
     if length <= 500:
         literal = Variant("chr1", 100, "A" + "C" * length, "A", genome=81)
         assert local_edit(literal) == edit
+        assert allele_junctions(literal) == (join,)
         assert allele_key(literal) == allele_key(symbolic)
 
 
 def test_local_edit_trims_both_flanks_and_keeps_unknowns_explicit():
-    from varcode import local_edit
-
     edit = local_edit(Variant("1", 100, "AGCT", "AACT", genome=81))
     assert (edit.start0, edit.end0, edit.alt) == (100, 101, "A")
     assert edit.retained_flanks == (("1", 100, "left"), ("1", 102, "right"))
@@ -167,3 +167,76 @@ def test_local_edit_trims_both_flanks_and_keeps_unknowns_explicit():
     assert unknown.alt is None and unknown.start0 == unknown.end0 == 100
     assert local_edit(StructuralVariant("1", 100, "DEL", end=600, ci_start=(-2, 1), genome=81)) is None
     assert local_edit(StructuralVariant("1", 100, "INV", end=600, genome=81)) is None
+
+
+def test_bounded_deletion_uses_only_removed_bases_and_preserves_naming(monkeypatch):
+    genome = Genome(cached_release(81), fasta={"1": "A" * 100 + "G" * 500 + "T"}, verify=False)
+    deletion = parse_symbolic_alt("chr1", 100, "A", "<DEL>", {"END": 600},
+                                  genome=genome, convert_ucsc_contig_names=True)
+    literal = as_literal_variant(deletion, max_ref_bases=500)
+    assert literal == Variant("1", 101, "G" * 500, "", genome=genome)
+    assert literal.original_contig == "chr1" and literal.genome is genome
+    assert literal.source_variants == (deletion,)
+    assert deletion.original_alt == "<DEL>" and deletion.start == 100
+    assert as_literal_variant(literal, max_ref_bases=0) is literal
+
+    def forbidden(*args):
+        raise AssertionError("Out-of-budget call attempted to read reference DNA")
+
+    monkeypatch.setattr("varcode.sequence_equivalence.reference_range", forbidden)
+    assert as_literal_variant(deletion, max_ref_bases=499) is None
+    huge = parse_symbolic_alt("1", 100, "N", "<DEL>", {"END": 2630482}, genome=genome)
+    assert allele_junctions(huge)[0].second.position == 2630483
+    assert as_literal_variant(huge, max_ref_bases=500) is None
+    for bound in (-1, True, 1.5, None):
+        with pytest.raises(ValueError, match="max_ref_bases"):
+            as_literal_variant(deletion, max_ref_bases=bound)
+
+
+@pytest.mark.parametrize("reference", ["", "CG", "CGN"])
+def test_bounded_deletion_rejects_incomplete_or_ambiguous_reference(monkeypatch, reference):
+    deletion = parse_symbolic_alt("1", 100, "N", "<DEL>", {"END": 103}, genome=81)
+
+    def lookup(genome, contig, start, end):
+        assert (genome, contig, start, end) == (deletion.genome, "1", 101, 103)
+        return reference
+
+    monkeypatch.setattr("varcode.sequence_equivalence.reference_range", lookup)
+    assert as_literal_variant(deletion, max_ref_bases=3) is None
+
+
+def test_inserted_sequence_and_retained_ends_across_padding_conventions(monkeypatch):
+    def forbidden(*args):
+        raise AssertionError("Junctions and insertions should never fetch DNA")
+
+    monkeypatch.setattr("varcode.sequence_equivalence.reference_range", forbidden)
+    seq = "ACGT" * 25
+    literal = Variant("1", 100, "G", "G" + seq, genome=81)
+    for call in (
+            literal,
+            Variant("1", 101, "C", seq + "C", genome=81),
+            parse_symbolic_alt("1", 100, "G", "<INS>", {"INSSEQ": seq}, genome=81),
+            parse_symbolic_alt("1", 100, "N", seq, {"SVTYPE": "INS"}, genome=81,
+                               vcf_sources=("Severus",)),
+            parse_symbolic_alt("1", 100, "C", "C" + seq,
+                               {"SVTYPE": "INS", "END": 100, "SVLEN": 100},
+                               genome=81, vcf_sources=("pbsv 2.0.1",))):
+        assert allele_junctions(call) == ((("1", 100, "left"), ("1", 101, "right"), seq),)
+        assert as_literal_variant(call, max_ref_bases=0) == literal
+    assert allele_junctions(Variant("1", 1, "TC", "C", genome=81)) == ()
+
+
+@pytest.mark.parametrize("info", [
+    {"SVLEN": 500}, {"INSSEQ": "N"}, {"INSSEQ": "AC", "SVLEN": 3},
+    {"INSSEQ": "AG", "SVINSSEQ": "AC"}, {"INSSEQ": "AC", "CIPOS": [-1, 1]},
+    {"INSSEQ": "AC", "CIEND": [0, 2]}, {"INSSEQ": "AC", "IMPRECISE": True},
+])
+def test_unresolved_insertion_never_supplies_literal_bases(info):
+    call = parse_symbolic_alt("1", 100, "N", "<INS>", info, genome=81)
+    assert as_literal_variant(call, max_ref_bases=1000) is None
+    if call.imprecise:
+        assert not allele_junctions(call)
+    else:
+        join, = allele_junctions(call)
+        assert join.inserted_sequence is None and join.reversed().inserted_sequence is None
+    assert allele_key(call) != allele_key(Variant("1", 100, "", "AC", genome=81))

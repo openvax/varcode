@@ -740,14 +740,15 @@ class StructuralVariant(Variant):
         Both record equality and cross-format matching use these fields.
         A symbolic breakend or inversion can specify its orientation in INFO.
         """
-        from .sv_allele_parser import breakend_sides, decode_breakend_info_sides
+        from .sv_allele_parser import breakend_sides, decode_breakend_info_sides, insertion_evidence
         sides = None
         if self.sv_type in ("BND", "INV") and not breakend_sides(self.alt):
             sides = decode_breakend_info_sides(self.info)
         return (
             self.sv_type, self.affected_start, self.affected_end,
             self.mate_start, self.mate_orientation, sides, self.alt_assembly,
-            self.ci_start, self.ci_end, self.imprecise, self.info.get("svlen"),
+            self.ci_start, self.ci_end, self.imprecise,
+            insertion_evidence(self.info) if self.sv_type == "INS" else None,
         )
 
     def __eq__(self, other) -> bool:

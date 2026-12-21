@@ -14,6 +14,7 @@
 
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
+from numbers import Integral
 import re
 from typing import Literal, NamedTuple
 
@@ -72,8 +73,15 @@ def edit_span(variant: Variant) -> tuple[int, int]:
     if variant.mate_contig is not None or variant.mate_start is not None:
         raise UnsupportedLayoutEdit("Breakend junctions require an explicit local path")
     if kind == "INS":
+        from .sv_allele_parser import insertion_evidence
+        if not (variant.start == variant.end == variant.affected_start == variant.affected_end):
+            raise UnsupportedLayoutEdit("INS does not specify a single cut")
         if not variant.alt_assembly:
             raise SequenceUnavailable("INS lacks an assembled sequence")
+        length, primary, alternate = insertion_evidence(variant.info)
+        if ((length is not None and length != len(variant.alt_assembly))
+                or any(seq and seq.upper() != variant.alt_assembly.upper() for seq in (primary, alternate))):
+            raise SequenceUnavailable("Conflicting insertion sequence or length")
         return variant.start, variant.start
     if variant.alt_assembly:
         raise UnsupportedLayoutEdit(f"{kind} has additional sequence of unknown placement")
@@ -101,7 +109,7 @@ class LocalEdit(NamedTuple):
         inserted bases are unknown or ambiguous, even if the length is known.
     """
 
-    reference_name: str
+    reference_name: str | None
     contig: str
     start0: int
     end0: int
@@ -139,36 +147,144 @@ def local_edit(variant: Variant) -> LocalEdit | None:
         reference sequence to describe. A precise insertion can have a
         known cut and unknown sequence.
     """
-    build = variant.reference_name
-    contig = allele_contig(variant.contig, build, variant.chrm_is_rcrs)
+    build = getattr(variant, "reference_name", None)
+    contig = allele_contig(variant.contig, build, getattr(variant, "chrm_is_rcrs", False))
     if not isinstance(variant, StructuralVariant):
-        if not variant.ref and not variant.alt:
+        # Transcript models also accept pre-trimmed nucleotide records
+        # without a live genome. Never read symbolic ALT as nucleotides.
+        if getattr(variant, "is_structural", False):
             return None
-        left = variant.start - 1 if variant.ref else variant.start
-        bases = variant.alt
+        ref, bases = variant.trimmed_ref, variant.trimmed_alt
+        if not ref and not bases:
+            return None
+        left = variant.trimmed_base1_start - 1 if ref else variant.trimmed_base1_start
         if bases and bases not in ("A", "C", "G", "T") and re.search("[^ACGT]", bases):
             bases = None
-        return LocalEdit(build, contig, left, variant.end, bases)
+        return LocalEdit(build, contig, left, left + len(ref), bases)
 
-    if variant.sv_type not in ("INS", "DEL") or variant.mate_orientation is not None:
+    if (variant.sv_type not in ("INS", "DEL") or variant.mate_orientation is not None
+            or any(getattr(v, "sv_type", None) == "BND" for v in variant.source_variants)):
         return None
     try:
         low, high = edit_span(variant)
     except SequenceUnavailable:
-        # The insertion cut is known even when the allele has no assembly.
-        low = high = variant.start
+        # A known cut can have missing or contradictory sequence evidence.
+        return LocalEdit(build, contig, variant.start, variant.start, None)
     except UnsupportedLayoutEdit:
         return None
     if variant.sv_type == "DEL":
         return LocalEdit(build, contig, low - 1, high, "") if low <= high else None
-    if variant.affected_start != low or variant.affected_end != low:
-        return None
     bases = variant.alt_assembly
     if not bases or not re.fullmatch("[ACGTacgt]+", bases):
         bases = None
     elif not bases.isupper():
         bases = bases.upper()
     return LocalEdit(build, contig, low, low, bases)
+
+
+class AlleleJunction(NamedTuple):
+    """Two oriented retained bases and the DNA between them, in traversal order.
+
+    Attributes
+    ----------
+    first, second : Breakend
+        One-based retained bases. Each end names the genomic side kept,
+        or None when the record leaves that side unknown.
+    inserted_sequence : str or None
+        Intervening bases, an empty string for a direct join, or None if unknown.
+    """
+
+    first: Breakend
+    second: Breakend
+    inserted_sequence: str | None
+
+    def reversed(self) -> "AlleleJunction":
+        """Traverse from the other end, reverse-complementing known DNA."""
+        from .nucleotides import reverse_complement
+        bases = self.inserted_sequence
+        return AlleleJunction(self.second, self.first, reverse_complement(bases) if bases else bases)
+
+
+def allele_junctions(variant: Variant) -> tuple[AlleleJunction, ...]:
+    """Describe retained DNA ends without fetching the intervening reference.
+
+    Parameters
+    ----------
+    variant : Variant or StructuralVariant
+        Literal or structural allele, including paired breakends.
+
+    Returns
+    -------
+    tuple of AlleleJunction
+        Flanks and replacement bases for a local edit, or the structural
+        record's oriented junctions. Empty for an uncertain position, missing
+        anchor or absent junction. An unknown insertion remains None.
+    """
+    if isinstance(variant, StructuralVariant):
+        if variant.imprecise:
+            return ()
+        if variant.sv_type not in ("INS", "DEL") or variant.source_variants:
+            return tuple(AlleleJunction(a, b, variant.junction_inserted_sequence((a, b)))
+                         for a, b in variant.junctions if min(a.position, b.position) > 0)
+    edit = local_edit(variant)
+    if edit is None:
+        return ()
+    flanks = edit.retained_flanks
+    return (AlleleJunction(*flanks, edit.alt),) if flanks else ()
+
+
+def as_literal_variant(variant: Variant, *, max_ref_bases: int) -> Variant | None:
+    """Recover a precise local allele within an explicit reference lookup budget.
+
+    Parameters
+    ----------
+    variant : Variant or StructuralVariant
+        A literal allele or a structural insertion or deletion.
+    max_ref_bases : int
+        Maximum number of deleted reference bases to read, checked before
+        any lookup. Zero permits assembled insertions and existing literals.
+
+    Returns
+    -------
+    Variant or None
+        An existing literal is returned unchanged. A converted insertion
+        uses the preceding one-based anchor and a deletion uses its first
+        removed base. Returns None for unknown or conflicting alleles, an
+        excessive interval or incomplete or ambiguous reference sequence.
+
+    Raises
+    ------
+    ValueError
+        The lookup bound is not a nonnegative integer.
+    """
+    if isinstance(max_ref_bases, bool) or not isinstance(max_ref_bases, Integral) or max_ref_bases < 0:
+        raise ValueError("max_ref_bases must be a nonnegative integer")
+    edit = local_edit(variant)
+    if edit is None or edit.alt is None:
+        return None
+    if not isinstance(variant, StructuralVariant):
+        return variant
+    length = edit.end0 - edit.start0
+    if length > max_ref_bases or edit.start0 < 0:
+        return None
+    start = edit.start0
+    ref = ""
+    if length:
+        start += 1
+        ref = reference_range(variant.genome, edit.contig, start, edit.end0).upper()
+        if len(ref) != length or re.search("[^ACGT]", ref):
+            return None
+    elif start < 1:
+        return None
+    result = Variant(
+        variant.original_contig, start, ref, edit.alt, genome=variant.genome,
+        normalize_contig_names=variant.normalize_contig_names,
+        convert_ucsc_contig_names=variant.convert_ucsc_contig_names,
+        original_reference_name=variant.original_reference_name,
+        original_genome_was_ucsc=variant.original_genome_was_ucsc,
+        original_genome=variant.original_genome, chrm_is_rcrs=variant.chrm_is_rcrs)
+    result.source_variants = (variant,)
+    return result
 
 
 def allele_key(variant: Variant) -> tuple[object, ...]:
@@ -196,14 +312,17 @@ def allele_key(variant: Variant) -> tuple[object, ...]:
     Use :func:`compare_variant_sequences` for reference validation, shifted
     repeats, or comparisons between different paths through the same locus.
     """
-    checksum = getattr(variant.genome, "sequence_sha256", None)
+    checksum = getattr(getattr(variant, "genome", None), "sequence_sha256", None)
     edit = local_edit(variant)
     if edit is not None and edit.alt is not None:
         # A symbolic deletion carries only padding in REF. The removed
         # interval identifies it on the declared reference.
-        ref = variant.ref if edit.start0 != edit.end0 and edit.alt else ""
+        ref = variant.trimmed_ref if edit.start0 != edit.end0 and edit.alt else ""
         return (edit, checksum, ref)
 
+    if not isinstance(variant, Variant):
+        # An opaque structural adapter has no portable record identity.
+        return (id(variant),)
     build = variant.reference_name
     contig = allele_contig(variant.contig, build, variant.chrm_is_rcrs)
     locus = (build, checksum, contig)

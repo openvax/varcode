@@ -5,7 +5,7 @@ the archived RNA. No catalogue, annotation database or chromosome DNA is read.
 The snapshot describes this RNA, not a queryable reference genome.
 """
 
-from dataclasses import dataclass, fields, replace
+from dataclasses import dataclass, fields
 
 from serializable import DataclassSerializable, Serializable
 
@@ -77,9 +77,6 @@ class ReferenceTranscriptSnapshot(Serializable):
         self.data = data
         self.genome = genome
         self.exons = exons
-        # Older archives only stored the reference on the parent transcript.
-        if isinstance(gene, TranscriptFeatureSnapshot) and gene.genome is None:
-            gene = replace(gene, genome=genome)
         self.gene = gene
 
     def __getattr__(self, name):

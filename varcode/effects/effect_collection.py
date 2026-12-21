@@ -33,7 +33,7 @@ from ..csv_helpers import (
     warn_on_version_drift,
     write_csv_with_metadata,
 )
-from ..orf_serialization import ReferenceGenomeSnapshot
+from ..orf_serialization import ReferenceGenomeSnapshot, TranscriptFeatureSnapshot
 from ..reference_metadata import (
     REFERENCE_COLUMNS, reference_metadata, common_reference_metadata, csv_genomes,
 )
@@ -305,7 +305,15 @@ class EffectCollection(Collection["MutationEffect"]):
 
     def groupby_gene(self) -> dict[GeneLike | None, Self]:
         """Group by gene within an annotation release, including archived ORFs."""
-        return group_effects_by_identity(self, lambda e: (e.gene,), feature_key)
+        def genes(effect):
+            gene = effect.gene
+            if isinstance(gene, TranscriptFeatureSnapshot) and gene.genome is None:
+                # Older snapshots only carry the reference on the host.
+                from dataclasses import replace
+                gene = replace(gene, genome=getattr(effect.reference_transcript, "genome", None))
+            return (gene,)
+
+        return group_effects_by_identity(self, genes, feature_key)
 
     def groupby_gene_name(self) -> dict[str | None, Self]:
         return self.groupby(key_fn=lambda effect: effect.gene_name)
