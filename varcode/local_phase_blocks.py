@@ -17,6 +17,7 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from typing import TYPE_CHECKING, Any, Tuple
 
+from .circular_origin import TranscriptFrame, intervals_overlap, variant_genomic_span
 from .germline import detect_germline_overlap
 
 if TYPE_CHECKING:
@@ -42,135 +43,20 @@ def _cds_bounds(transcript: Any) -> tuple[int, int] | None:
     return int(cds_start), int(cds_end)
 
 
-def _variant_genomic_span(variant: Any) -> tuple[int, int]:
-    """Return 1-based inclusive ``(start, end)`` genomic span for ``variant``."""
-    if getattr(variant, "is_structural", False):
-        start = int(variant.affected_start)
-        end = int(variant.affected_end)
-        return (min(start, end), max(start, end))
-    raw_start = getattr(variant, "trimmed_base1_start", None)
-    if raw_start is None:
-        raw_start = getattr(variant, "start", 0)
-    start = int(0 if raw_start is None else raw_start)
-    raw_end = getattr(variant, "trimmed_base1_end", None)
-    if raw_end is None:
-        raw_end = getattr(variant, "end", None)
-    end = int(start if raw_end is None else raw_end)
-    return (start, max(start, end))
-
-
-def _intervals_overlap(a_start: int, a_end: int, b_start: int, b_end: int) -> bool:
-    return a_start <= b_end and b_start <= a_end
-
-
-def _clipped_exon_cdna_info(
-    variant: Any, transcript: Any
-) -> tuple[tuple[tuple[int, int], ...], bool, bool, bool]:
-    """Map ``variant`` onto overlapping exon cDNA intervals, even across terminal edges."""
-    from .circular_origin import TranscriptFrame
-
-    if getattr(variant, "is_structural", False):
-        return (), False, False, False
-    frame = TranscriptFrame(transcript)
-    exons = frame.exon_intervals
-    if not exons:
-        return (), False, False, False
-    v_start, v_end = _variant_genomic_span(variant)
-    images = frame.images(v_start, v_end)
-    if not images:
-        return (), False, False, False
-
-    strictly_single = all(
-        any(ex_s <= im_s and im_e <= ex_e for ex_s, ex_e in exons)
-        for im_s, im_e in images
-    )
-    first_ex_s, first_ex_e = exons[0]
-    last_ex_s, last_ex_e = exons[-1]
-    crosses_5p = False
-    crosses_3p = False
-    spans: list[tuple[int, int]] = []
-    for im_s, im_e in images:
-        if frame.backward:
-            if _intervals_overlap(im_s, im_e, first_ex_s, first_ex_e) and im_e > first_ex_e:
-                crosses_5p = True
-            if _intervals_overlap(im_s, im_e, last_ex_s, last_ex_e) and im_s < last_ex_s:
-                crosses_3p = True
-        else:
-            if _intervals_overlap(im_s, im_e, first_ex_s, first_ex_e) and im_s < first_ex_s:
-                crosses_5p = True
-            if _intervals_overlap(im_s, im_e, last_ex_s, last_ex_e) and im_e > last_ex_e:
-                crosses_3p = True
-        for ex_s, ex_e in exons:
-            if not _intervals_overlap(im_s, im_e, ex_s, ex_e):
-                continue
-            ov_s = max(im_s, ex_s)
-            ov_e = min(im_e, ex_e)
-            try:
-                o1 = int(transcript.spliced_offset(frame.genomic(ov_s)))
-                o2 = int(transcript.spliced_offset(frame.genomic(ov_e)))
-            except (AttributeError, KeyError, ValueError):
-                continue
-            spans.append((min(o1, o2), max(o1, o2)))
-    return tuple(spans), strictly_single, crosses_5p, crosses_3p
-
-
-def _splice_window_contact(variant: Any, transcript: Any) -> tuple[bool, bool, tuple[int, ...]]:
-    """Classify splice-site contact for ``variant`` on ``transcript``."""
-    from .circular_origin import TranscriptFrame
-
-    if getattr(variant, "is_structural", False):
-        return True, False, ()
-    frame = TranscriptFrame(transcript)
-    exons = frame.exon_intervals
-    if len(exons) < 2:
-        return False, False, ()
-    v_start, v_end = _variant_genomic_span(variant)
-    images = frame.images(v_start, v_end)
-    if not images:
-        return False, False, ()
-
-    before_origin = frame.exon_number_before_origin
-    canonical = False
-    weak = False
-    touched: list[int] = []
-    for idx in range(len(exons) - 1):
-        if before_origin is not None and (idx + 1) == before_origin:
-            continue
-        e1_s, e1_e = exons[idx]
-        e2_s, e2_e = exons[idx + 1]
-        if frame.backward:
-            donor_canon = (e1_s - 2, e1_s - 1)
-            donor_full = (e1_s - 6, e1_s + 2)
-            acc_canon = (e2_e + 1, e2_e + 2)
-            acc_full = (e2_e, e2_e + 3)
-            donor_cross = (e1_s - 1, e1_s)
-            acc_cross = (e2_e, e2_e + 1)
-        else:
-            donor_canon = (e1_e + 1, e1_e + 2)
-            donor_full = (e1_e - 2, e1_e + 6)
-            acc_canon = (e2_s - 2, e2_s - 1)
-            acc_full = (e2_s - 3, e2_s)
-            donor_cross = (e1_e, e1_e + 1)
-            acc_cross = (e2_s - 1, e2_s)
-
-        hit_intron = False
-        for im_s, im_e in images:
-            if (
-                _intervals_overlap(im_s, im_e, *donor_canon)
-                or _intervals_overlap(im_s, im_e, *acc_canon)
-                or (im_s <= donor_cross[0] and im_e >= donor_cross[1])
-                or (im_s <= acc_cross[0] and im_e >= acc_cross[1])
-            ):
-                canonical = True
-                hit_intron = True
-            elif (
-                _intervals_overlap(im_s, im_e, *donor_full)
-                or _intervals_overlap(im_s, im_e, *acc_full)
-            ):
-                weak = True
-                hit_intron = True
-        if hit_intron:
-            touched.append(idx)
+def _splice_window_contact(variant, frame: TranscriptFrame) -> tuple[bool, bool, tuple[int, ...]]:
+    """Return canonical and flank contacts and the introns touched in transcript order."""
+    images = frame.images(*variant_genomic_span(variant))
+    canonical = weak = False
+    touched = []
+    for window in frame.splice_windows:
+        hit = False
+        for start, end in images:
+            if window.touches_canonical(start, end):
+                canonical = hit = True
+            elif window.touches(start, end):
+                weak = hit = True
+        if hit:
+            touched.append(window.index)
     return canonical, weak, tuple(touched)
 
 
@@ -212,8 +98,6 @@ def _variant_interacts_locally(
     reads_past_stop: bool | None = None,
 ) -> bool:
     """Conservative check whether ``germline_variant`` can alter the local somatic effect."""
-    from .circular_origin import TranscriptFrame
-
     if getattr(germline_variant, "is_structural", False):
         return True
     if any(getattr(sv, "is_structural", False) for sv in somatic_variants):
@@ -235,19 +119,16 @@ def _variant_interacts_locally(
     min_somatic_codon: int | None = None
     earliest_somatic_fs: int | None = None
     somatic_crosses_5p = False
-    somatic_crosses_3p = False
     somatic_touches_stop_or_3utr = False
     somatic_touched_introns: set[int] = (
         set(disrupted_introns.keys()) if disrupted_introns else set()
     )
 
     for sv in somatic_variants:
-        sv_canon, sv_weak, sv_introns = _splice_window_contact(sv, transcript)
-        if sv_canon or sv_weak:
-            somatic_touched_introns.update(sv_introns)
-        sv_spans, sv_single, sv_5p, sv_3p = _clipped_exon_cdna_info(sv, transcript)
+        _, _, touched = _splice_window_contact(sv, frame)
+        somatic_touched_introns.update(touched)
+        sv_spans, sv_single, sv_5p, sv_3p = frame.clipped_exon_spans(sv)
         somatic_crosses_5p = somatic_crosses_5p or sv_5p
-        somatic_crosses_3p = somatic_crosses_3p or sv_3p
         somatic_spans.extend(sv_spans)
         sv_ref = getattr(sv, "trimmed_ref", "") or ""
         sv_alt = getattr(sv, "trimmed_alt", "") or ""
@@ -279,23 +160,19 @@ def _variant_interacts_locally(
     for intron_idx in somatic_touched_introns:
         for ex_idx in (intron_idx, intron_idx + 1):
             if 0 <= ex_idx < len(frame.exon_intervals):
-                ex_s, ex_e = frame.exon_intervals[ex_idx]
-                try:
-                    o1 = int(transcript.spliced_offset(frame.genomic(ex_s)))
-                    o2 = int(transcript.spliced_offset(frame.genomic(ex_e)))
-                    anchor_spans.append((min(o1, o2), max(o1, o2)))
-                except (AttributeError, KeyError, ValueError):
-                    pass
+                span = frame.spliced_interval(*frame.exon_intervals[ex_idx])
+                if span is not None:
+                    anchor_spans.append(span)
 
     g_ref = getattr(germline_variant, "trimmed_ref", "") or ""
     g_alt = getattr(germline_variant, "trimmed_alt", "") or ""
     g_delta = len(g_alt) - len(g_ref)
-    g_start, g_end = _variant_genomic_span(germline_variant)
+    g_start, g_end = variant_genomic_span(germline_variant)
     g_images = frame.images(g_start, g_end)
     g_canon_splice, g_weak_splice, g_splice_introns = _splice_window_contact(
-        germline_variant, transcript
+        germline_variant, frame
     )
-    g_spans, g_single_exon, g_5p, g_3p = _clipped_exon_cdna_info(germline_variant, transcript)
+    g_spans, g_single_exon, g_5p, g_3p = frame.clipped_exon_spans(germline_variant)
     local_nt_flank = local_aa_flank * 3
 
     if g_canon_splice:
@@ -309,15 +186,8 @@ def _variant_interacts_locally(
         else:
             for idx in g_splice_introns:
                 if 0 <= idx < len(frame.exon_intervals):
-                    ex_s, ex_e = frame.exon_intervals[idx]
-                    try:
-                        ex_lo = min(
-                            int(transcript.spliced_offset(frame.genomic(ex_s))),
-                            int(transcript.spliced_offset(frame.genomic(ex_e))),
-                        )
-                    except (AttributeError, KeyError, ValueError):
-                        return True
-                    if min_somatic_cdna is None or ex_lo <= min_somatic_cdna + local_nt_flank:
+                    span = frame.spliced_interval(*frame.exon_intervals[idx])
+                    if span is None or min_somatic_cdna is None or span[0] <= min_somatic_cdna + local_nt_flank:
                         return True
             if not g_splice_introns:
                 return True
@@ -330,15 +200,9 @@ def _variant_interacts_locally(
         for idx in g_splice_introns:
             for ex_idx in (idx, idx + 1):
                 if 0 <= ex_idx < len(frame.exon_intervals):
-                    ex_s, ex_e = frame.exon_intervals[ex_idx]
-                    try:
-                        o1 = int(transcript.spliced_offset(frame.genomic(ex_s)))
-                        o2 = int(transcript.spliced_offset(frame.genomic(ex_e)))
-                    except (AttributeError, KeyError, ValueError):
-                        continue
-                    b_lo, b_hi = min(o1, o2), max(o1, o2)
-                    if any(
-                        _intervals_overlap(b_lo, b_hi, a_lo - local_nt_flank, a_hi + local_nt_flank)
+                    span = frame.spliced_interval(*frame.exon_intervals[ex_idx])
+                    if span is not None and any(
+                        intervals_overlap(*span, a_lo - local_nt_flank, a_hi + local_nt_flank)
                         for a_lo, a_hi in anchor_spans
                     ):
                         return True
@@ -347,11 +211,11 @@ def _variant_interacts_locally(
         if disrupted_introns:
             cryptic_pad = cryptic_scan_flank + 6
             for idx, (in_s, in_e) in disrupted_introns.items():
-                if not any(_intervals_overlap(im_s, im_e, in_s, in_e) for im_s, im_e in g_images):
+                if not any(intervals_overlap(im_s, im_e, in_s, in_e) for im_s, im_e in g_images):
                     continue
                 if any(
-                    _intervals_overlap(im_s, im_e, in_s, min(in_e, in_s + cryptic_pad))
-                    or _intervals_overlap(im_s, im_e, max(in_s, in_e - cryptic_pad), in_e)
+                    intervals_overlap(im_s, im_e, in_s, min(in_e, in_s + cryptic_pad))
+                    or intervals_overlap(im_s, im_e, max(in_s, in_e - cryptic_pad), in_e)
                     for im_s, im_e in g_images
                 ):
                     return True
@@ -360,7 +224,7 @@ def _variant_interacts_locally(
                 ret_bound = intron_retention_bounds[idx]
                 if ret_bound is None:
                     return True
-                if any(_intervals_overlap(im_s, im_e, ret_bound[0], ret_bound[1]) for im_s, im_e in g_images):
+                if any(intervals_overlap(im_s, im_e, ret_bound[0], ret_bound[1]) for im_s, im_e in g_images):
                     return True
         return False
 
@@ -382,11 +246,11 @@ def _variant_interacts_locally(
         return True
 
     for sv in somatic_variants:
-        s_start, s_end = _variant_genomic_span(sv)
-        if _intervals_overlap(g_start, g_end, s_start - 3, s_end + 3):
+        s_start, s_end = variant_genomic_span(sv)
+        if intervals_overlap(g_start, g_end, s_start - 3, s_end + 3):
             return True
     if any(
-        _intervals_overlap(g_lo, g_hi, a_lo - local_nt_flank, a_hi + local_nt_flank)
+        intervals_overlap(g_lo, g_hi, a_lo - local_nt_flank, a_hi + local_nt_flank)
         for a_lo, a_hi in anchor_spans
     ):
         return True

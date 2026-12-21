@@ -37,7 +37,7 @@ from .effects.transcript_helpers import has_complete_coding_sequence, is_coding_
 from .effects.effect_ordering import classification_priority
 from .errors import HypothesisLimitError, ReferenceMismatchError
 from .genome_sequence import plus_strand_slice, reference_range
-from .circular_origin import TranscriptFrame
+from .circular_origin import TranscriptFrame, intervals_overlap, variant_genomic_span
 from .genomic_layout import (
     GenomicLayout,
     NonlocalStructuralEdit,
@@ -229,7 +229,7 @@ def inversion_conflict(inversion, variants, *, inherited=False):
                 and len(other.ref) == len(other.alt)):
             # A germline substitution precedes the inversion on this copy.
             continue
-        low, high = _variant_genomic_span(other)
+        low, high = variant_genomic_span(other)
         if low <= inversion.affected_end and high >= inversion.affected_start:
             return True
     return False
@@ -679,141 +679,19 @@ def _reference_effect(
     return reference
 
 
-def _variant_genomic_span(variant):
-    """Return 1-based inclusive ``(start, end)`` genomic span for ``variant``."""
-    if getattr(variant, "is_structural", False):
-        start = int(variant.affected_start)
-        end = int(variant.affected_end)
-        return (min(start, end), max(start, end))
-    start = getattr(variant, "trimmed_base1_start", None)
-    if start is None:
-        start = variant.start
-    start = int(start)
-    end = getattr(variant, "trimmed_base1_end", None)
-    if end is None:
-        end = getattr(variant, "end", None) or start
-    end = int(end)
-    return (start, max(start, end))
-
-
-def _intervals_overlap(a_start, a_end, b_start, b_end):
-    return a_start <= b_end and b_start <= a_end
-
-
 def _variant_touches_interval(frame, variant, iv_start, iv_end):
-    v_start, v_end = _variant_genomic_span(variant)
+    v_start, v_end = variant_genomic_span(variant)
     return any(
-        _intervals_overlap(s, e, iv_start, iv_end)
+        intervals_overlap(s, e, iv_start, iv_end)
         for s, e in frame.images(v_start, v_end))
 
 
-def _clipped_exon_cdna_info(transcript, frame, variant):
-    """Map ``variant`` onto overlapping exon cDNA intervals, even across terminal boundaries."""
-    if getattr(variant, "is_structural", False):
-        return (), False, False, False
-    exons = frame.exon_intervals
-    if not exons:
-        return (), False, False, False
-    v_start, v_end = _variant_genomic_span(variant)
-    images = frame.images(v_start, v_end)
-    if not images:
-        return (), False, False, False
-    strictly_single = all(
-        any(ex_s <= s and e <= ex_e for ex_s, ex_e in exons)
-        for s, e in images)
-    first_ex_s, first_ex_e = exons[0]
-    last_ex_s, last_ex_e = exons[-1]
-    crosses_5p = False
-    crosses_3p = False
-    spans = []
-    for im_s, im_e in images:
-        if frame.backward:
-            if _intervals_overlap(im_s, im_e, first_ex_s, first_ex_e) and im_e > first_ex_e:
-                crosses_5p = True
-            if _intervals_overlap(im_s, im_e, last_ex_s, last_ex_e) and im_s < last_ex_s:
-                crosses_3p = True
-        else:
-            if _intervals_overlap(im_s, im_e, first_ex_s, first_ex_e) and im_s < first_ex_s:
-                crosses_5p = True
-            if _intervals_overlap(im_s, im_e, last_ex_s, last_ex_e) and im_e > last_ex_e:
-                crosses_3p = True
-        for ex_s, ex_e in exons:
-            if not _intervals_overlap(im_s, im_e, ex_s, ex_e):
-                continue
-            ov_s = max(im_s, ex_s)
-            ov_e = min(im_e, ex_e)
-            try:
-                o1 = int(transcript.spliced_offset(frame.genomic(ov_s)))
-                o2 = int(transcript.spliced_offset(frame.genomic(ov_e)))
-            except (AttributeError, KeyError, ValueError):
-                continue
-            spans.append((min(o1, o2), max(o1, o2)))
-    return tuple(spans), strictly_single, crosses_5p, crosses_3p
-
-
-def _variant_cdna_span(transcript, frame, variant):
+def _variant_cdna_span(frame, variant):
     """Return 0-based inclusive cDNA ``(lo, hi)`` when strictly within one exon."""
-    spans, strictly_single, _, _ = _clipped_exon_cdna_info(transcript, frame, variant)
+    spans, strictly_single, _, _ = frame.clipped_exon_spans(variant)
     if not strictly_single or len(spans) != 1:
         return None
     return spans[0]
-
-
-def _introns_and_splice_windows(frame):
-    """Return ``(introns, splice_windows)`` in ``TranscriptFrame`` coordinates.
-
-    Each intron entry is ``(intron_idx, intron_span, donor_win, acceptor_win,
-    donor_canon, acceptor_canon, donor_cross, acceptor_cross, left_exon_idx,
-    right_exon_idx)``. Donor and acceptor windows match
-    :func:`varcode.splice_graph.donor_status` (3 exonic + 6 intronic) and
-    :func:`varcode.splice_graph.acceptor_status` (3 intronic + 1 exonic).
-    """
-    exons = frame.exon_intervals
-    backward = frame.backward
-    before_origin = frame.exon_number_before_origin
-    introns = []
-    splice_windows = []
-    for idx in range(len(exons) - 1):
-        if before_origin is not None and (idx + 1) == before_origin:
-            continue
-        e1_s, e1_e = exons[idx]
-        e2_s, e2_e = exons[idx + 1]
-        if backward:
-            intron_span = (e2_e + 1, e1_s - 1)
-            donor_win = (e1_s - 6, e1_s + 2)
-            acceptor_win = (e2_e, e2_e + 3)
-            donor_canon = (e1_s - 2, e1_s - 1)
-            acceptor_canon = (e2_e + 1, e2_e + 2)
-            donor_cross = (e1_s - 1, e1_s)
-            acceptor_cross = (e2_e, e2_e + 1)
-        else:
-            intron_span = (e1_e + 1, e2_s - 1)
-            donor_win = (e1_e - 2, e1_e + 6)
-            acceptor_win = (e2_s - 3, e2_s)
-            donor_canon = (e1_e + 1, e1_e + 2)
-            acceptor_canon = (e2_s - 2, e2_s - 1)
-            donor_cross = (e1_e, e1_e + 1)
-            acceptor_cross = (e2_s - 1, e2_s)
-        splice_windows.append(donor_win)
-        splice_windows.append(acceptor_win)
-        if intron_span[0] <= intron_span[1]:
-            introns.append((
-                idx, intron_span, donor_win, acceptor_win,
-                donor_canon, acceptor_canon, donor_cross, acceptor_cross,
-                idx, idx + 1))
-    return introns, splice_windows
-
-
-def _variant_touches_canonical_splice(frame, variant, entry):
-    _, _, _, _, donor_canon, acceptor_canon, donor_cross, acceptor_cross, _, _ = entry
-    v_start, v_end = _variant_genomic_span(variant)
-    for s, e in frame.images(v_start, v_end):
-        if (_intervals_overlap(s, e, *donor_canon)
-                or _intervals_overlap(s, e, *acceptor_canon)
-                or (s <= donor_cross[0] and e >= donor_cross[1])
-                or (s <= acceptor_cross[0] and e >= acceptor_cross[1])):
-            return True
-    return False
 
 
 def _query_frame_interval(germline_ctx, frame, start, end, seen, collected):
@@ -844,7 +722,7 @@ def _compute_frameshift_stop_cdna_offset(
     sv = somatic_variants[0]
     if getattr(sv, "is_structural", False):
         return None
-    cdna_span = _variant_cdna_span(transcript, frame, sv)
+    cdna_span = _variant_cdna_span(frame, sv)
     if cdna_span is None:
         return None
     s_lo, s_hi = cdna_span
@@ -883,7 +761,7 @@ def _compute_frameshift_stop_cdna_offset(
         if g_span is None:
             continue
         g_lo, g_hi = g_span
-        if _intervals_overlap(g_lo, g_hi, ref_stop_start, ref_stop_end):
+        if intervals_overlap(g_lo, g_hi, ref_stop_start, ref_stop_end):
             return None
         g_delta = len(getattr(g, "trimmed_alt", "") or "") - len(getattr(g, "trimmed_ref", "") or "")
         if g_delta != 0 and cds_start <= g_hi and g_lo <= ref_stop_end:
@@ -892,16 +770,15 @@ def _compute_frameshift_stop_cdna_offset(
 
 
 def _compute_intron_retention_bound(
-        transcript, frame, entry, germline_in_intron,
+        transcript, frame, window, germline_in_intron,
         cds_start, cds_stop_end, cdna_seq, sequence_provider):
     """Return ``(start, end)`` in ``TranscriptFrame`` coords from donor through the
     first intact in-frame intronic stop codon, or ``None`` if unbounded."""
-    _, intron_span, _, _, _, _, _, _, left_idx, _ = entry
-    in_s, in_e = intron_span
+    in_s, in_e = window.span
     intron_len = in_e - in_s + 1
     if intron_len <= 0:
         return None
-    e1_s, e1_e = frame.exon_intervals[left_idx]
+    e1_s, e1_e = frame.exon_intervals[window.index]
     donor_exon_pos = e1_s if frame.backward else e1_e
     try:
         left_end_cdna = int(transcript.spliced_offset(frame.genomic(donor_exon_pos)))
@@ -1028,27 +905,17 @@ def _select_context_germline(
     from .germline_phasing import partition_local_phase_blocks
 
     frame = TranscriptFrame(transcript)
-    introns, splice_windows = _introns_and_splice_windows(frame)
+    introns = tuple(w for w in frame.splice_windows if w.span[0] <= w.span[1])
 
     # Stage 1: collect exonic (+ splice-signal flank) and somatic-overlapping variants.
     seen: set = set()
     collected: list = []
-    n_exons = len(frame.exon_intervals)
-    before_origin = frame.exon_number_before_origin
-    for idx, (ex_s, ex_e) in enumerate(frame.exon_intervals):
-        has_donor = (idx + 1) < n_exons and (idx + 1) != before_origin
-        has_acceptor = idx > 0 and idx != before_origin
-        if frame.backward:
-            q_s = ex_s - (6 if has_donor else 0)
-            q_e = ex_e + (3 if has_acceptor else 0)
-        else:
-            q_s = ex_s - (3 if has_acceptor else 0)
-            q_e = ex_e + (6 if has_donor else 0)
+    for q_s, q_e in frame.exons_with_splice_flanks():
         _query_frame_interval(germline_ctx, frame, q_s, q_e, seen, collected)
-    for sv in variants:
-        s_start, s_end = _variant_genomic_span(sv)
-        for im_s, im_e in frame.images(s_start, s_end):
-            _query_frame_interval(germline_ctx, frame, im_s, im_e, seen, collected)
+    somatic_images = tuple(
+        image for sv in variants for image in frame.images(*variant_genomic_span(sv)))
+    for start, end in somatic_images:
+        _query_frame_interval(germline_ctx, frame, start, end, seen, collected)
 
     # Expand into an intron only when touched by a somatic variant, a
     # canonical essential germline splice loss (donor +1/+2, acceptor -2/-1,
@@ -1058,30 +925,24 @@ def _select_context_germline(
         getattr(cryptic_policy, "splice_scorer", None) is not None
         or any(variant_has_ml_splice_info(sv) for sv in variants)
     )
-    somatic_disrupted_introns: dict[int, tuple] = {}
-    expanded_introns: dict[int, tuple] = {}
-    stage1_germline = tuple(collected)
-    for entry in introns:
-        idx, intron_span, donor_win, acceptor_win = entry[:4]
-        somatic_hit = any(
-            _variant_touches_interval(frame, sv, *donor_win)
-            or _variant_touches_interval(frame, sv, *acceptor_win)
-            for sv in variants)
+    somatic_disrupted_introns = {}
+    expanded_introns = {}
+    stage1_images = tuple(
+        image for g in collected for image in frame.images(*variant_genomic_span(g)))
+    for window in introns:
+        idx = window.index
+        somatic_hit = any(window.touches(*image) for image in somatic_images)
         if not somatic_hit and has_ml_splice:
             somatic_hit = any(
-                _variant_touches_interval(frame, sv, *intron_span)
-                or _variant_touches_interval(frame, sv, *frame.exon_intervals[entry[8]])
-                or _variant_touches_interval(frame, sv, *frame.exon_intervals[entry[9]])
-                for sv in variants)
-        germline_canon_hit = any(
-            _variant_touches_canonical_splice(frame, g, entry)
-            for g in stage1_germline)
+                intervals_overlap(*image, *window.span)
+                or intervals_overlap(*image, *frame.exon_intervals[idx])
+                or intervals_overlap(*image, *frame.exon_intervals[idx + 1])
+                for image in somatic_images)
         if somatic_hit:
-            somatic_disrupted_introns[idx] = entry
-        if somatic_hit or germline_canon_hit:
-            expanded_introns[idx] = entry
-            _query_frame_interval(
-                germline_ctx, frame, intron_span[0], intron_span[1], seen, collected)
+            somatic_disrupted_introns[idx] = window.span
+        if somatic_hit or any(window.touches_canonical(*image) for image in stage1_images):
+            expanded_introns[idx] = window
+            _query_frame_interval(germline_ctx, frame, *window.span, seen, collected)
 
     collected_tuple = _unique_alleles(collected)
     if not collected_tuple:
@@ -1119,7 +980,7 @@ def _select_context_germline(
     for sv in variants:
         if getattr(sv, "is_structural", False):
             continue
-        sv_spans, sv_single, sv_5p, sv_3p = _clipped_exon_cdna_info(transcript, frame, sv)
+        sv_spans, sv_single, sv_5p, sv_3p = frame.clipped_exon_spans(sv)
         if sv_5p:
             somatic_touches_5utr = True
             earliest_somatic_fs = (
@@ -1150,11 +1011,12 @@ def _select_context_germline(
     germline_canon_splice_disruption = False
 
     for g in collected_tuple:
+        images = frame.images(*variant_genomic_span(g))
         germline_in_splice_window[g] = any(
-            _variant_touches_interval(frame, g, *w) for w in splice_windows)
-        if any(_variant_touches_canonical_splice(frame, g, entry) for entry in introns):
+            w.touches(*image) for w in frame.splice_windows for image in images)
+        if any(w.touches_canonical(*image) for w in introns for image in images):
             germline_canon_splice_disruption = True
-        g_span = _variant_cdna_span(transcript, frame, g)
+        g_span = _variant_cdna_span(frame, g)
         germline_cdna[g] = g_span
         if g_span is None:
             continue
@@ -1201,13 +1063,13 @@ def _select_context_germline(
     # are pruned in Stage 2 (and excluded from local blocks in Stage 3).
     intron_retention_bounds: dict[int, Optional[tuple[int, int]]] = {}
     cryptic_pad = cryptic_policy.scan_flank + 6
-    for idx, entry in expanded_introns.items():
-        in_s, in_e = entry[1]
+    for idx, window in expanded_introns.items():
+        in_s, in_e = window.span
         in_germline = [
             g for g in collected_tuple
             if germline_cdna[g] is None and _variant_touches_interval(frame, g, in_s, in_e)]
         intron_retention_bounds[idx] = _compute_intron_retention_bound(
-            transcript, frame, entry, in_germline,
+            transcript, frame, window, in_germline,
             cds_start, cds_stop_end, cdna_seq, sequence_provider)
 
     # Stage 2: drop provably protein-invariant heterozygous non-splice variants.
@@ -1224,8 +1086,8 @@ def _select_context_germline(
             # Purely intronic variant inside an expanded disrupted intron:
             # keep only if inside cryptic scan windows or pre-stop retention region.
             keep_intronic = False
-            for idx, entry in expanded_introns.items():
-                in_s, in_e = entry[1]
+            for idx, window in expanded_introns.items():
+                in_s, in_e = window.span
                 if not _variant_touches_interval(frame, g, in_s, in_e):
                     continue
                 if (_variant_touches_interval(frame, g, in_s, min(in_e, in_s + cryptic_pad))
@@ -1238,7 +1100,7 @@ def _select_context_germline(
                     break
             else:
                 # Non-single-exon variant crossing a terminal/exon boundary (not purely intronic).
-                if _clipped_exon_cdna_info(transcript, frame, g)[0]:
+                if frame.clipped_exon_spans(g)[0]:
                     keep_intronic = True
             if keep_intronic:
                 stage2.append(g)
@@ -1299,7 +1161,7 @@ def _select_context_germline(
         transcript,
         phase,
         local_aa_flank=local_aa_flank,
-        disrupted_introns={idx: entry[1] for idx, entry in somatic_disrupted_introns.items()},
+        disrupted_introns=somatic_disrupted_introns,
         intron_retention_bounds=intron_retention_bounds,
         cryptic_scan_flank=cryptic_policy.scan_flank,
         frameshift_stop_cdna_offset=frameshift_stop_cdna_offset,

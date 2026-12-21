@@ -24,6 +24,7 @@ from varcode import (
     predict_transcript_model_effect,
     use_annotator,
 )
+from varcode.circular_origin import TranscriptFrame
 from varcode.germline_phasing import PhasePartition
 from varcode.effects.effect_classes import (
     Deletion,
@@ -45,6 +46,21 @@ from .test_splice_graph import (
 
 ensembl_grch38 = cached_release(81)
 CFTR_TRANSCRIPT_ID = "ENST00000003084"
+
+
+@pytest.mark.parametrize("transcript_id,start,end,expected", [
+    # VPS13B (+), last base of exon 2 through first base of exon 4.
+    ("ENST00000357162", 99013935, 99096312, ((257, 257), (258, 401), (402, 402))),
+    # TP53 (-), last base of exon 2 through first base of exon 5.
+    ("ENST00000269305", 7675236, 7676521, ((263, 263), (264, 285), (286, 564), (565, 565))),
+])
+def test_phase_spans_clip_to_exons_in_transcript_order(transcript_id, start, end, expected):
+    frame = TranscriptFrame(ensembl_grch38.transcript_by_id(transcript_id))
+    interval = SimpleNamespace(start=start, end=end)
+    assert frame.clipped_exon_spans(interval) == (expected, False, False, False)
+    # Removing just the two terminal bases leaves only the intervening exons.
+    interior = SimpleNamespace(start=start + 1, end=end - 1)
+    assert frame.clipped_exon_spans(interior) == (expected[1:-1], False, False, False)
 
 
 def test_dna_annotator_is_registered_and_default(request):

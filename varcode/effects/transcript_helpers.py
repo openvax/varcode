@@ -13,6 +13,11 @@
 """Transcript coordinate, CDS completeness, and polyadenylation helper functions."""
 
 
+def exon_length(exon):
+    """Number of bases in an exon (inclusive 1-based coordinates)."""
+    return exon.end - exon.start + 1
+
+
 def interval_offset_on_transcript(start, end, transcript):
     """
     Given an interval [start:end] and a particular transcript,

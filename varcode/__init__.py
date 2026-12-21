@@ -178,347 +178,176 @@ if _TYPE_CHECKING:
     )
 
 
-_LAZY_EXPORTS: dict[str, tuple[str, str]] = {
-    # annotators
-    "EffectAnnotator": (".annotators", "EffectAnnotator"),
-    "DNAEffectAnnotator": (".dna_annotator", "DNAEffectAnnotator"),
-    "get_annotator": (".annotators", "get_annotator"),
-    "get_default_annotator": (".annotators", "get_default_annotator"),
-    "register_annotator": (".annotators", "register_annotator"),
-    "registered_annotators": (".annotators", "registered_annotators"),
-    "resolve_annotator": (".annotators", "resolve_annotator"),
-    "set_default_annotator": (".annotators", "set_default_annotator"),
-    "use_annotator": (".annotators", "use_annotator"),
-    # exceptions
-    "InvalidContigError": (".errors", "InvalidContigError"),
-    "HypothesisLimitError": (".errors", "HypothesisLimitError"),
-    "ReferenceMismatchError": (".errors", "ReferenceMismatchError"),
-    "GenotypeConflictError": (".errors", "GenotypeConflictError"),
-    "SampleNotFoundError": (".errors", "SampleNotFoundError"),
-    # genome / contigs / reference DNA
-    "Genome": (".genome", "Genome"),
-    "ContigResolution": (".contigs", "ContigResolution"),
-    "ContigResolver": (".contigs", "ContigResolver"),
-    "normalize_contig_name": (".contigs", "normalize_contig_name"),
-    "resolve_contig_name": (".contigs", "resolve_contig_name"),
+# The insertion order is also the public import order. Keep the typed
+# imports above in sync with this table (checked in test_private_imports).
+_PUBLIC_MODULES = {
+    "ORFAnnotation": ".orf",
+    "ORFOutcome": ".orf",
+    "ORFProduct": ".orf",
+    "ORFProductAnnotation": ".orf",
+    "annotate_orf_variants": ".orf",
+    "annotate_orf_rna_product": ".orf",
+    "annotate_orf_product": ".orf",
+    "bind_orf_reference": ".orf",
+    "predict_orf_effects": ".orf",
+    "load_orf_catalog": ".orf",
+    "__version__": ".version",
+    "to_proteome": ".proteome",
+    "Candidate": ".effect_traversal",
+    "CandidatePath": ".effect_traversal",
+    "get_effect_candidates": ".effect_traversal",
+    "iter_candidate_paths": ".effect_traversal",
+    "iter_candidate_effects": ".effect_traversal",
+    "Variant": ".variant",
+    "ExonContext": ".exon_context",
+    "EffectCollection": ".effects",
+    "GeneLike": ".protocols",
+    "SpanningDeletionRecord": ".variant_collection",
+    "TranscriptLike": ".protocols",
+    "VariantCollection": ".variant_collection",
+    "combine_cis_snvs": ".transforms",
+    "Genotype": ".genotype",
+    "Zygosity": ".genotype",
+    "AssembledAllele": ".mutant_transcript",
+    "MutantTranscript": ".mutant_transcript",
+    "ProteinCompleteness": ".protein_completeness",
+    "candidate_provenance": ".provenance",
+    "ReferenceSegment": ".mutant_transcript",
+    "TranscriptEdit": ".mutant_transcript",
+    "EffectCandidate": ".effect_candidates",
+    "CrypticSplicePolicy": ".transcript_layout",
+    "StructuralVariant": ".structural_variant",
+    "SV_TYPES": ".structural_variant",
+    "LiftoverBatch": ".liftover",
+    "LiftoverResult": ".liftover",
+    "SequenceComparison": ".sequence_equivalence",
+    "RealizedTranscriptProduct": ".effect_hypotheses",
+    "PeptideWindow": ".product_comparison",
+    "ProductComparison": ".product_comparison",
+    "ProductDifference": ".product_comparison",
+    "transcript_product": ".product_comparison",
+    "germline_transcript_products": ".product_comparison",
+    "compare_transcript_products": ".product_comparison",
+    "compare_variant_sequences": ".sequence_equivalence",
+    "MolecularPhaseResolver": ".phasing",
+    "MutantTranscriptSource": ".phasing",
+    "ReadPhaseResolver": ".phasing",
+    "ReadPhasingSource": ".phasing",
+    "VCFPhaseResolver": ".phasing",
+    "apply_phase_resolver_to_effects": ".phasing",
+    "RNAEvidenceResolver": ".rna_evidence",
+    "RNAEvidence": ".rna_evidence",
+    "NullRNAEvidenceResolver": ".rna_evidence",
+    "apply_rna_evidence_to_effects": ".rna_evidence",
+    "make_rna_outcome": ".rna_evidence",
+    "make_fusion_outcome": ".rna_evidence",
+    "EffectAnnotator": ".annotators",
+    "get_annotator": ".annotators",
+    "get_default_annotator": ".annotators",
+    "register_annotator": ".annotators",
+    "registered_annotators": ".annotators",
+    "resolve_annotator": ".annotators",
+    "set_default_annotator": ".annotators",
+    "use_annotator": ".annotators",
+    "EffectReference": ".effects",
+    "effect_collection_from_json": ".effects",
+    "effect_collection_to_json": ".effects",
+    "effect_from_json": ".effects",
+    "effect_serialization_classes": ".effects",
+    "effect_to_json": ".effects",
+    "classification_priority": ".effects",
+    "MutationEffect": ".effects",
+    "Unresolved": ".effects",
+    "NonsilentCodingMutation": ".effects",
+    "InvalidContigError": ".errors",
+    "ReferenceMismatchError": ".errors",
+    "GenotypeConflictError": ".errors",
+    "SampleNotFoundError": ".errors",
+    "GenomeBuildMismatchError": ".germline",
+    "HypothesisLimitError": ".errors",
+    "GermlineContext": ".germline",
+    "Completeness": ".germline",
+    "GermlineAlleleOverlap": ".effects",
+    "Genome": ".genome",
+    "ContigResolution": ".contigs",
+    "ContigResolver": ".contigs",
+    "normalize_contig_name": ".contigs",
+    "resolve_contig_name": ".contigs",
+    "load_maf": ".maf",
+    "load_maf_dataframe": ".maf",
+    "load_vcf": ".vcf",
+    "DiscoveredORF": ".orf_discovery",
+    "ORFDiscovery": ".orf_discovery",
+    "ORFDiscoveryAssessment": ".orf_discovery",
+    "ORFDiscoveryPolicy": ".orf_discovery",
+    "discover_created_orfs": ".orf_discovery",
+    "discover_created_orfs_in_products": ".orf_discovery",
+    "DNAEffectAnnotator": ".dna_annotator",
+    "EffectSummary": ".effect_summary",
+    "EvidenceSummary": ".effect_summary",
+    "FeatureContext": ".effect_summary",
+    "InvariantSummary": ".effect_summary",
+    "OutcomeSummary": ".effect_summary",
+    "ProteinPreview": ".effect_summary",
+    "ReferenceAnchor": ".effect_summary",
+}
+
+__all__ = list(_PUBLIC_MODULES)
+
+
+# Existing direct imports stay available without appearing in dir() or star imports.
+_IMPORT_ONLY = {
     "reference_base": (".genome_sequence", "reference_base"),
     "reference_range": (".genome_sequence", "reference_range"),
-    # germline
-    "GenomeBuildMismatchError": (".germline", "GenomeBuildMismatchError"),
-    "GermlineContext": (".germline", "GermlineContext"),
-    "Completeness": (".germline", "Completeness"),
     "apply_germline_to_transcript": (".germline", "apply_germline_to_transcript"),
     "default_germline_window": (".germline", "default_germline_window"),
     "detect_germline_overlap": (".germline", "detect_germline_overlap"),
     "enumerate_phase_hypotheses": (".germline", "enumerate_phase_hypotheses"),
     "partition_germline_by_phase": (".germline", "partition_germline_by_phase"),
     "partition_local_phase_blocks": (".germline", "partition_local_phase_blocks"),
-    # genotype
-    "Genotype": (".genotype", "Genotype"),
-    "Zygosity": (".genotype", "Zygosity"),
-    # mutant_transcript
-    "AssembledAllele": (".mutant_transcript", "AssembledAllele"),
-    "ProteinCompleteness": (".protein_completeness", "ProteinCompleteness"),
-    "candidate_provenance": (".provenance", "candidate_provenance"),
-    "MutantTranscript": (".mutant_transcript", "MutantTranscript"),
-    "ReferenceSegment": (".mutant_transcript", "ReferenceSegment"),
-    "TranscriptEdit": (".mutant_transcript", "TranscriptEdit"),
     "apply_variant_to_transcript": (".mutant_transcript", "apply_variant_to_transcript"),
     "apply_variants_to_transcript": (".mutant_transcript", "apply_variants_to_transcript"),
-    # cryptic_exons
     "enumerate_cryptic_exon_candidates": (".cryptic_exons", "enumerate_candidates"),
     "enumerate_from_structural_variant": (".cryptic_exons", "enumerate_from_structural_variant"),
     "score_acceptor": (".cryptic_exons", "score_acceptor"),
     "score_donor": (".cryptic_exons", "score_donor"),
-    # effect candidates & traversal
-    "EffectCandidate": (".effect_candidates", "EffectCandidate"),
     "candidates_from_effects": (".effect_candidates", "candidates_from_effects"),
-    # multi-resolution effect summaries
-    "EffectSummary": (".effect_summary", "EffectSummary"),
-    "EvidenceSummary": (".effect_summary", "EvidenceSummary"),
-    "FeatureContext": (".effect_summary", "FeatureContext"),
-    "InvariantSummary": (".effect_summary", "InvariantSummary"),
-    "OutcomeSummary": (".effect_summary", "OutcomeSummary"),
-    "ProteinPreview": (".effect_summary", "ProteinPreview"),
-    "ReferenceAnchor": (".effect_summary", "ReferenceAnchor"),
     "summarize_effect": (".effect_summary", "summarize_effect"),
-    "Candidate": (".effect_traversal", "Candidate"),
-    "CandidatePath": (".effect_traversal", "CandidatePath"),
-    "get_effect_candidates": (".effect_traversal", "get_effect_candidates"),
-    "iter_candidate_paths": (".effect_traversal", "iter_candidate_paths"),
-    "iter_candidate_effects": (".effect_traversal", "iter_candidate_effects"),
-    # phasing & RNA evidence
-    "MolecularPhaseResolver": (".phasing", "MolecularPhaseResolver"),
-    "MutantTranscriptSource": (".phasing", "MutantTranscriptSource"),
-    "ReadPhaseResolver": (".phasing", "ReadPhaseResolver"),
-    "ReadPhasingSource": (".phasing", "ReadPhasingSource"),
-    "VCFPhaseResolver": (".phasing", "VCFPhaseResolver"),
-    "apply_phase_resolver_to_effects": (".phasing", "apply_phase_resolver_to_effects"),
     "query_in_cis": (".phasing", "query_in_cis"),
-    "NullRNAEvidenceResolver": (".rna_evidence", "NullRNAEvidenceResolver"),
-    "RNAEvidence": (".rna_evidence", "RNAEvidence"),
-    "RNAEvidenceResolver": (".rna_evidence", "RNAEvidenceResolver"),
-    "apply_rna_evidence_to_effects": (".rna_evidence", "apply_rna_evidence_to_effects"),
-    "make_fusion_outcome": (".rna_evidence", "make_fusion_outcome"),
-    "make_rna_outcome": (".rna_evidence", "make_rna_outcome"),
-    "CrypticSplicePolicy": (".transcript_layout", "CrypticSplicePolicy"),
     "annotate_transcript_with_context": (".transcript_model", "annotate_transcript_with_context"),
     "predict_transcript_model_effect": (".transcript_model", "predict_transcript_model_effect"),
-    # structural variants & variants
-    "ExonContext": (".exon_context", "ExonContext"),
-    "LiftoverBatch": (".liftover", "LiftoverBatch"),
-    "LiftoverResult": (".liftover", "LiftoverResult"),
-    "SequenceComparison": (".sequence_equivalence", "SequenceComparison"),
-    "RealizedTranscriptProduct": (".effect_hypotheses", "RealizedTranscriptProduct"),
-    "PeptideWindow": (".product_comparison", "PeptideWindow"),
-    "ProductComparison": (".product_comparison", "ProductComparison"),
-    "ProductDifference": (".product_comparison", "ProductDifference"),
-    "transcript_product": (".product_comparison", "transcript_product"),
-    "germline_transcript_products": (".product_comparison", "germline_transcript_products"),
-    "compare_transcript_products": (".product_comparison", "compare_transcript_products"),
-    "compare_variant_sequences": (".sequence_equivalence", "compare_variant_sequences"),
-    "SV_TYPES": (".structural_variant", "SV_TYPES"),
-    "StructuralVariant": (".structural_variant", "StructuralVariant"),
     "parse_symbolic_alt": (".sv_allele_parser", "parse_symbolic_alt"),
-    "Variant": (".variant", "Variant"),
-    "SpanningDeletionRecord": (".variant_collection", "SpanningDeletionRecord"),
-    "VariantCollection": (".variant_collection", "VariantCollection"),
-    "combine_cis_snvs": (".transforms", "combine_cis_snvs"),
-    # file loading
-    "load_maf": (".maf", "load_maf"),
-    "load_maf_dataframe": (".maf", "load_maf_dataframe"),
-    "load_vcf": (".vcf", "load_vcf"),
-    # effects & serialization
     "effect_priority": (".effects", "effect_priority"),
-    "classification_priority": (".effects", "classification_priority"),
     "top_priority_effect": (".effects", "top_priority_effect"),
-    "EffectCollection": (".effects", "EffectCollection"),
-    "EffectReference": (".effects", "EffectReference"),
-    "effect_collection_from_json": (".effects", "effect_collection_from_json"),
     "effect_collection_from_serializable_repr": (".effects", "effect_collection_from_serializable_repr"),
-    "effect_collection_to_json": (".effects", "effect_collection_to_json"),
-    "effect_from_json": (".effects", "effect_from_json"),
     "effect_from_serializable_repr": (".effects", "effect_from_serializable_repr"),
-    "effect_serialization_classes": (".effects", "effect_serialization_classes"),
-    "effect_to_json": (".effects", "effect_to_json"),
-    "MutationEffect": (".effects", "MutationEffect"),
-    "NonsilentCodingMutation": (".effects", "NonsilentCodingMutation"),
-    "Unresolved": (".effects", "Unresolved"),
-    "GermlineAlleleOverlap": (".effects", "GermlineAlleleOverlap"),
-    # proteome & protocols
-    "to_proteome": (".proteome", "to_proteome"),
-    "GeneLike": (".protocols", "GeneLike"),
-    "TranscriptLike": (".protocols", "TranscriptLike"),
-    # ORF & discovery
-    "ORFAnnotation": (".orf", "ORFAnnotation"),
-    "ORFOutcome": (".orf", "ORFOutcome"),
-    "ORFProduct": (".orf", "ORFProduct"),
-    "ORFProductAnnotation": (".orf", "ORFProductAnnotation"),
-    "annotate_orf_variants": (".orf", "annotate_orf_variants"),
-    "annotate_orf_rna_product": (".orf", "annotate_orf_rna_product"),
-    "annotate_orf_product": (".orf", "annotate_orf_product"),
-    "bind_orf_reference": (".orf", "bind_orf_reference"),
-    "predict_orf_effects": (".orf", "predict_orf_effects"),
-    "load_orf_catalog": (".orf", "load_orf_catalog"),
-    "DiscoveredORF": (".orf_discovery", "DiscoveredORF"),
-    "ORFDiscovery": (".orf_discovery", "ORFDiscovery"),
-    "ORFDiscoveryAssessment": (".orf_discovery", "ORFDiscoveryAssessment"),
-    "ORFDiscoveryPolicy": (".orf_discovery", "ORFDiscoveryPolicy"),
-    "discover_created_orfs": (".orf_discovery", "discover_created_orfs"),
-    "discover_created_orfs_in_products": (".orf_discovery", "discover_created_orfs_in_products"),
 }
 
-_LAZY_SUBMODULES: frozenset[str] = frozenset({
-    "annotators",
-    "cli",
-    "collection",
-    "contigs",
-    "cryptic_exons",
-    "dna_annotator",
-    "effect_candidates",
-    "effect_summary",
-    "effect_traversal",
-    "effects",
-    "errors",
-    "exon_context",
-    "extra_orfs",
-    "genome",
-    "genome_sequence",
-    "genomic_layout",
-    "genotype",
-    "germline",
-    "maf",
-    "mutant_transcript",
-    "orf",
-    "orf_discovery",
-    "phasing",
-    "protein_completeness",
-    "proteome",
-    "protocols",
-    "provenance",
-    "reference",
-    "rna_evidence",
-    "liftover",
-    "sequence_equivalence",
-    "structural_variant",
-    "sv_allele_parser",
-    "transcript_layout",
-    "transcript_model",
-    "transforms",
-    "variant",
-    "variant_collection",
-    "vcf",
+_LAZY_SUBMODULES = frozenset({
+    "annotators", "cli", "collection", "contigs",
+    "cryptic_exons", "dna_annotator", "effect_candidates", "effect_summary",
+    "effect_traversal", "effects", "errors", "exon_context",
+    "extra_orfs", "genome", "genome_sequence", "genomic_layout",
+    "genotype", "germline", "liftover", "maf",
+    "mutant_transcript", "orf", "orf_discovery", "phasing",
+    "protein_completeness", "proteome", "protocols", "provenance",
+    "reference", "rna_evidence", "sequence_equivalence", "structural_variant",
+    "sv_allele_parser", "transcript_layout", "transcript_model", "transforms",
+    "variant", "variant_collection", "vcf",
 })
 
 
-__all__ = [
-    "ORFAnnotation", "ORFOutcome", "ORFProduct", "ORFProductAnnotation",
-    "annotate_orf_variants", "annotate_orf_rna_product", "annotate_orf_product",
-    "bind_orf_reference", "predict_orf_effects", "load_orf_catalog",
-    "__version__",
-    "to_proteome",
-    "Candidate", "CandidatePath", "get_effect_candidates",
-    "iter_candidate_paths", "iter_candidate_effects",
-
-    # basic classes
-    "Variant",
-    "ExonContext",
-    "EffectCollection",
-    "GeneLike",
-    "SpanningDeletionRecord",
-    "TranscriptLike",
-    "VariantCollection",
-    "combine_cis_snvs",
-
-    # genotype / zygosity
-    "Genotype",
-    "Zygosity",
-
-    # MutantTranscript data model + pluggable annotators (openvax/varcode#271)
-    "AssembledAllele",
-    "MutantTranscript", "ProteinCompleteness", "candidate_provenance",
-    "ReferenceSegment",
-    "TranscriptEdit",
-
-    # Unified multi-outcome type (openvax/varcode#299)
-    "EffectCandidate",
-    "CrypticSplicePolicy",
-
-    # Structural variants (openvax/varcode#252 / #264)
-    "StructuralVariant",
-    "SV_TYPES",
-    "LiftoverBatch",
-    "LiftoverResult",
-    "SequenceComparison",
-    "RealizedTranscriptProduct",
-    "PeptideWindow",
-    "ProductComparison",
-    "ProductDifference",
-    "transcript_product",
-    "germline_transcript_products",
-    "compare_transcript_products",
-    "compare_variant_sequences",
-
-    # Phase resolvers (openvax/varcode#269)
-    "MolecularPhaseResolver",
-    "MutantTranscriptSource",
-    "ReadPhaseResolver",
-    "ReadPhasingSource",
-    "VCFPhaseResolver",
-    "apply_phase_resolver_to_effects",
-
-    # RNA-evidence resolver (openvax/varcode#259)
-    "RNAEvidenceResolver",
-    "RNAEvidence",
-    "NullRNAEvidenceResolver",
-    "apply_rna_evidence_to_effects",
-    "make_rna_outcome",
-    "make_fusion_outcome",
-
-    "EffectAnnotator",
-    "get_annotator",
-    "get_default_annotator",
-    "register_annotator",
-    "registered_annotators",
-    "resolve_annotator",
-    "set_default_annotator",
-    "use_annotator",
-
-    # effects
-    "EffectReference",
-    "effect_collection_from_json",
-    "effect_collection_to_json",
-    "effect_from_json",
-    "effect_serialization_classes",
-    "effect_to_json",
-    "classification_priority",
-    "MutationEffect",
-    "Unresolved",
-    "NonsilentCodingMutation",
-
-    # exceptions
-    "InvalidContigError",
-    "ReferenceMismatchError",
-    "GenotypeConflictError",
-    "SampleNotFoundError",
-    "GenomeBuildMismatchError",
-    "HypothesisLimitError",
-
-    # Germline-aware annotation (openvax/varcode#268)
-    "GermlineContext",
-    "Completeness",
-    "GermlineAlleleOverlap",
-
-    # Genome wrapper + reference-vocabulary name resolution
-    "Genome",
-    "ContigResolution",
-    "ContigResolver",
-    "normalize_contig_name",
-    "resolve_contig_name",
-
-    # file loading
-    "load_maf",
-    "load_maf_dataframe",
-    "load_vcf",
-
-    # created-ORF discovery
-    "DiscoveredORF",
-    "ORFDiscovery",
-    "ORFDiscoveryAssessment",
-    "ORFDiscoveryPolicy",
-    "discover_created_orfs",
-    "discover_created_orfs_in_products",
-
-    # default DNA annotator
-    "DNAEffectAnnotator",
-
-    # multi-resolution effect summaries
-    "EffectSummary",
-    "EvidenceSummary",
-    "FeatureContext",
-    "InvariantSummary",
-    "OutcomeSummary",
-    "ProteinPreview",
-    "ReferenceAnchor",
-]
-
-
-_ALL_SET: frozenset[str] = frozenset(__all__)
-
-
 def __getattr__(name: str) -> _Any:
-    target = _LAZY_EXPORTS.get(name)
-    if target is not None:
-        module_name, attr_name = target
-        module = _importlib.import_module(module_name, __name__)
-        value = getattr(module, attr_name)
-        if name in _ALL_SET:
-            globals()[name] = value
+    if name in _PUBLIC_MODULES:
+        module = _importlib.import_module(_PUBLIC_MODULES[name], __name__)
+        value = getattr(module, name)
+        globals()[name] = value
         return value
+    if name in _IMPORT_ONLY:
+        module_name, attr_name = _IMPORT_ONLY[name]
+        return getattr(_importlib.import_module(module_name, __name__), attr_name)
     if name in _LAZY_SUBMODULES:
-        module = _importlib.import_module(f".{name}", __name__)
-        globals()[name] = module
-        return module
+        return _importlib.import_module(f".{name}", __name__)
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 

@@ -85,7 +85,10 @@ dependencies. This pass does not make every method statically checked.
 2. Use an existing entry point when it already expresses the operation. Keep
    compatibility wrappers where callers rely on their selection or export
    behavior, and document the canonical alternative.
-3. Add intended root imports to `__all__` and the relevant reference page.
+3. Add root imports to `_PUBLIC_MODULES`, the type-checking imports in
+   `varcode/__init__.py`, and the relevant reference page. The package
+   derives `__all__` from this table. Tests check that each name resolves
+   to the same object at runtime and in the type declarations.
    Mark experimental and compatibility APIs beside their entries.
 4. Add useful parameter and return annotations. Use protocols for actual
    extension contracts and type-only imports to avoid runtime dependency
