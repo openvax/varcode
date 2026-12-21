@@ -31,6 +31,7 @@ def test_vps13b_join_without_new_residues_and_exact_peptide_screen():
     assert path.novel_junctions == (258,)
     assert len(path.peptides) == 8
     assert all(w.junctions == (258,) for w in path.peptides)
+    assert all(not w.novel_residues and not w.shifted_residues for w in path.peptides)
     assert [w.sequence for w in path.peptides if w.status == "shared"] == ["QDDHESCGS"]
     assert path.peptides[-1].normal_matches == (0,)
     assert path.peptides[0].sequence == "LKLDVLEQD"
@@ -176,3 +177,183 @@ def test_compare_products_command(capsys):
     assert len(result["peptides"]) == 8
     assert result["peptides"][-1]["sequence"] == "QDDHESCGS"
     assert result["peptides"][-1]["status"] == "shared"
+
+
+def test_incomplete_normal_encodings_preserve_frame_and_are_not_protein_matches():
+    tx = vps13b()
+    normal = transcript_product(tx)
+    skipped = transcript_product(tx, skip_exons=[3])
+    # Two copies of the first junction window, in different forward frames.
+    codons = skipped.cdna_sequence[234:261]
+    fragment = RealizedTranscriptProduct(
+        tx, "A" + codons + "T" + codons, None, evidence={"partial_sequence": True})
+    result = compare_transcript_products([skipped], normals=[normal, fragment])
+    first = result.paths[0].peptides[0]
+    assert first.cdna_interval == (234, 261)
+    assert first.ambiguous_junctions == (258,)
+    assert first.junctions == ()
+    assert first.normal_matches == ()
+    assert first.possible_encodings == ((1, 1), (1, 29))
+    assert first.ambiguity_reasons == ("incomplete_normal_protein",)
+    assert first.status == "ambiguous"
+    assert result.unresolved_normal_cdna == (1,)
+    assert result.paths[0].peptides[1].possible_encodings == ()
+    # An unknown sequence cannot supply negative evidence.
+    missing = RealizedTranscriptProduct(tx, None, None)
+    result = compare_transcript_products([skipped], normals=[normal, missing])
+    assert result.unresolved_normal_cdna == (1,)
+    assert result.paths[0].peptides[0].status == "ambiguous"
+
+
+def test_split_codon_and_frameshift_support_intervals():
+    tx = cached_release(81).transcript_by_id("ENST00000269305")
+    product = transcript_product(tx, skip_exons=[3, 4])
+    path, = compare_transcript_products([product], normals=[transcript_product(tx)]).paths
+    crossing = [w for w in path.peptides if w.junctions]
+    assert len(crossing) == 9
+    for w in crossing:
+        lo, hi = w.cdna_interval
+        assert hi - lo == 27 and lo < 264 < hi and (264 - lo) % 3
+        assert product.base_origins[263:265] == (("17", 7676521, "-"), ("17", 7675236, "-"))
+    assert path.peptides[-1].cdna_interval[0] > 264
+    assert path.peptides[-1].shifted_residues == ((0, 9),)
+    assert crossing[0].novel_residues == ((8, 9),)
+
+
+def normal_vcf(tmp_path, rows):
+    from varcode import GermlineContext
+
+    path = tmp_path / "normal.vcf"
+    path.write_text(
+        "##fileformat=VCFv4.3\n"
+        '##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">\n'
+        '##FORMAT=<ID=PS,Number=1,Type=Integer,Description="Phase set">\n'
+        "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tN\n" +
+        "".join(f"8\t{pos}\t.\t{ref}\t{alt}\t.\tPASS\t.\tGT:PS\t{gt}\n"
+                for pos, ref, alt, gt in rows))
+    return GermlineContext.from_germline_vcf(path, genome=81, distinct=False)
+
+
+@pytest.mark.parametrize("gt,copies", [
+    ("0|1:8", {(99013811, 99013814), ()}),
+    ("1|0:8", {(99013811,), (99013814,)}),
+    ("1|0:9", {(99013811,), (99013814,), (), (99013811, 99013814)}),
+    ("0/1:8", {(99013811,), (99013814,), (), (99013811, 99013814)}),
+])
+def test_germline_products_respect_slot_order_and_phase_sets(tmp_path, gt, copies):
+    from varcode import germline_transcript_products
+
+    tx = vps13b()
+    ctx = normal_vcf(tmp_path, [(99013811, "C", "G", "0|1:8"), (99013814, "T", "C", gt)])
+    paths = germline_transcript_products(tx, ctx, skip_exons=(3,))
+    assert {tuple(v.start for v in p.evidence["variants"]) for p in paths} == copies
+    for p in paths:
+        assert p.evidence["phase_uncertain"] == (len(copies) == 4)
+        assert p.evidence["sample"] == "N"
+        assert p.junction_signature == (("8", 99013935, "8", 99096312),)
+        for v in p.evidence["variants"]:
+            assert p.cdna_sequence[tx.spliced_offset(v.start)] == v.alt
+
+
+def test_germline_products_multiallelic_and_homozygous_calls(tmp_path):
+    from varcode import germline_transcript_products
+
+    ctx = normal_vcf(tmp_path, [(99013811, "C", "G,A", "1/2:."),
+                                (99013814, "T", "C", "1/1:."), (99013816, "T", "A", "0/0:.")])
+    tx = vps13b()
+    paths = germline_transcript_products(tx, ctx)
+    assert len(paths) == 2
+    assert {p.cdna_sequence[133:137] for p in paths} == {"GAAC", "AAAC"}
+    candidate = transcript_product(tx, variants=[Variant("8", 99013811, "C", "G", genome=81)])
+    path, = compare_transcript_products([candidate], normals=paths).paths
+    assert path.novel_bases == ((136, 137),)
+
+
+def test_missing_phase_coverage_and_invalid_germline_are_explicit(tmp_path):
+    from varcode import Completeness, GermlineContext, germline_transcript_products
+    from varcode.errors import HypothesisLimitError
+
+    tx = vps13b()
+    with pytest.raises(ValueError, match="nonempty"):
+        germline_transcript_products(tx, GermlineContext.empty())
+    for gt in ("./1:.", "0/0/1:."):
+        with pytest.raises(ValueError, match="haploid or diploid"):
+            germline_transcript_products(tx, normal_vcf(tmp_path, [(99013811, "C", "G", gt)]))
+    ctx = normal_vcf(tmp_path, [(99013811, "C", "G", "0/1:."), (99013814, "T", "C", "0/1:.")])
+    with pytest.raises(HypothesisLimitError):
+        germline_transcript_products(tx, replace(ctx, max_phase_hypotheses=2))
+    with pytest.raises(ValueError, match="reference"):
+        germline_transcript_products(tx, replace(ctx, reference_name="GRCh37"))
+    with pytest.raises(ValueError, match="internal"):
+        germline_transcript_products(tx, normal_vcf(tmp_path, [(99013935, "GG", "A", "0/1:.")]))
+    normals = germline_transcript_products(tx, replace(ctx, completeness=Completeness.SPARSE))
+    path, = compare_transcript_products([transcript_product(tx, skip_exons=[3])], normals=normals).paths
+    assert path.ambiguous_junctions == (258,) and not path.novel_junctions
+    assert all(w.status == "ambiguous" and "incomplete_germline" in w.ambiguity_reasons
+               for w in path.peptides)
+
+
+def test_compare_products_germline_cli_keeps_all_copies_and_junction_coordinates(tmp_path, capsys):
+    normal_vcf(tmp_path, [(99013811, "C", "G", "0/1:.")])
+    args = ["compare-products", "--release", "81", "--transcript", vps13b().id,
+            "--skip-exons", "3", "--germline-vcf", str(tmp_path / "normal.vcf")]
+    assert main(args) == 0
+    result = json.loads(capsys.readouterr().out)
+    assert result["sample"] == "N" and result["germline_completeness"] == "sparse"
+    assert len(result["normal_copies"]) == len(result["reference_isoforms"])
+    assert sorted(len(p["variants"]) for p in result["paths"]) == [0, 1]
+    for path in result["paths"]:
+        assert path["junction_flanks"] == [
+            {"cut": 258, "left": ["8", 99013935, "+"], "right": ["8", 99096312, "+"]}]
+        assert path["peptides"][0]["cdna_interval"] == [234, 261]
+        assert path["peptides"][0]["ambiguous_junctions"] == [258]
+
+
+def test_only_phase_dependent_peptide_matches_remain_ambiguous(tmp_path):
+    from varcode import germline_transcript_products
+
+    tx = vps13b()
+    ctx = normal_vcf(tmp_path, [(99013811, "C", "G", "0/1:."), (99013814, "T", "C", "0/1:.")])
+    normals = germline_transcript_products(tx, ctx)
+    assert sorted(p.evidence["phase_assignment"] for p in normals) == [0, 0, 1, 1]
+    candidate, = [p for p in normals if len(p.evidence["variants"]) == 2]
+    # Unknown origins nominate two windows for comparison. Only the first
+    # requires both substitutions on the same chromosome.
+    positions = list(candidate.evidence["genomic_positions"])
+    positions[133] = positions[245] = None
+    supplied = replace(candidate, evidence={**candidate.evidence, "genomic_positions": tuple(positions)})
+    path, = compare_transcript_products([supplied], normals=normals).paths
+    hit = next(w for w in path.peptides if w.start == 3)
+    assert len(hit.normal_matches) == 1
+    assert hit.status == "ambiguous" and hit.ambiguity_reasons == ("uncertain_phase",)
+    shared = next(w for w in path.peptides if w.start == 41)
+    assert shared.status == "shared" and len(shared.normal_matches) == 4
+
+
+def test_repeated_genotypes_do_not_duplicate_or_conceal_edits(tmp_path):
+    from varcode import GenotypeConflictError, germline_transcript_products
+
+    tx = vps13b()
+    rows = [(99013811, "C", "G", "0/1:."), (99013811, "C", "G", "1/0:.")]
+    paths = germline_transcript_products(tx, normal_vcf(tmp_path, rows))
+    assert sorted(len(p.evidence["variants"]) for p in paths) == [0, 1]
+    with pytest.raises(GenotypeConflictError):
+        germline_transcript_products(tx, normal_vcf(tmp_path, rows + [(99013811, "C", "G", "0/0:.")]))
+
+
+def test_inherited_peptide_comparison_leaves_ordinary_dna_effect_unchanged(tmp_path):
+    from varcode import germline_transcript_products
+
+    tx = vps13b()
+    variant = Variant("8", 99013811, "C", "G", genome=81)
+    ctx = normal_vcf(tmp_path, [(99013811, "C", "G", "1/1:.")])
+    candidate = transcript_product(tx, variants=[variant])
+    panels = ([transcript_product(tx)], germline_transcript_products(tx, ctx))
+    reference, patient = (compare_transcript_products([candidate], normals=panel).paths[0]
+                          for panel in panels)
+    assert reference.novel_residues == ((7, 8),)
+    assert reference.peptides[0].novel_residues == ((7, 8),)
+    assert patient.novel_residues == () and not patient.peptides
+    effect, = [e for e in variant.effects() if e.transcript.id == tx.id]
+    assert effect.short_description == "p.P8R"
+    assert effect.mutant_protein_sequence == candidate.protein_sequence

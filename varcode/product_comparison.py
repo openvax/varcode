@@ -4,13 +4,20 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 from dataclasses import dataclass, field, replace
+from functools import cached_property
 from itertools import pairwise
 from typing import Literal
 
 from pyensembl import Transcript
 
 from .effect_hypotheses import ClassifiedOutcome, RealizedTranscriptProduct
+from .effects.codon_tables import codon_table_for_transcript, translate_sequence
+from .errors import GenotypeConflictError
 from .genomic_layout import GenomicLayout
+from .germline import Completeness, GermlineContext
+from .germline_conflicts import has_cis_conflict
+from .germline_phasing import PhasePartition
+from .phasing import copy_slots
 from .reference_metadata import reference_metadata
 from .transcript_layout import realize_exon_path
 from .transcript_model import provider_for_genome
@@ -69,6 +76,115 @@ def transcript_product(
                    evidence={**product.evidence, "variants": edits, "skip_exons": skip})
 
 
+def germline_transcript_products(
+    transcript: Transcript, germline: GermlineContext, *, skip_exons: Iterable[int] = (),
+) -> tuple[RealizedTranscriptProduct, ...]:
+    """Apply exonic alleles to all compatible copies of an annotated path.
+
+    Parameters
+    ----------
+    transcript : Transcript
+        Transcript on the same reference as the germline calls.
+    germline : GermlineContext
+        One genotyped VCF with a unique or explicitly selected sample.
+        Independent phase sets vary separately. Missing calls in a sparse
+        dataset remain unknown, even when a reference sequence is modeled.
+    skip_exons : iterable of int
+        Optional one-based exon numbers omitted from each predicted copy.
+
+    Returns
+    -------
+    tuple of RealizedTranscriptProduct
+        One product per distinct assignment of inherited edits to a copy.
+        A single heterozygous block yields two copies. Additional blocks
+        generate alternatives, with phase uncertainty recorded in evidence.
+        An unedited path yields one product. Splicing is held fixed.
+
+    Raises
+    ------
+    ValueError
+        Unavailable genotypes, unsupported ploidy, incompatible references,
+        ambiguous records, edits crossing exon boundaries or an exceeded
+        phase hypothesis limit. No subset is selected on failure.
+    """
+    sample = germline.sample
+    vc = germline.variants
+    if germline.completeness == Completeness.EMPTY or not sample or not vc:
+        raise ValueError("A nonempty germline VCF with one selected sample is required")
+    if germline.reference_name != transcript.genome.reference_name:
+        raise ValueError("Germline and transcript must use the same reference")
+    if len(vc.source_to_metadata_dict) != 1:
+        raise ValueError("Supply one germline VCF per comparison")
+    source, records = next(iter(vc.source_to_metadata_dict.items()))
+    if germline.metadata.get("sample") and sample not in (records[vc[0]].get("sample_info") or {}):
+        raise ValueError(f"Missing sample {sample!r} in the germline VCF")
+    exons = transcript.exons
+    calls = germline.variants_in_window(transcript.contig, transcript.start - 1, transcript.end)
+    fixed = []
+    blocks: dict[tuple, tuple[list, list]] = {}
+    observed = {}
+    ploidies = set()
+    for v in calls:
+        end = v.end if v.ref else v.start + 1
+        if not any(e.start <= end and v.start <= e.end for e in exons):
+            continue
+        call = vc.genotype_calls(v, sample).get(source)
+        if call is None:
+            raise ValueError(f"Missing genotype for {v}")
+        gt, alt = call
+        slots, missing = copy_slots(gt, alt)
+        if missing or gt.ploidy not in (1, 2):
+            raise ValueError(f"Expected a fully called haploid or diploid genotype for {v}")
+        ploidies.add(gt.ploidy)
+        if len(ploidies) > 1:
+            raise ValueError("Inconsistent ploidy across the transcript")
+        # Keep split alternate alleles from one unphased row on opposite copies.
+        meta = records[v]
+        alleles = tuple(meta["vcf_alt_alleles"])
+        if any(a is not None and not 0 <= a <= len(alleles) for a in gt.alleles):
+            raise ValueError(f"Genotype refers to an absent allele for {v}")
+        block = (("PS", gt.phase_set) if gt.phased else
+                 ("GT", v.original_start, v.original_ref, alleles))
+        identity = (block, slots if gt.phased else len(slots), gt.ploidy)
+        if v in observed:
+            if observed[v] != identity:
+                raise GenotypeConflictError(f"Incompatible repeated calls for {v}")
+            continue
+        observed[v] = identity
+        if not slots:
+            continue
+        if isinstance(v, StructuralVariant) or not any(e.start <= v.start and end <= e.end for e in exons):
+            raise ValueError(f"Expected a literal allele internal to one exon, got {v}")
+        if len(slots) == gt.ploidy:
+            fixed.append(v)
+        else:
+            blocks.setdefault(block, ([], []))[slots[0]].append(v)
+    linked = tuple((tuple(a), tuple(b)) for a, b in blocks.values())
+    edits = tuple(fixed) + tuple(v for pair in linked for side in pair for v in side)
+    partition = PhasePartition(germline=edits, cis=tuple(fixed), linked=linked)
+    hypotheses = partition.hypotheses(germline.max_phase_hypotheses)
+    # Both copies have to be possible, even when only one is being compared.
+    copies = [h.cis for h in hypotheses if not has_cis_conflict(h.cis)
+              and not has_cis_conflict((*fixed, *h.trans))]
+    if not copies:
+        raise GenotypeConflictError("No compatible assignment of overlapping germline alleles")
+    skip = tuple(skip_exons)
+    products = []
+    assignments = {}
+    for copy in copies:
+        # Complementary choices of heterozygous alleles are the two
+        # chromosomes in one assignment. Neither has a parental label.
+        other = frozenset(edits).difference(copy).union(fixed)
+        pair = frozenset((frozenset(copy), other))
+        assignment = assignments.setdefault(pair, len(assignments))
+        p = transcript_product(transcript, skip_exons=skip, variants=copy)
+        products.append(replace(p, evidence={
+            **p.evidence, "sample": sample, "source": source, "phase_uncertain": len(copies) > 2,
+            "phase_assignment": assignment, "phase_assignment_count": max(1, len(copies) // 2),
+            "germline_completeness": germline.completeness.value}))
+    return tuple(products)
+
+
 @dataclass(frozen=True, slots=True)
 class PeptideWindow:
     """One changed or uncertain peptide window in protein coordinates.
@@ -77,6 +193,15 @@ class PeptideWindow:
     indexes all supplied normal proteins containing this exact sequence,
     irrespective of its position or origin. An absent match supports novelty
     only for a sufficiently specified normal panel.
+
+    ``cdna_interval`` is the zero-based half-open span of the predicted
+    codons. Both kinds of junction are strictly internal to that span.
+    ``possible_encodings`` pairs a normal panel index with a zero-based cDNA
+    start in an incomplete coding model. These are matches in the three
+    forward frames of the available sequence, without a translation claim.
+    ``ambiguity_reasons`` explains an unresolved peptide comparison.
+    Residue intervals are zero-based and half-open **within the peptide**.
+    They can all be empty when only the junction is new.
     """
 
     start: int
@@ -84,6 +209,13 @@ class PeptideWindow:
     junctions: tuple[int, ...]
     status: Literal["novel", "shared", "ambiguous"]
     normal_matches: tuple[int, ...]
+    cdna_interval: tuple[int, int] | None = None
+    ambiguous_junctions: tuple[int, ...] = ()
+    possible_encodings: tuple[tuple[int, int], ...] = ()
+    ambiguity_reasons: tuple[str, ...] = ()
+    novel_residues: Intervals = ()
+    ambiguous_residues: Intervals = ()
+    shifted_residues: Intervals = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -121,12 +253,14 @@ class ProductComparison:
     """Predictions and the normal panel in input order.
 
     ``incomplete_normal_proteins`` lists indices of partial or unknown coding
-    products that prevent a definitive negative peptide lookup.
+    products that prevent a definitive negative peptide lookup. Among them,
+    ``unresolved_normal_cdna`` identifies missing or ambiguous sequence.
     """
 
     normals: tuple[RealizedTranscriptProduct, ...] = field(repr=False)
     paths: tuple[ProductDifference, ...]
     incomplete_normal_proteins: tuple[int, ...]
+    unresolved_normal_cdna: tuple[int, ...] = ()
 
     def groups(self, molecule: Literal["cdna", "protein"]) -> tuple[tuple[int, ...], ...]:
         """Group path indices by whole sequence, leaving uncertain products separate."""
@@ -216,9 +350,11 @@ class NormalPanel:
         self.frames: set[tuple] = set()
         self.coding: set[tuple] = set()
         self.uncertain_bases: set[tuple] = set()
-        self.missing_origins = False
         self.incomplete: list[int] = []
         self.peptides_by_length: dict[int, dict[str, tuple[int, ...]]] = {}
+        self.sparse = any(p.evidence.get("germline_completeness", "complete") != "complete"
+                          for p in products)
+        self.missing_origins = self.sparse
         self.missing_frame = False
         for i, (p, origins) in enumerate(zip(products, self.maps)):
             if partial_cdna(p) or p.cdna_sequence is None or None in origins:
@@ -248,6 +384,53 @@ class NormalPanel:
                 self.coding.update(triple)
                 self.frames.update((key, k) for k, key in enumerate(triple))
         self.missing_protein = bool(self.incomplete) or not self.residues
+        self.unresolved_cdna = tuple(
+            i for i in self.incomplete if partial_cdna(products[i]) or not products[i].cdna_sequence
+            or not set(products[i].cdna_sequence or "") <= set("ACGT"))
+
+    def phase_independent_match(self, matches: tuple[int, ...]) -> bool:
+        """Is a match present on at least one copy in every phase assignment?"""
+        support: dict[tuple, set[int]] = {}
+        for i in matches:
+            p = self.products[i]
+            e = p.evidence
+            if not e.get("phase_uncertain"):
+                return True
+            if p.transcript is None or not all(k in e for k in (
+                    "source", "sample", "skip_exons", "phase_assignment", "phase_assignment_count")):
+                continue
+            key = (e["source"], e["sample"], p.transcript.id, e["skip_exons"])
+            assignments = support.setdefault(key, set())
+            assignments.add(e["phase_assignment"])
+            if len(assignments) == e["phase_assignment_count"]:
+                return True
+        return False
+
+    @cached_property
+    def incomplete_frames(self) -> tuple[tuple[int, int, str], ...]:
+        """Scan available cDNA in transcript order, leaving stop codons in place."""
+        frames = []
+        for i in self.incomplete:
+            p = self.products[i]
+            seq = p.cdna_sequence
+            if not seq:
+                continue
+            table = codon_table_for_transcript(p.transcript)
+            for offset in range(3):
+                end = len(seq) - (len(seq) - offset) % 3
+                if end > offset:
+                    frames.append((i, offset, translate_sequence(seq[offset:end], table, to_stop=False)))
+        return tuple(frames)
+
+    def possible_encodings(self, peptide: str) -> tuple[tuple[int, int], ...]:
+        """Locate exact, possibly overlapping codon strings in incomplete models."""
+        hits = []
+        for index, frame, sequence in self.incomplete_frames:
+            pos = sequence.find(peptide)
+            while pos >= 0:
+                hits.append((index, frame + pos * 3))
+                pos = sequence.find(peptide, pos + 1)
+        return tuple(sorted(hits))
 
     def compare(self, source: Source, lengths: tuple[int, ...]) -> ProductDifference:
         """Compare one candidate without joining evidence from separate chromosome copies."""
@@ -304,7 +487,8 @@ class NormalPanel:
                        for k, key in enumerate(triple)):
                     shifted.append(j)
         windows = () if start is None else tuple(self.peptide_windows(
-            p.protein_sequence or "", start, lengths, joins, uncertain_joins, residues, unknown))
+            p.protein_sequence or "", start, lengths, joins, uncertain_joins,
+            set(residues), set(unknown), set(shifted)))
         return ProductDifference(source, intervals(novel), intervals(ambiguous), tuple(joins),
                                  tuple(uncertain_joins), missing, intervals(residues),
                                  intervals(unknown), intervals(shifted), windows)
@@ -321,7 +505,7 @@ class NormalPanel:
             self.peptides_by_length[length] = {k: tuple(v) for k, v in matches.items()}
         return self.peptides_by_length[length]
 
-    def peptide_windows(self, protein, start, lengths, joins, uncertain_joins, residues, unknown):
+    def peptide_windows(self, protein, start, lengths, joins, uncertain_joins, residues, unknown, shifted):
         """Test whole peptides, including combinations of individually familiar residues."""
         for length in lengths:
             if length > len(protein):
@@ -340,17 +524,32 @@ class NormalPanel:
                 lo = start + 3 * i
                 hi = lo + 3 * length
                 across = tuple(c for c in joins if lo < c < hi)
+                uncertain = tuple(c for c in uncertain_joins if lo < c < hi)
                 matches = normal_peptides.get(peptide, ())
+                reasons = []
+                possible = ()
                 if not set(peptide) <= AMINO_ACIDS:
-                    status = "ambiguous"
                     matches = ()
-                elif matches:
-                    status = "shared"
-                elif self.missing_protein:
-                    status = "ambiguous"
+                    reasons.append("unknown_residue")
                 else:
-                    status = "novel"
-                yield PeptideWindow(i, peptide, across, status, matches)
+                    if self.sparse:
+                        reasons.append("incomplete_germline")
+                    if matches:
+                        if not self.phase_independent_match(matches):
+                            reasons.append("uncertain_phase")
+                    elif self.missing_protein:
+                        possible = self.possible_encodings(peptide)
+                        reasons.append("incomplete_normal_protein" if self.incomplete
+                                       else "no_normal_translation")
+                status = "ambiguous" if reasons else "shared" if matches else "novel"
+                positions = range(i, i + length)
+                yield PeptideWindow(
+                    i, peptide, across, status, matches, cdna_interval=(lo, hi),
+                    ambiguous_junctions=uncertain, possible_encodings=possible,
+                    ambiguity_reasons=tuple(reasons),
+                    novel_residues=intervals(j - i for j in positions if j in residues),
+                    ambiguous_residues=intervals(j - i for j in positions if j in unknown),
+                    shifted_residues=intervals(j - i for j in positions if j in shifted))
 
 
 def compare_transcript_products(
@@ -405,4 +604,5 @@ def compare_transcript_products(
         reference = identity
     index = NormalPanel(panel)
     lengths = tuple(dict.fromkeys(lengths))
-    return ProductComparison(panel, tuple(index.compare(s, lengths) for s in sources), tuple(index.incomplete))
+    return ProductComparison(panel, tuple(index.compare(s, lengths) for s in sources),
+                             tuple(index.incomplete), index.unresolved_cdna)

@@ -152,6 +152,7 @@ if _TYPE_CHECKING:
         ProductComparison as ProductComparison,
         ProductDifference as ProductDifference,
         transcript_product as transcript_product,
+        germline_transcript_products as germline_transcript_products,
         compare_transcript_products as compare_transcript_products,
     )
     from .sequence_equivalence import (
@@ -273,6 +274,7 @@ _LAZY_EXPORTS: dict[str, tuple[str, str]] = {
     "ProductComparison": (".product_comparison", "ProductComparison"),
     "ProductDifference": (".product_comparison", "ProductDifference"),
     "transcript_product": (".product_comparison", "transcript_product"),
+    "germline_transcript_products": (".product_comparison", "germline_transcript_products"),
     "compare_transcript_products": (".product_comparison", "compare_transcript_products"),
     "compare_variant_sequences": (".sequence_equivalence", "compare_variant_sequences"),
     "SV_TYPES": (".structural_variant", "SV_TYPES"),
@@ -413,6 +415,7 @@ __all__ = [
     "ProductComparison",
     "ProductDifference",
     "transcript_product",
+    "germline_transcript_products",
     "compare_transcript_products",
     "compare_variant_sequences",
 
