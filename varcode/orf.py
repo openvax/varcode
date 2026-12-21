@@ -18,7 +18,7 @@ from .nucleotides import complement, reverse_complement
 from .transcript_model import predict_transcript_model_effect
 
 if TYPE_CHECKING:
-    from orfdata import InitiationContext, ORFRecord, ReferenceContext, ReferenceORF
+    from orfdata import InitiationContext, InitiationEfficiency, ORFRecord, ReferenceContext, ReferenceORF
 
 
 def load_orf_catalog(*args, **kwargs):
@@ -337,8 +337,19 @@ class ORFProduct:
     evidence: Mapping = field(default_factory=dict)
     reference_evidence: Mapping = field(default_factory=dict)
 
+    @property
+    def initiation_efficiency(self) -> "InitiationEfficiency | None":
+        """Mammalian AUG reporter prediction for the realized transcript, if scorable.
+
+        A missing or lost start has no estimate. This sequence prior carries
+        no sample-specific evidence of translation.
+        """
+        if self.start_codon_present is False:
+            return None
+        return self.initiation_context.initiation_efficiency
+
     def to_dict(self):
-        """Export the established product schema without changing native fields."""
+        """Export the product with the sequence prediction separate from evidence."""
         context = self.initiation_context
         if context.unavailable_reason:
             initiation = dict(status="unavailable", reason=context.unavailable_reason)
@@ -352,6 +363,7 @@ class ORFProduct:
             cdna_sequence=self.cdna_sequence, protein_sequence=self.protein_sequence,
             start_codon_present=self.start_codon_present, termination=self.termination,
             stop_cdna_offset=self.stop_cdna_offset, initiation_context=initiation,
+            initiation_efficiency=plain_json_value(self.initiation_efficiency),
             junction_signature=plain_json_value(self.junction_signature),
             evidence=plain_json_value(self.evidence), reference_evidence=plain_json_value(self.reference_evidence))
 
@@ -369,9 +381,23 @@ class ORFOutcome:
     source: Optional[str] = None
     unresolved_reason: Optional[str] = None
 
+    @property
+    def initiation_efficiency_delta(self) -> int | None:
+        """Mutant minus paired baseline in relative mammalian reporter units.
+
+        The baseline can include phased germline alleles. Return None when
+        either product or prediction is unavailable, including start loss.
+        """
+        before = self.baseline.initiation_efficiency
+        after = self.mutant.initiation_efficiency if self.mutant is not None else None
+        if before is None or after is None:
+            return None
+        return after.efficiency - before.efficiency
+
     def to_dict(self):
         """Export this ORF outcome as a JSON-compatible dictionary."""
         result = dict(effect=_effect(self.effect), baseline=self.baseline.to_dict(),
+                      initiation_efficiency_delta=self.initiation_efficiency_delta,
                       mutant=self.mutant.to_dict() if self.mutant is not None else None)
         if self.hypothesis is not None:
             result.update(hypothesis=plain_json_value(self.hypothesis),

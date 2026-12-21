@@ -1,5 +1,9 @@
 # Change Log
 
+## v15.8.0
+
+- ORF products expose ORFdata's mammalian AUG initiation prediction. Each paired outcome reports the mutant minus baseline change in relative reporter units when both contexts are scorable. Unavailable predictions remain unknown. Existing effect classes and translation evidence are unchanged.
+
 ## v15.7.1
 
 - Use the same exon boundaries, splice windows and transcript offsets for local phasing and matched-normal DNA prediction.

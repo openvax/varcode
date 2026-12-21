@@ -46,6 +46,10 @@ def test_tpst1_plus_four_retains_context_and_coding_consequences(native, catalog
     assert context_snv["sequence_changes"] == ["kozak_preference_gained"]
     assert "body" in context_snv["roles"]
     outcome, = data["outcomes"]
+    assert outcome["baseline"]["initiation_efficiency"] == dict(
+        model="noderer2014", efficiency=77, lower_bound=71, upper_bound=84)
+    assert outcome["mutant"]["initiation_efficiency"]["efficiency"] == 117
+    assert outcome["initiation_efficiency_delta"] == 40
     assert outcome["baseline"]["initiation_context"]["downstream"].startswith("C")
     assert outcome["mutant"]["initiation_context"]["downstream"].startswith("G")
     assert outcome["mutant"]["reference_evidence"]["reference_ms_support_on_retained_sequence"]
@@ -62,6 +66,18 @@ def test_kozak_snv_does_not_claim_coding_or_measured_translation(native):
     outcome = result.outcomes[0]
     assert outcome.baseline.protein_sequence == outcome.mutant.protein_sequence
     assert outcome.baseline.initiation_context.upstream != outcome.mutant.initiation_context.upstream
+    assert outcome.baseline.initiation_efficiency.efficiency == 77
+    assert outcome.mutant.initiation_efficiency.efficiency == 58
+    assert outcome.initiation_efficiency_delta == -19
+    assert replace(outcome, mutant=None).initiation_efficiency_delta is None
+
+
+def test_start_loss_has_no_numeric_initiation_delta(native):
+    outcome, = annotation(native, 66205483, "A", "C").outcomes
+    assert outcome.baseline.initiation_efficiency.efficiency == 77
+    assert outcome.mutant.initiation_efficiency is None
+    assert outcome.initiation_efficiency_delta is None
+    assert outcome.to_dict()["initiation_efficiency_delta"] is None
 
 
 def test_ref_mismatch_and_assembly_fail(native):

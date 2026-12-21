@@ -246,6 +246,18 @@ Use `annotation.to_dict()` only when exporting JSON. A private coding view
 adapts this ORF to the existing transcript-model engine. It does not relabel
 a noncoding PyEnsembl transcript.
 
+For each outcome, `outcome.baseline.initiation_efficiency` and
+`outcome.mutant.initiation_efficiency` (when a mutant exists) use the
+spliced sequence of that product. The [Noderer 2014 model](https://doi.org/10.15252/msb.20145136)
+in ORFdata reports relative mammalian reporter units and 95% bounds.
+`outcome.initiation_efficiency_delta` subtracts the paired baseline estimate
+from the mutant estimate, including any phased background in that pair.
+For example, the TPST1 change at GRCh38 chr7 position 66205480 from A to C
+changes the prediction from 77 to 58 (−19) while retaining the protein sequence.
+An absent product, lost or non-AUG start, or incomplete or ambiguous
+11-base window leaves the delta unknown (`None`). These local predictions
+do not measure protein expression or change effect classification.
+
 Binding checks the entire spliced path, protein, stop, assembly and available
 species identity. Literal genomic REF mismatches raise, including VCF padding.
 Configured genome DNA is used automatically for intronic edits and splice/SV
