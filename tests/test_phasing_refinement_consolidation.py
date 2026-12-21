@@ -372,7 +372,7 @@ def test_member_aware_variant_lookup_after_collapse_cis(cftr):
     assert for_mnv2.annotator_version == collapsed.annotator_version
     assert for_mnv2.annotated_at == collapsed.annotated_at
 
-    # Distinct equivalent Variant instance matches via normalized _variant_key
+    # Distinct equivalent Variant instance matches via normalized allele_key
     mnv_2_copy = Variant("7", 117_530_915, "T", "A", genome=ensembl_grch38)
     assert mnv_2_copy is not mnv_2
     assert list(collapsed.effects_for_variant(mnv_2_copy)) == [mnv_joint]
@@ -571,3 +571,48 @@ def test_redundant_mnv_conflicts_still_fail_closed_and_preserve_germline_composi
     top = g_effects.top_priority_effect()
     assert isinstance(top, Unresolved)
     assert top.mechanism == "germline_composition"
+
+
+def test_variant_lookup_and_cis_collapse_keep_other_assemblies_and_insertions(cftr):
+    from varcode import parse_symbolic_alt
+
+    a, b = [parse_symbolic_alt("7", 117530914, "G", "<INS>", {"INSSEQ": bases}, genome=81)
+            for bases in ("ATT", "GTC")]
+    effects = VariantCollection([a, b]).effects()
+    for collection in (effects, EffectCollection.from_json(effects.to_json())):
+        for members in (True, False):
+            options = dict(include_haplotype_members=members)
+            assert len(collection.groupby_variant(**options)) == 2
+            assert {v: e.short_description for v, e in collection.top_priority_effect_per_variant(**options).items()} == {
+                a: "p.V97DL", b: "p.V97GL"}
+            for v in (a, b):
+                matches = collection.effects_for_variant(v, **options)
+                assert len(matches) == 3 and all(e.variant == v for e in matches)
+
+    # A phased call absorbed the literal spelling of a, never b.
+    literal = Variant("7", a.start, "", "ATT", genome=81)
+    other = Variant("7", a.start + 1, "T", "A", genome=81)
+    joint = other.effect_on_transcript(cftr)
+    joint.variants = (other, literal)
+    grouped = EffectCollection([joint, a.effect_on_transcript(cftr), b.effect_on_transcript(cftr)])
+    assert {e.variant for e in grouped.collapse_cis_haplotypes()} == {other, b}
+
+
+def test_distinct_reference_intervals_and_breakpoint_precision_do_not_collide():
+    from varcode import StructuralVariant
+
+    calls = [Variant("7", 1000, "A", "C", genome=g) for g in (75, 95)]
+    calls.extend(StructuralVariant("7", 1000, "DEL", end=1008, genome=95, **kw) for kw in (
+        {}, dict(affected_start=1001), dict(ci_start=(-1, 2)), dict(ci_end=(-3, 2)),
+        dict(info={"imprecise": True})))
+    calls.extend(StructuralVariant("7", 1000, "INS", genome=95, **kw) for kw in (
+        {}, dict(alt_assembly="ATT"), dict(alt_assembly="ATT", ci_start=(-2, 1)),
+        dict(alt_assembly="ATT", info={"imprecise": True})))
+    calls.extend(StructuralVariant("7", 1000, "BND", genome=95, mate_contig="1",
+                                   mate_start=23, mate_orientation=m) for m in ("[[", "]]"))
+    effects = EffectCollection([Intergenic(v) for v in calls])
+    for members in (True, False):
+        assert len(effects.groupby_variant(include_haplotype_members=members)) == len(calls)
+        for v in calls:
+            match, = effects.effects_for_variant(v, include_haplotype_members=members)
+            assert match.variant is v

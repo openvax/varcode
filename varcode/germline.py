@@ -65,6 +65,8 @@ from typing import (
     Tuple,
 )
 
+from .contigs import allele_contig
+
 if TYPE_CHECKING:
     from .variant import Variant
     from .variant_collection import VariantCollection
@@ -78,18 +80,6 @@ DEFAULT_GERMLINE_WINDOW_BP = 10_000
 
 
 _ACCESSION_CONTIG_RE = re.compile(r"^[A-Za-z]{2}_?[0-9]+")
-
-
-def _contig_key(
-        contig: str | int,
-        reference_name: Optional[str] = None,
-        chrm_is_rcrs: bool = False) -> str:
-    """Canonical contig key via ``annotation_contig_name`` (preserves GRCh37 non-rCRS chrM)."""
-    if (isinstance(contig, str) and contig == "0") or (type(contig) is int and contig == 0):
-        return "0"
-    from .contigs import annotation_contig_name
-    return annotation_contig_name(
-        contig, reference_name=reference_name, convert_ucsc=True, chrm_is_rcrs=chrm_is_rcrs)
 
 
 def _contig_naming_style(contig: str) -> str:
@@ -468,8 +458,10 @@ class GermlineContext:
                 raise GenomeBuildMismatchError(v.reference_name, self.reference_name)
             if policy == "keep":
                 continue
-            contig = _contig_key(v.contig, v.reference_name, v.chrm_is_rcrs)
-            for g in self.variants_in_window(contig, v.start, v.start):
+            contig = allele_contig(v.contig, v.reference_name, v.chrm_is_rcrs)
+            # A symbolic deletion's POS precedes its first deleted base.
+            position = getattr(v, "affected_start", v.start)
+            for g in self.variants_in_window(contig, position, position):
                 if detect_germline_overlap(v, (g,)):
                     shared.add(g)
         if not shared:
@@ -552,7 +544,7 @@ class GermlineContext:
                 for v in somatic:
                     c = getattr(v, "contig", None)
                     if c is not None:
-                        somatic_contigs.add(_contig_key(
+                        somatic_contigs.add(allele_contig(
                             c, reference_name=ref_for_somatic,
                             chrm_is_rcrs=bool(getattr(v, "chrm_is_rcrs", False))))
             except TypeError:
@@ -583,7 +575,7 @@ class GermlineContext:
         index = self._index()
         entry = index.get(contig)
         if entry is None:
-            entry = index.get(_contig_key(contig, reference_name=self.reference_name))
+            entry = index.get(allele_contig(contig, reference_name=self.reference_name))
         if entry is None:
             return ()
         starts, ends, prefix_max_ends, variants = entry
@@ -601,16 +593,9 @@ class GermlineContext:
         if cached is not None:
             return cached
         by_contig: dict[str, list] = {}
-        key_cache: dict[tuple[Any, bool], str] = {}
-        ref_name = self.reference_name
         for v in self.variants:
-            cache_key = (v.contig, bool(getattr(v, "chrm_is_rcrs", False)))
-            contig_key = key_cache.get(cache_key)
-            if contig_key is None:
-                contig_key = _contig_key(
-                    cache_key[0], reference_name=ref_name, chrm_is_rcrs=cache_key[1])
-                key_cache[cache_key] = contig_key
-            by_contig.setdefault(contig_key, []).append(v)
+            contig = allele_contig(v.contig, self.reference_name, bool(getattr(v, "chrm_is_rcrs", False)))
+            by_contig.setdefault(contig, []).append(v)
         sorted_index: dict[str, Tuple[List[int], List[int], List[int], List]] = {}
         for contig, vs in by_contig.items():
             ordered = sorted(vs, key=lambda x: x.start)
@@ -743,39 +728,12 @@ def default_germline_window(somatic_variant, transcript) -> Tuple[str, int, int]
 def detect_germline_overlap(somatic_variant, germline_in_window) -> bool:
     """Whether the same allele occurs in the supplied germline variants.
 
-    Match reference assembly, contig, normalized position, REF, and ALT. This
-    says nothing about genotype, allele balance, copy number, or LOH.
+    Match by :func:`varcode.allele_key`, including across literal and structural
+    records. This says nothing about genotype, allele balance, copy number or LOH.
     """
-    som_ref = getattr(somatic_variant, "reference_name", None)
-    som_contig = somatic_variant.contig
-    som_chrm_is_rcrs = bool(getattr(somatic_variant, "chrm_is_rcrs", False))
-    som_contig_key = None
-    for g in germline_in_window:
-        if getattr(g, "is_structural", False) or getattr(somatic_variant, "is_structural", False):
-            from .sv_allele_parser import same_breakend
-            if g == somatic_variant or (
-                    getattr(g, "sv_type", None) == getattr(somatic_variant, "sv_type", None) == "BND"
-                    and same_breakend(g, somatic_variant)):
-                return True
-            continue
-        g_ref = getattr(g, "reference_name", None)
-        if g_ref != som_ref:
-            continue
-        if g.contig != som_contig:
-            if som_contig_key is None:
-                som_contig_key = _contig_key(
-                    som_contig, reference_name=som_ref, chrm_is_rcrs=som_chrm_is_rcrs)
-            g_contig_key = _contig_key(
-                g.contig, reference_name=g_ref,
-                chrm_is_rcrs=bool(getattr(g, "chrm_is_rcrs", False)))
-            if g_contig_key != som_contig_key:
-                continue
-        if (g.trimmed_base1_start == somatic_variant.trimmed_base1_start
-                and g.trimmed_ref == somatic_variant.trimmed_ref
-                and g.trimmed_alt == somatic_variant.trimmed_alt):
-            return True
-    return False
-
+    from .sequence_equivalence import allele_key
+    target = allele_key(somatic_variant)
+    return any(allele_key(g) == target for g in germline_in_window)
 
 
 def check_max_hypotheses(value, name="max_hypotheses"):

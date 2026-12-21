@@ -94,32 +94,12 @@ def breakend_mate(alt):
             m.group("open") + m.group("close"))
 
 
-def same_breakend(a: StructuralVariant, b: StructuralVariant) -> bool:
-    """Compare directed VCF junctions using resolved contigs and literal local bases.
-
-    Record equality separately retains the submitted ALT, including the
-    original spelling of the mate contig. Unknown symbolic mates cannot
-    establish an additional match here.
-    """
-    if a.sv_type != "BND" or b.sv_type != "BND" or a.genome != b.genome:
-        return False
-    # Compare the entire local spelling, including any replaced anchor.
-    # A nonmatching REF anchor precludes inferring a pure insertion, but
-    # does not prevent matching two identical replacement strings.
-    left, right = _BREAKEND_RE.fullmatch(a.alt), _BREAKEND_RE.fullmatch(b.alt)
-    if left is None or right is None or not a.junctions or not b.junctions:
-        return False
-    return (
-        a.junctions == b.junctions
-        and left.group("prefix", "suffix") == right.group("prefix", "suffix")
-        and a.ref == b.ref
-        and a.end == b.end
-        and a.affected_start == b.affected_start
-        and a.affected_end == b.affected_end
-        and a.alt_assembly == b.alt_assembly
-        and a.ci_start == b.ci_start
-        and a.ci_end == b.ci_end
-    )
+def breakend_local_allele(alt: str) -> str | tuple[str, str]:
+    """Keep the replacement and its side when mate fields are stored separately."""
+    match = _BREAKEND_RE.fullmatch(alt)
+    if match is None or breakend_sides(alt) is None:
+        return alt
+    return match.group("prefix"), match.group("suffix")
 
 
 def breakend_local_side(alt):
@@ -378,6 +358,15 @@ def _int_info(info: Optional[Mapping[str, Any]], key: str) -> Optional[int]:
     return None if value is None or value == '.' else _integer_value(value, key)
 
 
+def insertion_evidence(
+        info: Mapping[str, Any] | None,
+) -> tuple[int | None, str | None, str | None]:
+    """Read one ALT's reported insertion length and both sequence claims."""
+    length = _int_info(info, "SVLEN")
+    return (abs(length) if length is not None else None,
+            _string_info(info, "INSSEQ"), _string_info(info, "SVINSSEQ"))
+
+
 def _end_info(info: Optional[Mapping[str, Any]]) -> Optional[int]:
     return _int_info(info, 'END')
 
@@ -403,7 +392,7 @@ def _confidence_interval(info: Optional[Mapping[str, Any]], key: str) -> Optiona
 def structural_info_for_alt(
         info: Optional[Mapping[str, Any]], index: int, count: int,
 ) -> Optional[Mapping[str, Any]]:
-    """Select per-ALT SV lengths and confidence offsets without changing metadata.
+    """Select per-ALT insertions, lengths and confidence offsets without changing metadata.
 
     Parameters
     ----------
@@ -417,8 +406,8 @@ def structural_info_for_alt(
     Returns
     -------
     mapping or None
-        INFO mapping scoped to ``index`` for per-allele SVLEN values and
-        paired CI offsets. The loader keeps the original mapping in metadata.
+        INFO mapping scoped to ``index`` for per-allele insertions, lengths and
+        paired confidence offsets. The loader keeps the original mapping in metadata.
     """
     if info is None or count == 1:
         return info
@@ -429,6 +418,10 @@ def structural_info_for_alt(
     else:
         # A lone length on a multiallelic row cannot identify an anchor.
         selected.pop("SVLEN", None)
+    for key in ("INSSEQ", "SVINSSEQ"):
+        values = selected.get(key)
+        if isinstance(values, (tuple, list)) and len(values) == count:
+            selected[key] = values[index]
     for key in ('CIPOS', 'CIEND'):
         values = selected.get(key)
         if isinstance(values, (tuple, list)) and len(values) == 2 * count:
@@ -641,10 +634,16 @@ def parse_symbolic_alt(
                                 for writer in allele_writers(info, vcf_sources))
                     and _int_info(info, "SVLEN") == len(alt) - 1):
                 alt_assembly = alt_assembly[1:]
-        elif top == "INS":
-            alt_assembly = (
-                _string_info(info, "INSSEQ")
-                or _string_info(info, "SVINSSEQ"))
+        if top == "INS":
+            length, primary, alternate = insertion_evidence(info)
+            alt_assembly = alt_assembly or primary or alternate
+            if length is not None and (not alt_assembly or length != len(alt_assembly)):
+                sv_info["SVLEN"] = length
+            # Keep the caller's preferred assembly, but retain disagreements
+            # so a downstream conversion cannot claim an exact allele.
+            for name, sequence in (("INSSEQ", primary), ("SVINSSEQ", alternate)):
+                if sequence and alt_assembly and sequence != alt_assembly and sequence.upper() != alt_assembly.upper():
+                    sv_info[name] = sequence
 
         if top == "CPX":
             if svtype_from_info:

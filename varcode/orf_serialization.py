@@ -38,6 +38,8 @@ class ReferenceGenomeSnapshot(DataclassSerializable):
 
     @classmethod
     def capture(cls, genome):
+        if isinstance(genome, cls):
+            return genome
         names = ("reference_name", "annotation_name", "annotation_version", "release",
                  "taxon_id", "assembly_accession", "strain", "strain_taxon_id", "sequence_sha256")
         metadata = {name: getattr(genome, name, None) for name in names}
@@ -56,6 +58,8 @@ class TranscriptFeatureSnapshot(DataclassSerializable):
     name: object = None
     contig: object = None
     strand: object = None
+    biotype: str | None = None
+    genome: ReferenceGenomeSnapshot | None = None
 
     @property
     def exon_id(self):
@@ -116,10 +120,13 @@ class ReferenceTranscriptSnapshot(Serializable):
             "id", "name", "transcript_id", "transcript_name", "version", "versioned_id",
             "contig", "strand", "start", "end", "biotype", "topology", "sequence",
             "is_protein_coding", "complete", "gene_id", "gene_name",
-            "protein_id", "protein_sequence",
+            "protein_id", "protein_sequence", "support_level", "ccds_id",
+            "is_mane_select", "is_mane_plus_clinical", "is_ensembl_canonical", "is_canonical",
             "contains_start_codon", "contains_stop_codon", "on_backward_strand",
             "on_forward_strand", "translation_table", "start_codon")
         data = {name: getattr(transcript, name, None) for name in names}
+        from .effects.effect_ordering import transcript_tags
+        data["tags"] = sorted(transcript_tags(transcript))
         # Incomplete fusion partners can lack either annotated codon. Their
         # PyEnsembl position accessors raise, so only read defined features.
         for boundary in ("start", "stop"):
@@ -134,17 +141,19 @@ class ReferenceTranscriptSnapshot(Serializable):
         data["transcript_id"] = transcript.id
         data["transcript_name"] = transcript.name
         data["topology"] = getattr(transcript, "topology", "linear")
+        genome = ReferenceGenomeSnapshot.capture(transcript.genome)
         gene = transcript.gene
         stored_gene = None if gene is None else TranscriptFeatureSnapshot(
             getattr(gene, "start", transcript.start), getattr(gene, "end", transcript.end),
-            gene.id, gene.name, transcript.contig, transcript.strand)
+            gene.id, gene.name, transcript.contig, transcript.strand,
+            biotype=getattr(gene, "biotype", None), genome=genome)
         if gene is not None:
             data["gene_id"], data["gene_name"] = gene.id, gene.name
         exons = tuple(TranscriptFeatureSnapshot(
             exon.start, exon.end, getattr(exon, "id", getattr(exon, "exon_id", None)),
             getattr(exon, "name", None), transcript.contig, transcript.strand)
             for exon in transcript.exons)
-        return cls(data, ReferenceGenomeSnapshot.capture(transcript.genome), exons, stored_gene)
+        return cls(data, genome, exons, stored_gene)
 
 
 def orf_graph_types():

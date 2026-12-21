@@ -46,6 +46,7 @@ def test_single_orf_reads_without_annotation_or_catalogue(native, monkeypatch):
     assert restored.orf_annotation.effect is restored
     assert restored.candidates[0].effect is restored
     assert restored.to_json() == payload
+    assert EffectCollection([restored]).top_priority_effect() is restored
 
 
 def test_source_collisions_and_germline_outcomes_survive():
@@ -167,3 +168,49 @@ def test_fusion_alternatives_and_partial_partners_round_trip_offline(native, mon
     assert_annotation(annotation, restored.orf_annotation)
     assert len({outcome.mutant.protein_sequence for outcome in restored.orf_annotation.outcomes
                 if outcome.mutant is not None}) >= 3
+
+
+def test_host_grouping_and_ranking_survive_mixed_archives(native, tmp_path):
+    from varcode.effects.effect_ordering import multi_gene_effect_sort_key
+
+    variant, reference, _ = native
+    host = reference.transcript
+    original = variant.effects(extra_orfs=[reference])
+    ranking = [multi_gene_effect_sort_key(e) for e in original]
+    path = tmp_path / "tpst1.csv"
+    original.to_csv(path)
+    for effects in (original, EffectCollection.from_json(original.to_json()), EffectCollection.from_csv(path)):
+        assert [multi_gene_effect_sort_key(e) for e in effects] == ranking
+        assert len(effects) == 5
+        assert len(effects.groupby_gene()) == 1
+        assert len(effects.groupby_gene()[host.gene]) == 5
+        assert len(effects.groupby_transcript()) == 4
+        assert len(effects.groupby_transcript()[host]) == 2
+        for members in (True, False):
+            groups = effects.groupby_variant(include_haplotype_members=members)
+            assert len(groups) == 1 and len(groups[variant]) == 5
+            assert len(effects.effects_for_variant(variant, include_haplotype_members=members)) == 5
+        extra = effects.orf_annotations[0].effect
+        assert extra.short_description == "p.P2A"
+        assert effects.top_priority_effect() is extra
+        assert effects.top_priority_effect_per_variant()[variant] is extra
+        assert effects.top_priority_effect_per_gene_id()[host.gene_id] is extra
+        assert effects.top_priority_effect_per_transcript_id()[host.id] is extra
+
+
+def test_older_gene_snapshot_ranks_with_missing_biotype(native):
+    variant, reference, _ = native
+    original = variant.effects(extra_orfs=[reference]).orf_annotations[0].effect
+
+    def old_fields(fields):
+        if fields.get("__class__", {}).get("__name__") == "TranscriptFeatureSnapshot":
+            fields.pop("biotype")
+            fields.pop("genome")
+        return fields
+
+    legacy = json.loads(original.to_json(), object_hook=old_fields)
+    restored = type(original).from_json(json.dumps(legacy))
+    assert restored.gene.biotype is None
+    assert EffectCollection([restored]).top_priority_effect().short_description == "p.P2A"
+    mixed = EffectCollection([restored, *variant.effects()])
+    assert len(mixed.groupby_gene()[reference.transcript.gene]) == len(mixed)

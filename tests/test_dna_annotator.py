@@ -270,6 +270,20 @@ def test_open_mutant_transcript_template_for_big_intronic_insertion():
     assert len(template) == expected_len
 
 
+def test_same_intronic_template_on_reverse_strand_for_literal_and_assembled_insertions():
+    tp53 = GENOME.transcript_by_id("ENST00000269305")
+    anchor = tp53.exons[4].start - 40
+    bases = "AGT" * 20
+    literal = Variant("17", anchor, "", bases, genome=GENOME)
+    assembled = parse_symbolic_alt("17", anchor, "N", "<INS>", {"SVINSSEQ": bases}, genome=GENOME)
+    for call in (literal, assembled):
+        model = call.effect_on_transcript(tp53).mutant_transcript
+        before, _, after = model.evidence["template_segments"]
+        assert before[2] == anchor + 1 and after[3] == anchor
+        assert model.template_sequence(lambda c, a, b: "G" * (b - a + 1)) == (
+            "C" * (before[3] - anchor) + "ACT" * 20 + "C" * (anchor - after[2] + 1))
+
+
 def test_open_mutant_transcript_template_for_gene_to_intergenic_both_strands():
     """Gene->intergenic translocations attach open MutantTranscript templates on + and - strands."""
     # + strand: MET intron 14 -> intergenic chr6:44218908 moving '+'

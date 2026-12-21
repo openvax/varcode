@@ -75,3 +75,21 @@ def test_vcf_loader_does_not_hide_malformed_interval(tmp_path):
 def test_invalid_info_container_is_reported_as_an_input_error():
     with pytest.raises(ValueError, match='SV INFO must be a mapping'):
         parse_symbolic_alt('1', 100, 'N', 'N[2:300[', True, genome='GRCh38')
+
+
+def test_symbolic_insertions_keep_per_allele_sequence_and_unresolved_length(tmp_path):
+    from varcode import allele_key, local_edit, VariantCollection
+    path = tmp_path / "insertions.vcf"
+    path.write_text(
+        '##fileformat=VCFv4.5\n'
+        '##INFO=<ID=SVLEN,Number=A,Type=Integer,Description="Length">\n'
+        '##INFO=<ID=INSSEQ,Number=A,Type=String,Description="Inserted bases">\n'
+        '#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n'
+        '1\t100\t.\tN\t<INS>\t.\tPASS\tSVLEN=500\n'
+        '1\t100\t.\tN\t<INS>\t.\tPASS\tSVLEN=800\n'
+        '1\t100\t.\tN\t<INS>,<INS:ME>\t.\tPASS\tSVLEN=3,3;INSSEQ=act,TCG\n')
+    calls = load_vcf(path, genome=81, parse_structural_variants=True, distinct=True,
+                     include_info=False, sort_key=None)
+    for variants in (calls, VariantCollection.from_json(calls.to_json())):
+        assert len({allele_key(v) for v in variants}) == 4
+        assert [local_edit(v).alt for v in variants] == [None, None, "ACT", "TCG"]

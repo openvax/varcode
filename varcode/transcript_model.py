@@ -154,11 +154,11 @@ def attach_candidate_set(ordered):
 
 def _unique_alleles(variants):
     """Keep the first occurrence of each normalized allele, in input order."""
-    unique = []
+    from .sequence_equivalence import allele_key
+    unique = {}
     for variant in variants:
-        if not detect_germline_overlap(variant, unique):
-            unique.append(variant)
-    return tuple(unique)
+        unique.setdefault(allele_key(variant), variant)
+    return tuple(unique.values())
 
 
 def refine_transcript_model_effect(effect, observed):

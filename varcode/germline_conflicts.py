@@ -14,58 +14,38 @@
 
 from __future__ import annotations
 
-from typing import Any, Sequence
+from typing import TYPE_CHECKING, Any, Sequence
 
-from .contigs import annotation_contig_name
 from .errors import HypothesisLimitError
 
-
-def point_edit_span(variant: Any) -> tuple[str, int, int] | None:
-    """Return ``(contig_key, start, end)`` for a point variant, or ``None`` for structural edits."""
-    if getattr(variant, "is_structural", False):
-        return None
-    start = getattr(variant, "trimmed_base1_start", None)
-    if start is None:
-        return None
-    ref = getattr(variant, "trimmed_ref", "")
-    end = variant.trimmed_base1_end if ref else start
-    contig = variant.contig
-    if (isinstance(contig, str) and contig == "0") or (type(contig) is int and contig == 0):
-        contig_key = "0"
-    else:
-        contig_key = annotation_contig_name(
-            contig,
-            reference_name=getattr(variant, "reference_name", None),
-            convert_ucsc=True,
-            chrm_is_rcrs=bool(getattr(variant, "chrm_is_rcrs", False)),
-        )
-    return contig_key, start, end
+if TYPE_CHECKING:
+    from .sequence_equivalence import LocalEdit
 
 
-def spans_overlap(
-    first_span: tuple[str, int, int] | None,
-    second_span: tuple[str, int, int] | None,
-) -> bool:
-    """Return whether two 1-based inclusive ``(contig, start, end)`` spans overlap."""
-    if first_span is None or second_span is None:
+def edit_conflict(first, a, second, b) -> bool:
+    """Different edits sharing a reference base or an insertion anchor conflict."""
+    if a is None or b is None or a.contig != b.contig or a.reference_name != b.reference_name:
         return False
-    return (
-        first_span[0] == second_span[0]
-        and first_span[1] <= second_span[2]
-        and second_span[1] <= first_span[2]
-    )
+    # As in GenomicLayout, an insertion requires its anchor to be retained.
+    a_start = a.start0 if a.start0 == a.end0 else a.start0 + 1
+    b_start = b.start0 if b.start0 == b.end0 else b.start0 + 1
+    if a_start > b.end0 or b_start > a.end0:
+        return False
+    from .sequence_equivalence import allele_key
+    return allele_key(first) != allele_key(second)
 
 
 def conflict_adjacency(variants: Sequence[Any]) -> list[set[int]]:
-    """Return conflict adjacency sets (by index) among distinct overlapping point variants."""
-    spans = [point_edit_span(v) for v in variants]
+    """Return adjacency sets for conflicting literal or structural local edits."""
+    from .sequence_equivalence import local_edit
+    spans = [local_edit(v) for v in variants]
     adj: list[set[int]] = [set() for _ in range(len(variants))]
     for i in range(len(variants)):
         span_i = spans[i]
         if span_i is None:
             continue
         for j in range(i + 1, len(variants)):
-            if variants[i] != variants[j] and spans_overlap(span_i, spans[j]):
+            if edit_conflict(variants[i], span_i, variants[j], spans[j]):
                 adj[i].add(j)
                 adj[j].add(i)
     return adj
@@ -124,25 +104,26 @@ def bipartite_conflict_edges(adj: Sequence[set[int]]) -> list[tuple[int, int]]:
 def _valid_block_sides(
     fixed_cis: tuple[Any, ...],
     blocks: Sequence[tuple[tuple[Any, ...], tuple[Any, ...]]],
-) -> list[tuple[tuple[int, tuple[Any, ...], list[tuple[str, int, int] | None]], ...]]:
-    fixed_spans = [point_edit_span(v) for v in fixed_cis]
+) -> list[tuple[tuple[int, tuple[Any, ...], list[LocalEdit | None]], ...]]:
+    from .sequence_equivalence import local_edit
+    fixed_spans = [local_edit(v) for v in fixed_cis]
     result = []
     for one, other in blocks:
         sides = []
         for bit, side in ((0, other), (1, one)):
-            side_spans = [point_edit_span(v) for v in side]
+            side_spans = [local_edit(v) for v in side]
             conflict = False
             for i in range(len(side)):
                 if side_spans[i] is None:
                     continue
                 for j in range(i + 1, len(side)):
-                    if side[i] != side[j] and spans_overlap(side_spans[i], side_spans[j]):
+                    if edit_conflict(side[i], side_spans[i], side[j], side_spans[j]):
                         conflict = True
                         break
                 if conflict:
                     break
                 for fixed_v, fixed_span in zip(fixed_cis, fixed_spans):
-                    if side[i] != fixed_v and spans_overlap(side_spans[i], fixed_span):
+                    if edit_conflict(side[i], side_spans[i], fixed_v, fixed_span):
                         conflict = True
                         break
                 if conflict:
@@ -164,14 +145,14 @@ def count_valid_phase_hypotheses(
     if any(not sides for sides in valid_sides):
         return 0
     block_items = [
-        [(v, point_edit_span(v)) for _, side, _ in sides for v in side]
+        [(v, span) for _, side, spans in sides for v, span in zip(side, spans)]
         for sides in valid_sides
     ]
     block_adj: list[set[int]] = [set() for _ in range(len(blocks))]
     for i in range(len(blocks)):
         for j in range(i + 1, len(blocks)):
             if any(
-                v1 != v2 and spans_overlap(s1, s2)
+                edit_conflict(v1, s1, v2, s2)
                 for v1, s1 in block_items[i]
                 for v2, s2 in block_items[j]
             ):
@@ -196,7 +177,7 @@ def count_valid_phase_hypotheses(
             total *= len(valid_sides[comp[0]])
             continue
         comp.sort()
-        chosen: list[tuple[Any, tuple[str, int, int] | None]] = []
+        chosen: list[tuple[Any, LocalEdit | None]] = []
 
         def count_component(pos: int) -> int:
             if pos == len(comp):
@@ -204,7 +185,7 @@ def count_valid_phase_hypotheses(
             sub = 0
             for _, side, side_spans in valid_sides[comp[pos]]:
                 if any(
-                    v1 != v2 and spans_overlap(s1, s2)
+                    edit_conflict(v1, s1, v2, s2)
                     for v1, s1 in zip(side, side_spans)
                     for v2, s2 in chosen
                 ):
@@ -231,7 +212,7 @@ def enumerate_valid_cis_sets(
         return ()
     valid_sides = _valid_block_sides(fixed_cis, blocks)
     results: list[tuple[Any, ...]] = []
-    chosen_items: list[tuple[Any, tuple[str, int, int] | None]] = []
+    chosen_items: list[tuple[Any, LocalEdit | None]] = []
 
     def backtrack(idx: int) -> None:
         if idx < 0:
@@ -241,7 +222,7 @@ def enumerate_valid_cis_sets(
             return
         for _, side, side_spans in valid_sides[idx]:
             if any(
-                v1 != v2 and spans_overlap(s1, s2)
+                edit_conflict(v1, s1, v2, s2)
                 for v1, s1 in zip(side, side_spans)
                 for v2, s2 in chosen_items
             ):

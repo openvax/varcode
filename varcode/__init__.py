@@ -157,6 +157,12 @@ if _TYPE_CHECKING:
     )
     from .sequence_equivalence import (
         SequenceComparison as SequenceComparison,
+        AlleleJunction as AlleleJunction,
+        allele_junctions as allele_junctions,
+        as_literal_variant as as_literal_variant,
+        allele_key as allele_key,
+        LocalEdit as LocalEdit,
+        local_edit as local_edit,
         compare_variant_sequences as compare_variant_sequences,
     )
     from .structural_variant import (
@@ -228,6 +234,12 @@ _PUBLIC_MODULES = {
     "transcript_product": ".product_comparison",
     "germline_transcript_products": ".product_comparison",
     "compare_transcript_products": ".product_comparison",
+    "AlleleJunction": ".sequence_equivalence",
+    "allele_junctions": ".sequence_equivalence",
+    "as_literal_variant": ".sequence_equivalence",
+    "allele_key": ".sequence_equivalence",
+    "LocalEdit": ".sequence_equivalence",
+    "local_edit": ".sequence_equivalence",
     "compare_variant_sequences": ".sequence_equivalence",
     "MolecularPhaseResolver": ".phasing",
     "MutantTranscriptSource": ".phasing",

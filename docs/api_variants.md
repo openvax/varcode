@@ -313,6 +313,66 @@ No genotypes or annotations are rewritten for a new build.
 
 ::: varcode.LiftoverBatch
 
+## Local DNA edits
+
+Use `local_edit` to identify the replaced reference slice and the flanks that
+remain on either side. A padded deletion after position 100 that removes
+500 bases has the same representation as a symbolic deletion ending at 600.
+
+```python
+from varcode import (
+    Variant, allele_junctions, allele_key, as_literal_variant, local_edit, parse_symbolic_alt,
+)
+
+literal = Variant("1", 100, "A" + "C" * 500, "A", genome=81)
+symbolic = parse_symbolic_alt("1", 100, "N", "<DEL>", {"END": 600}, genome=81)
+edit = local_edit(symbolic)
+assert edit == local_edit(literal)
+assert (edit.start0, edit.end0, edit.alt) == (100, 600, "")
+left, right = edit.retained_flanks
+assert (left.position, right.position) == (100, 601)
+assert allele_key(symbolic) == allele_key(literal)
+join, = allele_junctions(symbolic)
+assert join.first == left and join.second == right
+assert join.inserted_sequence == ""
+assert as_literal_variant(symbolic, max_ref_bases=499) is None
+```
+
+`edit.alt == ""` means no inserted bases. `edit.alt is None` leaves the
+replacement unknown. When `local_edit` itself returns `None`, inspect the
+record's breakpoint confidence intervals and oriented junctions. No DNA
+or RNA is fetched by `local_edit` or `allele_junctions`. The positions describe the declared reference. A caller
+using a terminal flank must check that the base exists.
+
+Use `allele_junctions` to include structural breakends. Each result preserves
+the retained sides in traversal order. `join.reversed()` swaps the ends and
+reverse-complements any intervening sequence.
+
+Use `as_literal_variant` when you need a literal REF and ALT. With a budget
+of 500 or more, the deletion above reads bases 101 through 600 from the
+variant's genome. Missing or ambiguous reference DNA gives `None`. An
+assembled insertion can be converted with a zero lookup budget. A converted
+variant retains the original call in `source_variants`.
+
+`EffectCollection.groupby_variant()` returns one representative record
+per allele, preferring a live reference when available. Each effect retains
+its own input. Query any encoding with `effects.effects_for_variant(call)`.
+The DNA key assumes valid input on the named assembly. Gene and transcript
+groups also use the annotation release. For a repeat-shifted edit or a
+comparison involving several records, compare the realized DNA instead.
+
+::: varcode.local_edit
+
+::: varcode.LocalEdit
+
+::: varcode.allele_key
+
+::: varcode.allele_junctions
+
+::: varcode.AlleleJunction
+
+::: varcode.as_literal_variant
+
 ## DNA sequence equivalence
 
 See [comparing haplotypes](structural_variants.md#compare-the-dna) for examples.
