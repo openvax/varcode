@@ -216,7 +216,8 @@ so `EffectCollection.from_csv()` can restore the complete consequences.
 
 Add [`--initiation-csv sites.csv`](created_orfs.md#compare-competing-starts)
 to compare competing translation starts for each retained transcript path.
-This uses the installed transcript sequences and runs offline.
+This uses the installed transcript sequences and runs offline. To compare
+two models, see [optional TITER scoring](created_orfs.md#add-titer-context-scores).
 
 Inputs can be combined and repeated: `--vcf`, `--maf`, `--variant`, and
 `--json-variants`. `--genome GRCh38:93` pins Ensembl release 93;

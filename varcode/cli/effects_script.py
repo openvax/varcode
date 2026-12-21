@@ -14,6 +14,7 @@
 """Implementation of the ``varcode effects`` CLI subcommand."""
 
 import csv
+from operator import attrgetter
 from pathlib import Path
 import sys
 
@@ -41,6 +42,19 @@ def add_effects_args(parser):
         "--initiation-csv", metavar="PATH",
         help="Write an additional CSV of competing translation starts for each retained effect and "
              "transcript path. Includes mapped start and stop bases, phase and unresolved comparisons.",
+    )
+    parser.add_argument(
+        "--titer", action="store_true",
+        help="Add TITER context scores to --initiation-csv using ORFDATA_TITER_WEIGHTS_DIR "
+             "or the local ORFdata cache. Requires varcode[titer].",
+    )
+    parser.add_argument(
+        "--titer-weights-dir", metavar="DIR", type=Path,
+        help="Look for verified TITER weights in DIR before the cache. Implies --titer.",
+    )
+    parser.add_argument(
+        "--titer-download", action="store_true",
+        help="Allow ORFdata to download missing pinned TITER weights. Implies --titer.",
     )
     parser.add_argument(
         "--extra-orfs", action="append", metavar="EVIDENCE",
@@ -83,6 +97,34 @@ arg_parser = make_variants_parser(
 add_effects_args(arg_parser)
 
 
+def write_initiation_csv(stream, effects, titer_scorer):
+    """Keep the original site columns and append paired model scores on request."""
+    from ..initiation import InitiationSite, initiation_sites
+
+    fields = tuple(f for f in InitiationSite._fields if f not in ("score_deltas", "model_conflicts"))
+    values = attrgetter(*fields)
+    scorers = (titer_scorer,) if titer_scorer is not None else ()
+    extra = (
+        "ref_noderer", "alt_noderer", "ref_titer_context", "alt_titer_context",
+        "titer_context_delta", "titer_unavailable_reason", "model_conflicts",
+    ) if scorers else ()
+    writer = csv.writer(stream)
+    writer.writerow(("effect_index", *fields, *extra))
+    for index, effect in enumerate(effects):
+        for site in initiation_sites(effect, extra_scorers=scorers):
+            row = (index, *values(site))
+            if scorers:
+                noderer = site.score_delta("noderer2014")
+                titer = site.score_delta("titer_context")
+                row += (
+                    noderer.ref_value if noderer else None, noderer.alt_value if noderer else None,
+                    titer.ref_value if titer else None, titer.alt_value if titer else None,
+                    titer.delta if titer else None, titer.unavailable_reason if titer else None,
+                    "|".join(site.model_conflicts),
+                )
+            writer.writerow(row)
+
+
 def main(args_list=None):
     """
     Script which loads variants and annotates them with overlapping genes
@@ -116,6 +158,16 @@ def main(args_list=None):
                            *args.germline_vcf, *args.json_variants]
             if any(destination == Path(f).resolve() for f in other_files if f):
                 raise ValueError("--initiation-csv requires a separate path from the inputs and --output-csv")
+        titer_scorer = None
+        if args.titer or args.titer_weights_dir is not None or args.titer_download:
+            if not args.initiation_csv:
+                raise ValueError("TITER scoring requires --initiation-csv")
+            from orfdata.models import titer_site_scorer
+
+            directory = args.titer_weights_dir
+            if directory is not None and not directory.expanduser().is_dir():
+                raise ValueError(f"TITER weights directory not found: {directory}")
+            titer_scorer = titer_site_scorer(weights_dir=directory, download=args.titer_download)
         variants = variant_collection_from_args(args)
         germline_context = germline_context_from_args(args, somatic_variants=variants)
         from ..extra_orfs import prepare_extra_orfs
@@ -152,13 +204,8 @@ def main(args_list=None):
     effects = effects.clone_with_new_elements(list(effects) + failures)
 
     if args.initiation_csv:
-        from ..initiation import InitiationSite, initiation_sites
-
         with exit_on_user_error(arg_parser), open(args.initiation_csv, "w", newline="") as stream:
-            writer = csv.writer(stream)
-            writer.writerow(("effect_index", *InitiationSite._fields))
-            for index, effect in enumerate(effects):
-                writer.writerows((index, *site) for site in initiation_sites(effect))
+            write_initiation_csv(stream, effects, titer_scorer)
 
     effects_dataframe = effects.to_dataframe(include_archive=True)
     if args.skip_errors or failures:

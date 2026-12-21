@@ -292,6 +292,7 @@ def test_initiation_csv_links_each_retained_effect_and_preserves_default_annotat
         assert effects == list(csv.DictReader(g))
     with sites.open() as f:
         rows = list(csv.DictReader(f))
+    assert "ref_titer_context" not in rows[0] and "score_deltas" not in rows[0]
     assert {int(r["effect_index"]) for r in rows} == set(range(len(effects)))
     expected = next(i for i, e in enumerate(effects) if e["transcript_id"] == "ENST00000231790")
     site, = [r for r in rows if int(r["effect_index"]) == expected and r["ref_start"] == "216"]
@@ -299,6 +300,84 @@ def test_initiation_csv_links_each_retained_effect_and_preserves_default_annotat
     assert site["leading_start"] == "318" and site["noderer_delta"] == ""
     with pytest.raises(SystemExit):
         main([*args, "--output-csv", str(normal), "--initiation-csv", str(normal)])
+
+
+def test_titer_csv_preserves_paired_units_missing_scores_and_model_conflicts(tmp_path, monkeypatch):
+    import csv
+    from orfdata import models
+    from varcode.cli.effects_script import main
+
+    # Replay MLH1 scores from the 505e01a ensemble without distributing weights.
+    loads = []
+
+    def load_scorer(*, weights_dir, download):
+        loads.append((weights_dir, download))
+
+        def score(sequence, offset, codon, translation_table):
+            if offset == 216 and codon == "GTG":
+                return models.SiteScore("titer_context", None, "titer_context_score",
+                                        applicable=False, unavailable_reason="non_aug_codon")
+            values = {216: 0.899072, 304: 0.595583 if sequence[216] == "G" else 0.455943, 318: 0.271155}
+            if offset in values and codon == "ATG":
+                return models.SiteScore("titer_context", values[offset], "titer_context_score")
+
+        return score
+
+    monkeypatch.setattr(models, "titer_site_scorer", load_scorer)
+    sites = tmp_path / "sites.csv"
+    main(["--genome", "GRCh38:81", "--variant", "3", "36993548", "A", "G",
+          "--initiation-csv", str(sites), "--output-csv", str(tmp_path / "effects.csv"),
+          "--titer-weights-dir", str(tmp_path)])
+    assert loads == [(tmp_path, False)]
+    with sites.open() as stream:
+        rows = {r["alt_start"]: r for r in csv.DictReader(stream) if r["transcript_id"] == "ENST00000231790"}
+    lost, short, long = (rows[str(pos)] for pos in (216, 304, 318))
+    assert lost["ref_titer_context"] == "0.899072"
+    assert lost["alt_titer_context"] == lost["titer_context_delta"] == ""
+    assert lost["titer_unavailable_reason"] == "codon_changed"
+    assert short["alt_noderer"] == "51" and long["alt_noderer"] == "92"
+    assert float(short["titer_context_delta"]) == pytest.approx(0.139640)
+    assert float(long["titer_context_delta"]) == 0
+    assert long["selection_status"] == "unresolved_alternatives" and long["leading_start"] == ""
+    assert long["frame_start"] == "318" and "titer_context" in long["model_conflicts"]
+
+
+def test_titer_requires_site_output_and_verifies_weights_before_writing(tmp_path, capsys):
+    from varcode.cli.effects_script import main
+
+    args = ["--variant", "3", "36993548", "A", "G"]
+    with pytest.raises(SystemExit):
+        main([*args, "--titer-download"])
+    assert "requires --initiation-csv" in capsys.readouterr().err
+    sites = tmp_path / "sites.csv"
+    sites.write_text("previous results")
+    (tmp_path / "bestmodel_0.hdf5").write_bytes(b"truncated")
+    with pytest.raises(SystemExit):
+        main([*args, "--initiation-csv", str(sites), "--titer-weights-dir", str(tmp_path)])
+    assert "bestmodel_0" in capsys.readouterr().err
+    assert sites.read_text() == "previous results"
+
+
+def test_local_titer_ensemble_brca2_unchanged_context_and_changed_route():
+    from orfdata.models import titer_site_scorer
+
+    pytest.importorskip("h5py")
+    try:
+        scorer = titer_site_scorer()
+    except FileNotFoundError:
+        pytest.skip("No local TITER weights")
+    genome = cached_release(81)
+    tx = genome.transcript_by_id("ENST00000380152")
+    effect = Variant("13", 32316530, "A", "G", genome=genome).effect_on_transcript(tx)
+    rows = {r.alt_start: r for r in initiation_sites(effect, extra_scorers=(scorer,)) if r.effect == "StartLoss"}
+    for offset, expected in ((449, 0.222911), (496, 0.325485)):
+        site = rows[offset]
+        score = site.score_delta("titer_context")
+        assert score.units == "titer_context_score"
+        assert score.ref_value == pytest.approx(expected, abs=1e-5)
+        assert score.alt_value == pytest.approx(score.ref_value, abs=1e-6)
+        assert site.route_changed and site.frame_start == 496
+        assert site.model_conflicts and site.leading_start is None
 
 
 def test_unsupported_genetic_code_does_not_silently_use_standard():

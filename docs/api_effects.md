@@ -128,7 +128,9 @@ for coordinate conventions, normal selection and peptide interpretation.
 ## Competing translation starts
 
 See [comparing starts across a transcript](created_orfs.md#compare-competing-starts)
-for a splice example and the site CSV.
+for a splice example and the site CSV. Use
+[optional TITER scoring](created_orfs.md#add-titer-context-scores) to inspect
+paired context scores and model disagreements.
 
 ::: varcode.compare_initiation
 

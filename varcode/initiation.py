@@ -2,11 +2,11 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from typing import NamedTuple
 
 from orfdata import genetic_code
-from orfdata.models import CoordinateMap, InitiationComparison, TranscriptInput
+from orfdata.models import CoordinateMap, InitiationComparison, ScoreDelta, SiteScorer, TranscriptInput
 from orfdata.models import compare_initiation as compare_sequences
 
 from .effect_hypotheses import RealizedTranscriptProduct
@@ -53,6 +53,7 @@ def initiation_input(product: RealizedTranscriptProduct, *, baseline: bool) -> T
 
 def compare_initiation(
     baseline: RealizedTranscriptProduct, mutant: RealizedTranscriptProduct,
+    *, extra_scorers: Sequence[SiteScorer] = (),
 ) -> InitiationComparison:
     """Compare competing starts on a pair of oriented transcript products.
 
@@ -63,6 +64,10 @@ def compare_initiation(
         Use the patient's normal copy when known. The baseline supplies
         the coding annotation. The alternate supplies its entire cDNA,
         including the leader and sequence beyond a premature stop.
+    extra_scorers : sequence of orfdata.models.SiteScorer, optional
+        Additional models for both products. For TITER, pass a reusable
+        `(orfdata.models.titer_site_scorer(),)`. ORFdata batches sites on
+        each product and reports model conflicts in `leading_initiation`.
 
     Returns
     -------
@@ -91,7 +96,7 @@ def compare_initiation(
             raise SequenceUnavailable("ambiguous_base_origin")
         offsets.append(matches[0] if matches else None)
     coordinates = CoordinateMap.from_alt_to_ref(before.length, offsets)
-    return compare_sequences(before, after, coordinates)
+    return compare_sequences(before, after, coordinates, extra_scorers=extra_scorers)
 
 
 class InitiationSite(NamedTuple):
@@ -100,6 +105,9 @@ class InitiationSite(NamedTuple):
     Coordinates count from zero in spliced sequence. Genomic triplets list
     one-based contig positions and strands in transcript order. Each dot
     represents an inserted base. A missing field has value None.
+    `score_deltas` contains ORFdata's paired values, units and reasons for
+    missing scores. `model_conflicts` records disagreements about which
+    site leads on this path. Both tuples are empty on unavailable paths.
     """
 
     path_index: int
@@ -134,6 +142,24 @@ class InitiationSite(NamedTuple):
     frame_start: int | None = None
     canonical_output: str | None = None
     access_uncertain: bool | None = None
+    score_deltas: tuple[ScoreDelta, ...] = ()
+    model_conflicts: tuple[str, ...] = ()
+
+    def score_delta(self, model: str) -> ScoreDelta | None:
+        """Look up one paired model score, including unscored sites.
+
+        Parameters
+        ----------
+        model : str
+            ORFdata model name, e.g. `noderer2014` or `titer_context`.
+
+        Returns
+        -------
+        orfdata.models.ScoreDelta or None
+            None when the model has no record for this pair. A record
+            with an unavailable delta retains any observed allele score.
+        """
+        return next((score for score in self.score_deltas if score.model == model), None)
 
 
 def codon_origins(origins: tuple, offset: int | None) -> str | None:
@@ -143,13 +169,17 @@ def codon_origins(origins: tuple, offset: int | None) -> str | None:
     return "|".join("." if base is None else "%s:%d:%s" % base for base in origins[offset:offset + 3])
 
 
-def initiation_sites(effect: MutationEffect) -> Iterator[InitiationSite]:
+def initiation_sites(
+    effect: MutationEffect, *, extra_scorers: Sequence[SiteScorer] = (),
+) -> Iterator[InitiationSite]:
     """Stream translation initiation changes for each predicted transcript path.
 
     Parameters
     ----------
     effect : MutationEffect
         One annotated effect, including any phase, splice or fusion alternatives.
+    extra_scorers : sequence of orfdata.models.SiteScorer, optional
+        Additional models to reuse for all paths, as in `compare_initiation`.
 
     Yields
     ------
@@ -178,12 +208,13 @@ def initiation_sites(effect: MutationEffect) -> Iterator[InitiationSite]:
             yield record._replace(reason="missing_product_pair")
             continue
         try:
-            changes = compare_initiation(outcome.baseline, outcome.mutant)
+            changes = compare_initiation(outcome.baseline, outcome.mutant, extra_scorers=extra_scorers)
         except SequenceUnavailable as error:
             yield record._replace(reason=str(error))
             continue
         record = record._replace(
             leading_start=changes.leading_initiation.primary_offset,
+            model_conflicts=changes.leading_initiation.model_conflicts,
             selection_status=changes.leading_initiation.status,
             frame_start=changes.frame_preserving.best_offset,
             canonical_output=changes.canonical_output.direction,
@@ -211,4 +242,4 @@ def initiation_sites(effect: MutationEffect) -> Iterator[InitiationSite]:
                 start_gained=site.start_gained, start_lost=site.start_lost, stop_changed=site.stop_changed,
                 kozak_changed=site.kozak_changed, coding_flank_changed=site.coding_flank_changed,
                 route_changed=site.route_changed, noderer_delta=score.delta if score else None,
-                preserves_frame=site.preserves_reference_frame)
+                preserves_frame=site.preserves_reference_frame, score_deltas=site.score_deltas)

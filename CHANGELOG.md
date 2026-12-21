@@ -1,5 +1,10 @@
 # Change Log
 
+## v15.13.0
+
+- Pass ORFdata site scorers to `compare_initiation` and `initiation_sites` with `extra_scorers`. Rows retain paired scores, units, missing values and model disagreements. Requires ORFdata 0.75.0 or later (#940).
+- Use `varcode effects --initiation-csv sites.csv --titer` with `varcode[titer]` and verified local weights. Only `--titer-download` permits fetching missing weights. Default effect priorities and CSV columns are unchanged.
+
 ## v15.12.0
 
 - Compare competing translation starts on paired normal and mutant transcripts with `compare_initiation` and ORFdata 0.73.0. Keep the predicted leading site, best original-frame product and estimated direction of canonical protein output separate (#940).

@@ -38,6 +38,9 @@ include = ["varcode", "varcode.*"]
 [project.scripts]
 varcode = "varcode.cli.main:main"
 
+[project.optional-dependencies]
+titer = ["orfdata[titer]"]
+
 [dependency-groups]
 # For working on Varcode, not for using it, so these are not published as
 # extras (PEP 735). With pip 25.1+: pip install -e . --group test --group lint
