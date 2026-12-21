@@ -6,7 +6,7 @@ from pathlib import Path
 from types import NotImplementedType
 from typing import Any, assert_type
 
-from orfdata import ORFRecord, ReferenceORF
+from orfdata import InitiationEfficiency, ORFRecord, ReferenceORF
 from pyensembl import Exon, Transcript
 
 from varcode import (
@@ -440,6 +440,12 @@ def check_typed_traversal_and_protocols(
     effects.effects_for_variant(loaded[0], include_haplotype_members="yes")  # ty: ignore[invalid-argument-type]
     effects.groupby_variant(include_haplotype_members="yes")  # ty: ignore[invalid-argument-type]
     effects.top_priority_effect_per_variant(include_haplotype_members="yes")  # ty: ignore[invalid-argument-type]
+
+
+def check_orf_predictions(annotation: ORFAnnotation) -> None:
+    for outcome in annotation.outcomes:
+        assert_type(outcome.baseline.initiation_efficiency, InitiationEfficiency | None)
+        assert_type(outcome.initiation_efficiency_delta, int | None)
 
 
 def check_bind_orf_reference(record: ORFRecord, transcript: Transcript) -> None:

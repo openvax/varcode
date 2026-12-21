@@ -37,6 +37,9 @@ def test_downstream_missense_retains_source_initiation(start, reverse, split):
     assert outcome.mutant.protein_sequence == "MEPG"
     assert outcome.baseline.start_codon_present and outcome.mutant.start_codon_present
     assert outcome.mutant.initiation_context.start_codon == start
+    # Only three upstream bases are available, even for the ATG control.
+    assert outcome.baseline.initiation_efficiency is None
+    assert outcome.initiation_efficiency_delta is None
     assert outcome.mutant.reference_evidence["mutant_translation_evidence"] == "not_assessed"
     assert annotation.to_dict()["model"]["start_codon"] == start
 
