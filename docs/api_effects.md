@@ -109,6 +109,12 @@ for coordinate conventions, normal selection and peptide interpretation.
 
 ::: varcode.germline_transcript_products
 
+::: varcode.iter_transcript_outcomes
+
+::: varcode.ClassifiedOutcome
+
+::: varcode.product_coordinate_map
+
 ::: varcode.compare_transcript_products
 
 ::: varcode.RealizedTranscriptProduct

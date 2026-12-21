@@ -147,11 +147,14 @@ if _TYPE_CHECKING:
     from .exon_context import ExonBoundary as ExonBoundary
     from .exon_context import ExonContext as ExonContext
     from .liftover import LiftoverBatch as LiftoverBatch, LiftoverResult as LiftoverResult
+    from .effect_hypotheses import ClassifiedOutcome as ClassifiedOutcome
     from .effect_hypotheses import RealizedTranscriptProduct as RealizedTranscriptProduct
     from .product_comparison import (
         PeptideWindow as PeptideWindow,
         ProductComparison as ProductComparison,
         ProductDifference as ProductDifference,
+        iter_transcript_outcomes as iter_transcript_outcomes,
+        product_coordinate_map as product_coordinate_map,
         transcript_product as transcript_product,
         germline_transcript_products as germline_transcript_products,
         compare_transcript_products as compare_transcript_products,
@@ -229,7 +232,10 @@ _PUBLIC_MODULES = {
     "LiftoverBatch": ".liftover",
     "LiftoverResult": ".liftover",
     "SequenceComparison": ".sequence_equivalence",
+    "ClassifiedOutcome": ".effect_hypotheses",
     "RealizedTranscriptProduct": ".effect_hypotheses",
+    "iter_transcript_outcomes": ".product_comparison",
+    "product_coordinate_map": ".product_comparison",
     "PeptideWindow": ".product_comparison",
     "ProductComparison": ".product_comparison",
     "ProductDifference": ".product_comparison",

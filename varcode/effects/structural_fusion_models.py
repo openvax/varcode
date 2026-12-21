@@ -23,7 +23,7 @@ from .structural_models import cdna_cut, junction_insertion
 from .transcript_helpers import has_complete_coding_sequence, poly_a_completion
 
 
-def _realize_partner_segment(
+def realize_partner_segment(
         transcript,
         start_position,
         end_position,
@@ -92,6 +92,7 @@ def build_multi_segment_fusion_model(
     ref_segments = []
     cdna_parts = []
     origin_parts = []
+    inserted_offsets = []
     evidence: dict[str, Any] = {
         "fusion_path_transcript_ids": tuple(spec[0].id for spec in segment_specs),
         "fusion_path_gene_names": tuple(
@@ -137,7 +138,7 @@ def build_multi_segment_fusion_model(
                 label=label,
             )
         )
-        product = _realize_partner_segment(
+        product = realize_partner_segment(
             partner_tx,
             start_pos,
             end_pos,
@@ -149,6 +150,8 @@ def build_multi_segment_fusion_model(
         if idx == len(segment_specs) - 1:
             three_cdna_offset = sum(len(p) for p in cdna_parts)
             three_ref_start = ref_start
+        if point_variants:
+            inserted_offsets.extend(len(origin_parts) + i for i in product.evidence.get("inserted_base_offsets", ()))
         cdna_parts.append(product.cdna_sequence)
         origin_parts.extend(product.evidence.get("genomic_positions", ()))
         if idx == 0:
@@ -169,6 +172,8 @@ def build_multi_segment_fusion_model(
                     ref_segments.append(seg)
                     ins_str = str(cast(Any, seg.source).sequence[seg.start:seg.end])
                     cdna_parts.append(ins_str)
+                    if point_variants:
+                        inserted_offsets.extend(range(len(origin_parts), len(origin_parts) + len(ins_str)))
                     origin_parts.extend([None] * len(ins_str))
         elif idx + 1 < len(segment_specs) and inserted_after is None:
             unresolved_status = "unresolved_junction_insertion"
@@ -232,6 +237,11 @@ def build_multi_segment_fusion_model(
         "protein_completeness": completeness.value,
         "genomic_positions": tuple(origin_parts),
     }
+    if point_variants:
+        # Edited partner slices can differ in length from the original
+        # reference segments. Preserve contig and strand at the actual join.
+        evidence["realized_segment_lengths"] = tuple(map(len, cdna_parts))
+        evidence["inserted_base_offsets"] = tuple(inserted_offsets)
     if cds_start is not None:
         evidence["start_codon_offset"] = cds_start
     if protein is not None and completeness is ProteinCompleteness.PARTIAL_END and cds_start is not None:
@@ -240,7 +250,7 @@ def build_multi_segment_fusion_model(
     # Record baseline partner proteins so altered_protein_intervals excludes
     # unchanged wild-type / germline-baseline spans on 5' and 3' partners.
     if protein is not None and cds_start is not None and has_complete_coding_sequence(five_tx):
-        five_base_prod = _realize_partner_segment(
+        five_base_prod = realize_partner_segment(
             five_tx, None, None,
             point_variants=baseline_point_variants,
             sequence_provider=sequence_provider,
@@ -253,7 +263,7 @@ def build_multi_segment_fusion_model(
         three_base_prot = None
         three_shift = None
         if has_complete_coding_sequence(three_tx):
-            three_base_prod = _realize_partner_segment(
+            three_base_prod = realize_partner_segment(
                 three_tx, None, None,
                 point_variants=baseline_point_variants,
                 sequence_provider=sequence_provider,

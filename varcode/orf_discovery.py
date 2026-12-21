@@ -13,7 +13,7 @@ from typing import Any
 from serializable import DataclassSerializable
 
 from .effect_hypotheses import RealizedTranscriptProduct
-from .effect_traversal import iter_candidate_paths
+from .product_comparison import iter_transcript_outcomes
 from .effects.codon_tables import codon_table_for_transcript
 from .effects.effect_classes import MutationEffect, StartGain
 from .mutant_transcript import MutantTranscript
@@ -267,67 +267,35 @@ def discover_created_orfs(effect, *, policy=None):
     policy = ORFDiscoveryPolicy() if policy is None else policy
     if not isinstance(policy, ORFDiscoveryPolicy):
         raise TypeError("policy must be ORFDiscoveryPolicy")
-    from .effect_candidates import EffectCandidate
-
     assessments = []
-    for node, path in iter_candidate_paths(effect):
-        candidate = next((item for item in reversed(path)
-                          if isinstance(item, EffectCandidate)
-                          and item.effect is node), None)
+    for outcome, path in iter_transcript_outcomes(effect):
+        node = path[-1].effect if path else effect
+        candidate = path[-1] if path else None
         context: dict[str, Any] = dict(source_effect=type(node).__name__, candidate_path=tuple(
             dict(source=getattr(item, "source", None), evidence=plain_json_value(getattr(item, "evidence", {})),
                  ordinal_key=getattr(item, "ordinal_key", None)) for item in path))
         if node is not None and node.reference_transcript is not None:
             context.update(transcript_id=node.transcript_id,
                            reference=reference_metadata(getattr(node.reference_transcript, "genome", None)))
-        if isinstance(candidate, EffectCandidate):
-            outcomes = candidate.outcomes
-            if (
-                not outcomes
-                and candidate.source == "varcode.dna"
-                and not candidate.uncertainty
-                and node is not None
-                and node.variant is not None
-                and node.reference_transcript is not None
-                and not getattr(node.variant, "is_structural", False)
-            ):
-                from .transcript_model import predict_transcript_model_effect
-
-                realized = predict_transcript_model_effect(
-                    (node.variant,), node.reference_transcript
-                )
-                realized_cands = getattr(realized, "realized_candidates", None) or ()
-                outcomes = tuple(
-                    item
-                    for rc in realized_cands
-                    for item in getattr(rc, "outcomes", ())
-                )
-            outcomes = outcomes or (None,)
-            phase_mass = (
-                candidate.phase_mass
-                if candidate.phase_mass is not None
-                else candidate.evidence.get("phase_mass")
-            )
-        else:
-            outcomes = (None,)
-            phase_mass = None
-        for outcome in outcomes:
-            if len(assessments) == policy.max_products:
-                assessments.append(ORFDiscoveryAssessment(
-                    "bounded", ("product_limit",), (), 0, None, None, context))
-                return ORFDiscovery(policy, tuple(assessments))
-            if outcome is None:
-                assessments.append(ORFDiscoveryAssessment(
-                    "unavailable", ("paired_products_unavailable",), (), 0, None, None, context))
-            else:
-                assessments.append(discover_created_orfs_in_products(
-                    outcome.baseline, outcome.mutant,
-                    variant=node.variant if node is not None else effect.variant,
-                    policy=policy,
-                    hypothesis=outcome.hypothesis,
-                    source_evidence=dict(
-                        context,
-                        probability=getattr(candidate, "probability", None),
-                        phase_mass=phase_mass,
-                    )))
+        if len(assessments) == policy.max_products:
+            assessments.append(ORFDiscoveryAssessment(
+                "bounded", ("product_limit",), (), 0, None, None, context))
+            break
+        if outcome is None or candidate is None:
+            assessments.append(ORFDiscoveryAssessment(
+                "unavailable", ("paired_products_unavailable",), (), 0, None, None, context))
+            continue
+        if getattr(node, "partner_transcript", None) is not None:
+            # A start inherited from another partner is absent from the host
+            # alone. A single baseline cannot establish its creation.
+            assessments.append(ORFDiscoveryAssessment(
+                "unavailable", ("multiple_reference_partners",), (), 0, None, None, context))
+            continue
+        phase_mass = candidate.phase_mass
+        if phase_mass is None:
+            phase_mass = candidate.evidence.get("phase_mass")
+        assessments.append(discover_created_orfs_in_products(
+            outcome.baseline, outcome.mutant, variant=node.variant, policy=policy,
+            hypothesis=outcome.hypothesis,
+            source_evidence=dict(context, probability=candidate.probability, phase_mass=phase_mass)))
     return ORFDiscovery(policy, tuple(assessments))

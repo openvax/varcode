@@ -26,7 +26,7 @@ mutant molecule alone is identical.
 """
 
 import itertools
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any, Mapping, Optional, Tuple
 
 from .errors import HypothesisLimitError
@@ -198,6 +198,61 @@ class RealizedTranscriptProduct:
         inserted_base_offsets evidence identify known insertions.
         """
         return product_origins(self)
+
+    def translate_from(self, start: int, *, start_codon: str | None = None) -> "RealizedTranscriptProduct":
+        """Translate one proposed start without choosing among competing sites.
+
+        Parameters
+        ----------
+        start : int
+            Zero-based offset of the first base on this product's spliced cDNA.
+        start_codon : str, optional
+            Explicit DNA triplet for a proposed nonstandard initiator. By
+            default require a start recognized by the transcript's genetic code.
+
+        Returns
+        -------
+        RealizedTranscriptProduct
+            A conditional translation sharing the original cDNA, junctions
+            and ancestry. Evidence gives zero-based start and stop offsets.
+            A missing stop gives None and a partial protein.
+
+        Raises
+        ------
+        ValueError
+            Missing cDNA or transcript, invalid start, ambiguous coding
+            sequence, unsupported genetic code or recoding requirement.
+        """
+        from orfdata import genetic_code, read_orf_path
+        from .effects.codon_tables import codon_table_for_transcript
+        from .protein_completeness import ProteinCompleteness
+
+        sequence = self.cdna_sequence
+        if self.transcript is None or not sequence:
+            raise ValueError("Translation requires a transcript and spliced cDNA")
+        if type(start) is not int or not 0 <= start <= len(sequence) - 3:
+            raise ValueError("Expected a complete start triplet inside the cDNA")
+        if "U" in (getattr(self.transcript, "protein_sequence", None) or ""):
+            raise ValueError("Selenocysteine requires an explicit recoding model")
+        table = codon_table_for_transcript(self.transcript)
+        codon = sequence[start:start + 3].upper()
+        if codon not in table.forward_table:
+            raise ValueError("A stop or ambiguous triplet cannot be a proposed start")
+        _, protein, stopped, _ = read_orf_path(
+            sequence, start, code=genetic_code(table.ncbi_id), start_codon=start_codon)
+        completeness = ProteinCompleteness.START_TO_STOP if stopped else ProteinCompleteness.PARTIAL_END
+        evidence = dict(self.evidence)
+        evidence.pop("cds_start", None)
+        evidence.pop("cds_end", None)
+        return replace(self, protein_sequence=protein, start_codon_present=True, evidence={
+            **evidence,
+            "conditional_translation": True,
+            "translation_table": table.ncbi_id,
+            "start_codon": codon,
+            "start_codon_offset": start,
+            "stop_codon_offset": start + 3 * len(protein) if stopped else None,
+            "protein_completeness": completeness.value,
+        })
 
     def to_mutant_transcript(self) -> "MutantTranscript":
         """Expose this product through the standard transcript-sequence API.

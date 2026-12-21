@@ -12,7 +12,8 @@ from pyensembl import Exon, Transcript
 from varcode import (
     AssembledAllele, ExonBoundary, ExonContext,
     Candidate, CandidatePath, classification_priority, get_effect_candidates,
-    iter_candidate_effects, iter_candidate_paths,
+    iter_candidate_effects, iter_candidate_paths, iter_transcript_outcomes,
+    ClassifiedOutcome, product_coordinate_map,
     ContigResolution, ContigResolver, CrypticSplicePolicy,
     DNAEffectAnnotator, EffectAnnotator, EffectCandidate, EffectCollection, EffectReference,
     EffectSummary, EvidenceSummary, FeatureContext, InvariantSummary, OutcomeSummary,
@@ -35,7 +36,6 @@ from varcode import (
     load_maf, load_maf_dataframe, load_vcf, make_fusion_outcome,
     normalize_contig_name, resolve_contig_name,
 )
-from varcode.effect_hypotheses import ClassifiedOutcome
 from varcode.effect_summary import summarize_effect
 from varcode.effects import (
     effect_collection_from_serializable_repr,
@@ -99,6 +99,13 @@ def check_product_inputs(tx: Transcript, path: ClassifiedOutcome, germline: Germ
     ref = transcript_product(tx)
     assert_type(ref, RealizedTranscriptProduct)
     assert_type(ref.base_origins, tuple[tuple[str, int, str] | None, ...] | None)
+    for outcome, candidates in iter_transcript_outcomes(path.effect):
+        assert_type(candidates, CandidatePath)
+        assert_type(outcome, ClassifiedOutcome | None)
+        if outcome is not None:
+            assert_type(product_coordinate_map(outcome.baseline, outcome.mutant), tuple[tuple[int, ...] | None, ...])
+            assert_type(outcome.mutant.translate_from(0), RealizedTranscriptProduct)
+    ref.translate_from("ATG")  # ty: ignore[invalid-argument-type]
     result = compare_transcript_products([path, transcript_product(tx, skip_exons=(3,))], normals=[ref])
     assert_type(result, ProductComparison)
     assert_type(result.paths[0], ProductDifference)
