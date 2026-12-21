@@ -189,6 +189,10 @@ assert not path.novel_residues
 assert not path.shifted_residues
 assert len(path.peptides) == 8
 assert [w.sequence for w in path.peptides if w.status == "shared"] == ["QDDHESCGS"]
+window = path.peptides[0]
+assert window.cdna_interval == (234, 261)
+assert window.junctions == (258,)
+assert window.novel_residues == window.shifted_residues == ()
 ```
 
 Here exon 3 encodes 48 amino acids. The two flanking exons meet between
@@ -211,7 +215,77 @@ The seven unmatched peptides therefore remain ambiguous in this broader
 comparison. The exact match remains shared. No result establishes
 expression, tumor specificity, or absence from the rest of the proteome.
 
+### What downstream RNA analysis can check
+
+For the first peptide above, bases `[234, 261)` of the predicted cDNA
+encode all nine residues. A downstream tool such as
+[Isovar](https://github.com/openvax/isovar) can check the junction at 258
+and coverage of those 27 bases separately. The last 24 bases of exon 2
+and the first three of exon 4 would have to occur together to spell the
+whole window. Evidence spanning just the join leaves part of it untested.
+The CLI reports the two oriented genomic bases at each cut in
+`junction_flanks`. In Python use `path.product.base_origins[257:259]`.
+Coordinates there are one-based. Inserted or unavailable positions can be
+`None`. A predicted reading frame alone cannot demonstrate translation.
+
+The peptide's `novel_residues`, `ambiguous_residues` and `shifted_residues`
+are half-open intervals **relative to the peptide**. Add `window.start` to
+obtain protein offsets. A familiar stretch on each side of a new junction
+can leave all three empty. A frameshift can change later windows that
+do not cross the junction.
+
+For a peptide absent from the available normal proteins,
+`possible_encodings` lists pairs of normal index and cDNA start where
+the codons would spell that peptide. This check scans all three forward
+frames of each incomplete coding model using its genetic code. It uses
+internal codon meanings and preserves stops. It neither selects a start
+nor infers special recoding or an expressed reading frame. Check
+`unresolved_normal_cdna` for missing, partial or ambiguous input sequences.
+An empty hit list cannot rule out sequence outside the model.
+
 ### Choose the normal copies
+
+To build the copies directly from one normal VCF, supply a
+[germline context](germline.md). Here the exome covers only part of the
+genome, so the comparison explicitly records sparse coverage.
+
+```python
+from varcode import Completeness, GermlineContext, germline_transcript_products
+
+normal = GermlineContext.from_germline_vcf(
+    "normal.vcf.gz", genome=tx.genome, distinct=False, completeness=Completeness.SPARSE
+)
+panel = [copy for t in tx.gene.transcripts
+         for copy in germline_transcript_products(t, normal)]
+candidates = germline_transcript_products(tx, normal, skip_exons=[3])
+result = compare_transcript_products(candidates, normals=panel)
+```
+
+```bash
+varcode compare-products --release 115 --transcript ENST00000357162 \
+    --skip-exons 3 --germline-vcf normal.vcf.gz
+```
+
+The CLI reads the supplied single-sample VCF. Use a gene region including
+all isoforms for large datasets. It defaults to sparse coverage. Specify
+`--germline-completeness complete` only if absence implies a reference
+genotype throughout the locus. JSON with a normal file has one entry per
+candidate in `paths` and a `normal_copies` array indexed by `normal_matches`.
+Without that file the command still returns one reference-based prediction.
+
+This comparison holds splicing fixed for each supplied path. It accepts
+fully called haploid or diploid genotypes for literal alleles inside
+individual exons. The two sides of each phase set move together.
+Independent blocks can yield several assignments. Within one transcript,
+copies with the same `phase_assignment` belong together. An unsupported
+edit, conflicting genotype or exceeded phase limit raises an error.
+Use the DNA effect predictor for splice disruption and structural alternatives.
+
+Read `ambiguity_reasons` with any partial result. `incomplete_germline`
+means that even a match to a modeled copy is conditional.
+`uncertain_phase` identifies a match that depends on the assignment.
+`unknown_residue`, `no_normal_translation` and `incomplete_normal_protein`
+distinguish gaps in the candidate from gaps in the normal protein panel.
 
 Pass all relevant patient haplotypes and isoforms. For a known chromosome
 copy, `transcript_product(tx, variants=...)` takes literal, phased exonic

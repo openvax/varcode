@@ -6,7 +6,7 @@ Subcommands:
 ``effects``        annotate variants with predicted coding effects
 ``genes``          annotate variants with overlapping genes
 ``liftover``       map literal variants between assemblies
-``compare-products`` compare an exon omission with reference isoforms
+``compare-products`` compare an exon omission with reference or germline isoforms
 
 For backward compatibility, ``varcode --vcf x.vcf ...`` with no subcommand is
 the same as ``varcode effects --vcf x.vcf ...``.
@@ -51,7 +51,7 @@ def build_parser(*, attach_subcommands=False):
     liftover_parser = subparsers.add_parser(
         "liftover", help="map literal VCF alleles between assemblies and report failures")
     products_parser = subparsers.add_parser(
-        "compare-products", help="compare a hypothetical exon omission with reference isoforms")
+        "compare-products", help="compare a hypothetical exon omission with reference or germline isoforms")
     if attach_subcommands:
         from .products_script import attach_products_parser
         from .liftover_script import attach_liftover_parser

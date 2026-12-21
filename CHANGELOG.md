@@ -1,5 +1,10 @@
 # Change Log
 
+## v15.7.0
+
+- Map each predicted peptide to its coding bases, crossed junctions and changed or shifted residues. Report exact codon matches in incomplete normal transcripts separately from known protein matches (#259).
+- Build alternative chromosome copies from a genotyped normal VCF with `germline_transcript_products` or `varcode compare-products --germline-vcf`. Preserve phase uncertainty and incomplete coverage. Ordinary DNA effect prediction is unchanged.
+
 ## v15.6.1
 
 - Preserve per-file genotypes and read depths when a sample appears in multiple VCFs. The phase resolver keeps each file's chromosome slots and raises `GenotypeConflictError` for incompatible alleles or contradictory joint phase evidence (#915).
