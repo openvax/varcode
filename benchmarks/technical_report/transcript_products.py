@@ -43,9 +43,14 @@ def benchmark(inventory, output, vcf=None):
             else:
                 calls[call].add(row["status"])
     counts = Counter()
-    with (output / "paths.tsv").open("w") as stream, (output / "peptides.tsv").open("w") as peptides:
+    with ((output / "paths.tsv").open("w") as stream,
+          (output / "peptides.tsv").open("w") as peptides,
+          (output / "normal_copies.tsv").open("w") as normal_stream):
         paths = csv.writer(stream, delimiter="\t", lineterminator="\n")
         windows = csv.writer(peptides, delimiter="\t", lineterminator="\n")
+        normal_rows = csv.writer(normal_stream, delimiter="\t", lineterminator="\n")
+        normal_rows.writerow(("label", "gene_id", "transcript", "copy", "inherited_edits",
+                              "phase_assignment", "phase_uncertain", "protein_completeness"))
         paths.writerow(("source", "id", "gene", "transcript", "normal_isoforms", "skipped_exons",
                         "status", "incomplete_normal_proteins", "novel_cuts", "ambiguous_cuts", "shifted_residues", "novel_residues",
                         "ambiguous_residues", "junction_9mers", "copy", "inherited_edits",
@@ -58,10 +63,18 @@ def benchmark(inventory, output, vcf=None):
             print(gene, len(transcripts), flush=True)
             normals = {t.id: ((transcript_product(t),) if germline is None else
                               germline_transcript_products(t, germline)) for t in transcripts}
-            panel = [p for copies in normals.values() for p in copies]
-            labels = [f"{name}.{i}" for name, copies in normals.items() for i in range(len(copies))]
-            if germline is None:
-                labels = list(normals)
+            panel, labels = [], []
+            for name, copies in normals.items():
+                for i, product in enumerate(copies):
+                    label = name if germline is None else f"{name}_copy{i}"
+                    panel.append(product)
+                    labels.append(label)
+                    evidence = product.evidence
+                    normal_rows.writerow((label, gene, name, i,
+                                          ",".join(v.short_description for v in evidence["variants"]),
+                                          evidence.get("phase_assignment", ""),
+                                          evidence.get("phase_uncertain", False),
+                                          evidence["protein_completeness"]))
             candidates = []
             examples = []
             for row in rows:
