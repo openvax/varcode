@@ -59,7 +59,10 @@ def structural_product(model: MutantTranscript) -> RealizedTranscriptProduct:
         raise ValueError("Invalid realized fusion segment lengths or positions")
     origins = []
     inserted = []
+    joins = []
     for i, segment in enumerate(segments):
+        if origins and len(origins) < len(model.cdna_sequence):
+            joins.append(len(origins))
         source = segment.source
         if not hasattr(source, "exons"):
             if segment.label == "junction_insertion":
@@ -82,6 +85,7 @@ def structural_product(model: MutantTranscript) -> RealizedTranscriptProduct:
     if len(origins) != len(model.cdna_sequence):
         raise ValueError("Structural segments do not cover the realized cDNA")
     evidence["base_origins"] = tuple(origins)
+    evidence["junction_offsets"] = tuple(joins)
     if inserted and not lengths:
         evidence["inserted_base_offsets"] = tuple(inserted)
     five = segments[0].source

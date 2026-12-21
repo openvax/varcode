@@ -125,6 +125,17 @@ for coordinate conventions, normal selection and peptide interpretation.
 
 ::: varcode.PeptideWindow
 
+## Competing translation starts
+
+See [comparing starts across a transcript](created_orfs.md#compare-competing-starts)
+for a splice example and the site CSV.
+
+::: varcode.compare_initiation
+
+::: varcode.initiation_sites
+
+::: varcode.InitiationSite
+
 ## Protein collections
 
 See [protein collections and FASTA](proteome.md) for `varcode.to_proteome()`,

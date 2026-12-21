@@ -295,8 +295,11 @@ def _assemble_product(transcript, layout, intervals, junctions, evidence, positi
     positions: list[PositionRun] = []
     inserted: list[PositionRun] = []
     inverted = []
+    junction_offsets = []
     offset = 0
     for piece in pieces:
+        if offset and piece.length:
+            junction_offsets.append(offset)
         for segment in piece.segments:
             if segment.origin_kind == "inverted":
                 inverted.append((offset, offset + segment.length))
@@ -331,6 +334,7 @@ def _assemble_product(transcript, layout, intervals, junctions, evidence, positi
             "start_codon": start_codon,
             "start_codon_offset": start,
             "genomic_positions": expand(tuple(positions)),
+            "junction_offsets": tuple(junction_offsets),
             **({"inverted_intervals": tuple(inverted)} if inverted else {}),
             # None alone cannot distinguish a known insertion from unmapped
             # external RNA. Discovery consumes this explicit distinction.

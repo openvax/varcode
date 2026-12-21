@@ -1,5 +1,10 @@
 # Change Log
 
+## v15.12.0
+
+- Compare competing translation starts on paired normal and mutant transcripts with `compare_initiation` and ORFdata 0.73.0. Keep the predicted leading site, best original-frame product and estimated direction of canonical protein output separate (#940).
+- Stream `initiation_sites(effect)` or add `--initiation-csv` to `varcode effects` for mapped start and stop codons on each phase and splice path, including explicit unavailable results. Ordinary effect priorities are unchanged.
+
 ## v15.11.0
 
 - Inspect paired normal and mutant cDNA for each DNA effect with `iter_transcript_outcomes`. Map bases with `product_coordinate_map` and translate a proposed start with `product.translate_from(offset)`. The opt-in calculation leaves effect priorities unchanged (#940).

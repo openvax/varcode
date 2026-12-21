@@ -115,6 +115,11 @@ if _TYPE_CHECKING:
         load_orf_catalog as load_orf_catalog,
         predict_orf_effects as predict_orf_effects,
     )
+    from .initiation import (
+        InitiationSite as InitiationSite,
+        compare_initiation as compare_initiation,
+        initiation_sites as initiation_sites,
+    )
     from .orf_discovery import (
         DiscoveredORF as DiscoveredORF,
         ORFDiscovery as ORFDiscovery,
@@ -302,6 +307,9 @@ _PUBLIC_MODULES = {
     "ORFDiscoveryPolicy": ".orf_discovery",
     "discover_created_orfs": ".orf_discovery",
     "discover_created_orfs_in_products": ".orf_discovery",
+    "InitiationSite": ".initiation",
+    "compare_initiation": ".initiation",
+    "initiation_sites": ".initiation",
     "DNAEffectAnnotator": ".dna_annotator",
     "EffectSummary": ".effect_summary",
     "EvidenceSummary": ".effect_summary",
