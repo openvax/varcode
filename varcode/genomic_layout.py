@@ -736,12 +736,20 @@ class GenomicLayout:
         return layout
 
     def retain_genomic_side(self, contig, position, keeps):
-        """Keep the genomic left or right side of a breakend coordinate."""
+        """Keep a breakend side, including insertions between retained bases."""
         if keeps not in ("left", "right"):
             raise ValueError("breakend keeps must be 'left' or 'right'")
         kept = []
+        # An unplaced run belongs to this side only when the bases on
+        # both sides of the run survive in molecule order.
+        pending = None
         for segment in self.segments:
+            if segment.contig is None:
+                if pending is not None:
+                    pending.append(segment)
+                continue
             if segment.contig != contig or segment.start is None or segment.end is None:
+                pending = None
                 continue
             if keeps == "left":
                 overlap_start = segment.start
@@ -750,6 +758,7 @@ class GenomicLayout:
                 overlap_start = max(segment.start, position)
                 overlap_end = segment.end
             if overlap_start > overlap_end:
+                pending = None
                 continue
             if segment.strand == "+":
                 first = overlap_start - segment.start
@@ -757,7 +766,10 @@ class GenomicLayout:
             else:
                 first = segment.end - overlap_end
                 last = segment.end - overlap_start + 1
+            if first == 0 and pending:
+                kept.extend(pending)
             kept.append(segment.slice(first, last))
+            pending = [] if last == segment.length else None
         return self._derive(tuple(kept))
 
     def endpoint_origin(self, first):

@@ -27,6 +27,10 @@
     "annotation_name": "ensembl",
     "annotation_version": 95,
     "transcript_id": "ENST00000304494",
+    "refseq_interval": [35, 1253],
+    "cds_start": 271,
+    "variant_offset": 237,
+    "alternate_base": "T",
     "new_start": 236,
     "stop_offset": 344
   }

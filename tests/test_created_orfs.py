@@ -10,7 +10,8 @@ from pyensembl import cached_release
 
 from varcode import (
     EffectCollection, GermlineContext, ORFDiscovery, ORFDiscoveryPolicy, Variant,
-    discover_created_orfs, discover_created_orfs_in_products, iter_candidate_effects, to_proteome,
+    discover_created_orfs, discover_created_orfs_in_products, iter_candidate_effects, iter_transcript_outcomes,
+    to_proteome,
 )
 from varcode.effect_hypotheses import RealizedTranscriptProduct
 from varcode.effects import StartGain
@@ -76,6 +77,15 @@ def test_published_cdkn2a_start_gain_has_independent_refseq_peptide(cdkn2a):
     native_modified = transcript.sequence[:start + 1] + "T" + transcript.sequence[start + 2:]
     assert native_modified[start:end] == coding
     ordinary = variant.effect_on_transcript(transcript)
+    (outcome, _), = iter_transcript_outcomes(ordinary)
+    low, high = native["refseq_interval"]
+    assert outcome.baseline.cdna_sequence == sequence[low:high]
+    assert outcome.baseline.evidence["start_codon_offset"] == native["cds_start"]
+    assert outcome.mutant.cdna_sequence == modified[low:high]
+    assert outcome.mutant.cdna_sequence[native["variant_offset"]] == native["alternate_base"]
+    candidate = outcome.mutant.translate_from(start)
+    assert candidate.protein_sequence == expected["expected_protein"]
+    assert candidate.evidence["stop_codon_offset"] == native["stop_offset"]
     report = discover_created_orfs(ordinary)
     assert report.complete
     gained, = report.effects

@@ -4,7 +4,7 @@ ORFdata catalogues supply reference observations, never patient
 translation evidence. Canonical ``effects()`` results are unchanged.
 """
 
-from dataclasses import asdict, dataclass, field, fields, is_dataclass
+from dataclasses import asdict, dataclass, field, fields, is_dataclass, replace
 from hashlib import sha256
 from typing import TYPE_CHECKING, Any, Mapping, Optional, Tuple
 
@@ -32,14 +32,6 @@ def orf_contig_name(value, reference_name=None):
     # The annotation name, so an hg19 chrM variant never matches an MT ORF (#707).
     from .contigs import annotation_contig_name
     return annotation_contig_name(str(value), reference_name)
-
-
-def _positions(transcript):
-    """Genomic position of each transcript base, in transcript order."""
-    from .circular_origin import transcript_exons
-    return tuple(p for e in transcript_exons(transcript) for p in (
-        range(e.end, e.start - 1, -1) if transcript.on_backward_strand
-        else range(e.start, e.end + 1)))
 
 
 def _model_positions(record):
@@ -777,26 +769,14 @@ def annotate_bound_orf_variants(
                     baseline=_product(view, baseline), mutant=None,
                     unresolved_reason="complete_structural_product_unavailable"))
                 continue
-            origins = []
-            for segment in mt.reference_segments or ():
-                source = segment.source
-                if not hasattr(source, "exons"):
-                    origins.extend([None] * segment.length)
-                    continue
-                positions = _positions(source)[segment.start:segment.end]
-                strand = "-" if source.on_backward_strand else "+"
-                if segment.strand == "-":
-                    positions = positions[::-1]
-                    strand = "+" if strand == "-" else "-"
-                origins.extend((source.contig, position, strand) for position in positions)
-            if mt.edits or len(origins) != len(mt.cdna_sequence):
+            from .product_comparison import structural_product
+            product = structural_product(mt)
+            if product.base_origins is None:
                 outcomes.append(ORFOutcome(effect=alternative,
                     baseline=_product(view, baseline), mutant=None,
                     unresolved_reason="structural_base_origins_unavailable"))
                 continue
-            product = RealizedTranscriptProduct(
-                view, mt.cdna_sequence, mt.mutant_protein_sequence,
-                evidence={**(mt.evidence or {}), "base_origins": origins})
+            product = replace(product, transcript=view)
             observed = annotate_orf_rna_product(view.reference_orf, product)
             outcomes.append(ORFOutcome(effect=alternative,
                 baseline=_product(view, baseline), mutant=observed.product,
@@ -915,8 +895,8 @@ def annotate_orf_rna_product(reference, product):
     # gaps. Existing metadata must agree; aliases use the shared taxonomy map.
     ReferenceContext.from_genome(product_genome, context=reference.context)
     sequence = product.cdna_sequence
-    origins = product.evidence.get("base_origins", ())
-    if sequence is None or len(sequence) != len(origins):
+    origins = product.base_origins
+    if sequence is None or origins is None or len(sequence) != len(origins):
         raise ValueError("A sequence and one base origin per nucleotide are required")
     reason = _unsupported_reference(view) or (None if view.complete else "partial_orf_rna_product_unavailable")
     if reason is not None:

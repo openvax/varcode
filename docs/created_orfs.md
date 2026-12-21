@@ -34,6 +34,54 @@ the initiation defect experimentally; this function does not infer the measured
 reduction in canonical translation or treat the entire predicted peptide as an
 observed patient peptide.
 
+## Translate a proposed start
+
+For [MLH1 c.1A>G](https://pmc.ncbi.nlm.nih.gov/articles/PMC4041856/), the
+annotated start changes from ATG to GTG. Two downstream ATGs are present
+in both sequences. Inspecting only newly created starts would miss them.
+
+```python
+from pyensembl import cached_release
+from varcode import Variant, iter_transcript_outcomes, product_coordinate_map
+
+genome = cached_release(81)
+tx = genome.transcript_by_id("ENST00000231790")
+effect = Variant("3", 36993548, "A", "G", genome=genome).effect_on_transcript(tx)
+(outcome, path), = iter_transcript_outcomes(effect)
+normal, mutant = outcome.baseline, outcome.mutant
+offsets = product_coordinate_map(normal, mutant)
+assert offsets[216:219] == ((216,), (217,), (218,))
+assert mutant.cdna_sequence[216:219] == "GTG"
+
+short = mutant.translate_from(304)  # c.89
+long = mutant.translate_from(318)   # c.103
+assert short.protein_sequence == "MLSKR"
+assert long.protein_sequence == normal.protein_sequence[34:]
+assert long.evidence["stop_codon_offset"] == 2484
+```
+
+Each product answers what the sequence would encode **if** translation
+started there. A nonstandard initiator can be proposed explicitly with
+`mutant.translate_from(216, start_codon="GTG")`. The resulting protein
+does not establish which start is used or how much protein is produced.
+Use [normal product comparisons](structural_variants.md#compare-transcript-products)
+to check residues and peptides against compatible normal isoforms.
+
+- Iterate over all `(outcome, path)` pairs when phase, splicing or fusion
+  partners vary. The path retains the original candidate evidence. An
+  unavailable pair yields `None` for the outcome. An unresolved hypothesis
+  can also have `None` for its cDNA. Skip translation in either case.
+- Start and stop offsets count from zero on the spliced cDNA, including
+  the leader. The stop offset points to the first base of the stop codon.
+  A missing stop gives a partial protein. Inspect
+  `mutant.base_origins[start:start + 3]` for the three genomic bases,
+  including starts crossing a splice or fusion junction. Genomic positions
+  are one-based and retain the strand.
+- Each map entry lists every matching normal cDNA offset. An empty tuple
+  means no match in this baseline. `None` means the mapping is uncertain.
+  A fusion is paired with the host transcript. Check the other partners
+  before calling any sequence novel.
+
 ## Common effect fields and the new model
 
 Each candidate is a `varcode.effects.StartGain` with the normal host identity and

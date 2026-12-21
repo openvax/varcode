@@ -2,15 +2,16 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, field, replace
 from functools import cached_property
-from itertools import pairwise
-from typing import Literal
+from itertools import islice, pairwise
+from typing import TYPE_CHECKING, Literal
 
 from pyensembl import Transcript
 
-from .effect_hypotheses import ClassifiedOutcome, RealizedTranscriptProduct
+from .effect_hypotheses import ClassifiedOutcome, EffectHypothesis, RealizedTranscriptProduct
+from .effect_traversal import CandidatePath, iter_candidate_paths
 from .effects.codon_tables import codon_table_for_transcript, translate_sequence
 from .errors import GenotypeConflictError
 from .genomic_layout import GenomicLayout
@@ -24,9 +25,137 @@ from .transcript_model import provider_for_genome
 from .structural_variant import StructuralVariant
 from .variant import Variant
 
+if TYPE_CHECKING:
+    from .effects.effect_classes import MutationEffect
+    from .mutant_transcript import MutantTranscript
+
 Intervals = tuple[tuple[int, int], ...]
 Source = RealizedTranscriptProduct | ClassifiedOutcome
 AMINO_ACIDS = frozenset("ACDEFGHIKLMNPQRSTVWYOU")
+
+
+def structural_product(model: MutantTranscript) -> RealizedTranscriptProduct:
+    """Project retained transcript slices onto the actual structural cDNA."""
+    from .circular_origin import TranscriptFrame
+    from .mutant_transcript import retained_cds_start
+
+    evidence = dict(model.evidence or {})
+    product = RealizedTranscriptProduct(
+        model.reference_transcript, model.cdna_sequence, model.mutant_protein_sequence,
+        evidence=evidence)
+    if model.cdna_sequence is None or "base_origins" in evidence:
+        return product
+    segments = model.reference_segments
+    if not segments or model.edits:
+        return product
+    # An edited fusion needs its realized segment lengths to identify the
+    # partner of each position. Older records have only the host's contig.
+    lengths = evidence.get("realized_segment_lengths")
+    if evidence.get("phased_point_variants") and not lengths:
+        evidence.pop("genomic_positions", None)
+        return product
+    if lengths and (len(lengths) != len(segments) or sum(lengths) != len(model.cdna_sequence)
+                    or len(evidence.get("genomic_positions", ())) != len(model.cdna_sequence)):
+        raise ValueError("Invalid realized fusion segment lengths or positions")
+    origins = []
+    inserted = []
+    for i, segment in enumerate(segments):
+        source = segment.source
+        if not hasattr(source, "exons"):
+            if segment.label == "junction_insertion":
+                inserted.extend(range(len(origins), len(origins) + segment.length))
+            origins.extend([None] * segment.length)
+            continue
+        frame = TranscriptFrame(source)
+        strand = "-" if frame.backward else "+"
+        if lengths:
+            start = len(origins)
+            positions = evidence["genomic_positions"][start:start + lengths[i]]
+        else:
+            bases = (p for e in frame.exons for p in (
+                range(e.end, e.start - 1, -1) if frame.backward else range(e.start, e.end + 1)))
+            positions = islice(bases, segment.start, segment.end)
+            if segment.strand == "-":
+                positions = reversed(tuple(positions))
+                strand = "+" if strand == "-" else "-"
+        origins.extend(None if p is None else (frame.contig, p, strand) for p in positions)
+    if len(origins) != len(model.cdna_sequence):
+        raise ValueError("Structural segments do not cover the realized cDNA")
+    evidence["base_origins"] = tuple(origins)
+    if inserted and not lengths:
+        evidence["inserted_base_offsets"] = tuple(inserted)
+    five = segments[0].source
+    if not lengths and "start_codon_offset" not in evidence and getattr(five, "contains_start_codon", False):
+        evidence["start_codon_offset"] = retained_cds_start(model, five)
+    return product
+
+
+def iter_transcript_outcomes(
+    effect: MutationEffect,
+) -> Iterator[tuple[ClassifiedOutcome | None, CandidatePath]]:
+    """Yield the paired mature products behind an effect, in candidate order.
+
+    Parameters
+    ----------
+    effect : MutationEffect
+        An annotated DNA effect. Already realized outcomes retain their
+        original hypotheses, including alternatives with identical proteins.
+
+    Yields
+    ------
+    (ClassifiedOutcome or None, CandidatePath)
+        Each baseline and mutant pair with its enclosing candidate path.
+        A missing pair gives None. An unresolved product can itself have
+        missing cDNA. An unphased fusion compares to the host transcript.
+        Include other normal partners when assessing sequence novelty.
+    """
+    from .effects.effect_classes import MutationEffect
+    from .effects.structural_fusion_models import realize_partner_segment
+    from .transcript_model import predict_transcript_model_effect
+
+    if not isinstance(effect, MutationEffect):
+        raise TypeError("Expected one MutationEffect")
+    for node, path in iter_candidate_paths(effect):
+        # A structural alternative can expose a second, bare self-candidate.
+        # Phase and evidence belong to the wrapper that introduced it.
+        candidate = next((c for c in path if c.effect is node), None)
+        if node is None or candidate is None:
+            yield None, path
+            continue
+        existing = candidate.outcomes or path[-1].outcomes
+        if existing:
+            for outcome in existing:
+                yield outcome, path
+            continue
+        tx, variant = node.reference_transcript, node.variant
+        if tx is None or variant is None:
+            yield None, path
+            continue
+        # The DNA fast path intentionally skips cDNA construction. Only
+        # rebuild a simple prediction when the caller requests its products.
+        if (candidate.source == "varcode.dna" and not candidate.uncertainty
+                and not candidate.phase and not getattr(variant, "is_structural", False)):
+            realized = predict_transcript_model_effect(getattr(node, "variants", ()) or (variant,), tx)
+            candidates = getattr(realized, "realized_candidates", ()) or ()
+            outcomes = [outcome for c in candidates for outcome in c.outcomes]
+            for outcome in outcomes or [None]:
+                yield outcome, path
+            continue
+        model = node.mutant_transcript
+        if (isinstance(tx, Transcript) and model is not None and model.is_structural and model.cdna_sequence is not None
+                and model.annotator_name == "structural_variant"):
+            if node.baseline_transcript is not None:
+                baseline = structural_product(node.baseline_transcript)
+            else:
+                cis = tuple(v for v, state in candidate.phase if state == "cis")
+                baseline = realize_partner_segment(tx, None, None, point_variants=cis)
+                if baseline is None:
+                    yield None, path
+                    continue
+            hypothesis = EffectHypothesis(phase=candidate.phase, phase_probability=None, evidence=candidate.evidence)
+            yield ClassifiedOutcome(hypothesis, node, baseline, structural_product(model)), path
+        else:
+            yield None, path
 
 
 def transcript_product(
@@ -325,6 +454,48 @@ def mapped_bases(p: RealizedTranscriptProduct) -> tuple:
             for j in range(a, b):
                 result[j] = (anchor, j - a)
     return tuple(result)
+
+
+def product_coordinate_map(
+    baseline: RealizedTranscriptProduct, mutant: RealizedTranscriptProduct,
+) -> tuple[tuple[int, ...] | None, ...]:
+    """Map each mutant base to every compatible baseline cDNA offset by origin.
+
+    Parameters
+    ----------
+    baseline, mutant : RealizedTranscriptProduct
+        Oriented products on the same reference and annotation.
+
+    Returns
+    -------
+    tuple
+        One entry per mutant base. Offsets are zero-based. Repeated origins
+        retain all matches. An empty tuple means a known origin was absent
+        from the supplied baseline. None means the origin is unknown on
+        either side of a failed lookup. Substitutions retain their locations.
+        Insertions match by flanks, sequence and within-insertion offset.
+
+    Raises
+    ------
+    ValueError
+        Missing sequence, missing host, incompatible references or malformed
+        origin evidence.
+    """
+    if (baseline.cdna_sequence is None or mutant.cdna_sequence is None
+            or baseline.transcript is None or mutant.transcript is None):
+        raise ValueError("Mapping requires two transcripts with cDNA sequences")
+    ref = getattr(baseline.transcript, "genome", None)
+    alt = getattr(mutant.transcript, "genome", None)
+    if ref is None or alt is None or reference_metadata(ref) != reference_metadata(alt):
+        raise ValueError("Products must share one reference and annotation")
+    offsets: dict[tuple, list[int]] = {}
+    before = mapped_bases(baseline)
+    for i, origin in enumerate(before):
+        if origin is not None:
+            offsets.setdefault(origin, []).append(i)
+    lookup = {key: tuple(indices) for key, indices in offsets.items()}
+    absent = None if None in before or partial_cdna(baseline) else ()
+    return tuple(None if key is None else lookup.get(key, absent) for key in mapped_bases(mutant))
 
 
 def coding_start(p: RealizedTranscriptProduct) -> int | None:

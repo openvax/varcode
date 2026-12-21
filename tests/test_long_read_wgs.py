@@ -437,6 +437,7 @@ def test_shifted_insertion_requires_legacy_source_and_consistent_span():
 
 def test_one_500_base_insertion_across_vcf_encodings(tmp_path):
     from varcode import EffectCollection, allele_key, detect_germline_overlap, local_edit
+    from varcode import iter_transcript_outcomes, product_coordinate_map
     from varcode.transcript_model import predict_transcript_model_effect
 
     # Same CFTR junction encoded literally, with INSSEQ and with Severus REF=N.
@@ -472,6 +473,11 @@ def test_one_500_base_insertion_across_vcf_encodings(tmp_path):
     coding = effects.groupby_transcript_id()["ENST00000003084"]
     assert {e.variant for e in coding} == set(calls)
     assert {e.short_description for e in coding} == {"p.V97fs"}
+    pairs = [next(iter_transcript_outcomes(e))[0] for e in coding]
+    assert len({p.mutant.cdna_sequence for p in pairs}) == 1
+    maps = [product_coordinate_map(p.baseline, p.mutant) for p in pairs]
+    assert maps[0] == maps[1] == maps[2]
+    assert maps[0].count(()) == 500
     assert {e.mutant_transcript.evidence["last_intact_exon"] for e in coding} == {before.exon_number}
     assert {e.mutant_transcript.evidence["three_prime_reentry_exon"] for e in coding} == {after.exon_number}
     segments, = {e.mutant_transcript.evidence["template_segments"] for e in coding}

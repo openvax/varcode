@@ -1,5 +1,10 @@
 # Change Log
 
+## v15.11.0
+
+- Inspect paired normal and mutant cDNA for each DNA effect with `iter_transcript_outcomes`. Map bases with `product_coordinate_map` and translate a proposed start with `product.translate_from(offset)`. The opt-in calculation leaves effect priorities unchanged (#940).
+- Keep an inherited insertion inside a retained fusion partner when both flanking bases survive the cut. Track the resulting shift in partner coordinates separately for each chromosome copy (#941).
+
 ## v15.10.0
 
 - `variant.exon_contexts()` now gives nearest-first `upstream_boundaries` and `downstream_boundaries`, including partial exons and alternatives on either strand. `flanking_exons` still returns the nearest outside exons (#937).

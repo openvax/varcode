@@ -35,6 +35,20 @@ def point(contig, start, ref, alt):
         is_structural=False)
 
 
+@pytest.mark.parametrize("strand", ["+", "-"])
+@pytest.mark.parametrize("keeps,cut,retained", [
+    ("left", 3, False), ("left", 4, True), ("right", 3, True), ("right", 4, False),
+])
+def test_breakend_preserves_insertions_with_both_flanks(strand, keeps, cut, retained):
+    layout = GenomicLayout.from_interval("a", 1, 6, strand, sequence_provider=provider)
+    edited = layout.apply_point_variant(point("a", 3, "", "TTA"))
+    side = edited.retain_genomic_side("a", cut, keeps)
+    expected = layout.retain_genomic_side("a", cut, keeps)
+    if retained:
+        expected = expected.apply_point_variant(point("a", 3, "", "TTA"))
+    assert side.materialize() == expected.materialize()
+
+
 @pytest.mark.parametrize("source,query,reference", [
     ("chr1", "1", "GRCh38"),
     ("chrUn_gl000216", "GL000216.1", "GRCh37"),

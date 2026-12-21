@@ -565,6 +565,8 @@ def test_noncanonical_without_complete_cds_remains_noncoding(tmp_path):
 
 
 def test_phased_fusion_with_cis_germline_and_somatic_variants_across_partners(tmp_path):
+    from varcode import iter_transcript_outcomes
+
     genome, _ = _make_synthetic_genome(tmp_path)
     tx_a = genome.transcript_by_id("TXA")
     tx_b = genome.transcript_by_id("TXB")
@@ -607,12 +609,39 @@ def test_phased_fusion_with_cis_germline_and_somatic_variants_across_partners(tm
         "M" + "A" * 9 + "G" * 20 + "K" * 19,              # trans germline
     }
     assert any("phasing" in c.uncertainty for c in unphased.candidates)
+    pairs = list(iter_transcript_outcomes(unphased))
+    assert len(pairs) == 2
+    for outcome, path in pairs:
+        assert outcome.hypothesis.phase == path[0].phase
+        inherited = (g_5p, "cis") in outcome.hypothesis.phase
+        expected = "V" if inherited else "A"
+        assert outcome.baseline.protein_sequence[2] == outcome.mutant.protein_sequence[2] == expected
+        assert outcome.mutant.base_origins[29][0] == "1"
+        assert outcome.mutant.base_origins[30][0] == "2"
 
     # JSON round-trip succeeds cleanly.
     restored = effect_from_json(effect_to_json(joint))
     assert isinstance(restored, GeneFusion)
     assert restored.mutant_protein_sequence == expected_prot
     assert restored.mutant_transcript.evidence["fusion_path_transcript_ids"] == ("TXA", "TXB")
+
+
+def test_inherited_insertion_shifts_partner_boundary_only_on_cis_copy(tmp_path):
+    from varcode import iter_transcript_outcomes, product_coordinate_map
+
+    genome, _ = _make_synthetic_genome(tmp_path)
+    tx = genome.transcript_by_id("TXA")
+    ins = Variant("1", 108, "", "TTA", genome=genome)
+    sv = StructuralVariant("1", 150, "BND", alt="N[2:150[", mate_contig="2", mate_start=150, genome=genome)
+    effect = sv.effect_on_transcript(tx, germline=GermlineContext.from_variants([ins]))
+    copies = {o.hypothesis.phase[0][1]: o for o, _ in iter_transcript_outcomes(effect)}
+    assert copies["trans"].mutant.base_origins[30] == ("2", 201, "+")
+    cis = copies["cis"]
+    assert cis.mutant.cdna_sequence[:33] == cis.baseline.cdna_sequence[:33]
+    assert cis.mutant.cdna_sequence[8:11] == "TTA"
+    assert cis.mutant.base_origins[8:11] == (None, None, None)
+    assert cis.mutant.base_origins[33] == ("2", 201, "+")
+    assert product_coordinate_map(cis.baseline, cis.mutant)[8:11] == ((8,), (9,), (10,))
 
 
 def test_three_gene_ordered_fusion_chain_with_cis_point_variant(tmp_path):
