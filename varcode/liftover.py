@@ -2,12 +2,10 @@
 
 from __future__ import annotations
 
-from bisect import bisect_left
 from dataclasses import dataclass
 from typing import Literal
 
 from orfdata.liftover import ChainFile, Liftover
-from orfdata.model import normalize_contig
 
 from .contigs import annotation_contig_name
 from .genome import Genome
@@ -75,30 +73,9 @@ class LiftoverBatch:
 def chain_placements(
         chain: ChainFile, contig: str, start: int, end: int,
 ) -> tuple[tuple[Placement, ...], bool]:
-    """Return all full placements and whether a block partially overlaps.
-
-    ORFdata's locate() filters out competing contigs if exactly one
-    same-contig hit exists (openvax/orfdata#253). Use its parsed block
-    index until the unfiltered public query is available. Chain offsets
-    are zero-based, with exclusive ends on both strands.
-    """
-    source = normalize_contig(contig, chain.liftover.source_build)
-    starts, widest, blocks = chain._index.get(source, ((), 0, ()))
-    low = start - 1
-    hits: set[Placement] = set()
-    partial = False
-    for i in range(bisect_left(starts, low - widest + 1), bisect_left(starts, end)):
-        left, right, target, strand, offset, size = blocks[i]
-        if right <= low:
-            continue
-        if left > low or right < end:
-            partial = True
-            continue
-        a, b = offset + low - left, offset + end - left
-        if strand == "-":
-            a, b = size - b, size - a
-        hits.add((target, strand, a + 1, b))
-    return tuple(sorted(hits)), partial
+    """Return all full 1-based inclusive placements and whether a block partially overlaps."""
+    hits, partial = chain.locate(contig, start, end)
+    return tuple(hits), partial
 
 
 def lift_variant(
