@@ -42,7 +42,7 @@ for offset in (lead, in_frame):
 unavailable = [row for row in initiation_sites(effect) if row.status == "unavailable"]
 ```
 
-For this path, ORFdata 0.73.0 gives the following sequence-based predictions.
+For this path, ORFdata's default model gives the following predictions.
 
 | Question | Result |
 |---|---|
@@ -84,6 +84,55 @@ varcode effects --genome GRCh38:81 --variant 13 32316530 A G \
   translated on request. The comparison uses the transcript's genetic
   code. Biological end completeness stays unknown unless supplied in
   `five_prime_complete` or `three_prime_complete` product evidence.
+
+## Add TITER context scores
+
+[TITER](https://academic.oup.com/bioinformatics/article/33/14/i234/3953962)
+scores a longer sequence around a potential start. Install
+`pip install 'varcode[titer]'` for the optional HDF5 reader. The 32 model
+files are separate. ORFdata verifies their checksums before loading them.
+
+```bash
+varcode effects --genome GRCh38:81 --variant 3 36993548 A G \
+  --output-csv effects.csv --initiation-csv sites.csv --titer
+```
+
+Use `--titer` for the local ORFdata cache or `ORFDATA_TITER_WEIGHTS_DIR`.
+Use `--titer-weights-dir DIR` to choose a directory or `--titer-download`
+to allow ORFdata to fetch missing files into its cache. Either option
+enables scoring. Without a TITER option the site CSV keeps its original columns.
+
+In Python, reuse one scorer across effects. Continuing the BRCA2 example above,
+
+```python
+from orfdata.models import titer_site_scorer
+
+scorers = (titer_site_scorer(),)  # Local only. Use download=True to fetch missing weights.
+paired = compare_initiation(skip.baseline, skip.mutant, extra_scorers=scorers)
+print(paired.leading_initiation.model_conflicts)
+print(paired.frame_preserving.best_offset)
+for row in initiation_sites(effect, extra_scorers=scorers):
+    if row.effect == "StartLoss" and row.alt_start in (449, 496):
+        print(row.alt_start, row.score_delta("titer_context"), row.route_changed)
+```
+
+| Mutant transcript | Candidate starts | Noderer reporter units | TITER context scores |
+|---|---|---|---|
+| MLH1 c.1A>G | c.89, c.103 | 51, 92 | 0.595583, 0.271155 |
+| BRCA2 without exon 2 | c.323, c.370 | 100, 78 | 0.222911, 0.325485 |
+
+The models favor different starts in both examples. The `leading_start`
+field stays blank and `model_conflicts` explains the disagreement. The
+original-frame starts remain c.103 and c.370, respectively.
+
+The additional columns pair `ref_noderer` with `alt_noderer` and
+`ref_titer_context` with `alt_titer_context`. The CLI uses sequence-only
+AUG scores, without a codon prior. A TITER score requires 100 unambiguous
+bases on each side and the standard genetic code. The
+`titer_context_delta` column gives alternate minus baseline when comparable.
+Missing values stay blank, with `titer_unavailable_reason` for an unscored
+pair. At identical windows, [batch rounding](https://github.com/openvax/orfdata/issues/264)
+can produce tiny nonzero differences. Neither score measures expression.
 
 ## Discover newly created starts
 

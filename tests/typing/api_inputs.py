@@ -7,7 +7,7 @@ from types import NotImplementedType
 from typing import Any, assert_type
 
 from orfdata import InitiationEfficiency, ORFRecord, ReferenceORF
-from orfdata.models import InitiationComparison
+from orfdata.models import InitiationComparison, ScoreDelta, titer_site_scorer
 from pyensembl import Exon, Transcript
 
 from varcode import (
@@ -102,6 +102,12 @@ def check_product_inputs(tx: Transcript, path: ClassifiedOutcome, germline: Germ
     assert_type(ref.base_origins, tuple[tuple[str, int, str] | None, ...] | None)
     assert_type(compare_initiation(path.baseline, path.mutant), InitiationComparison)
     assert_type(next(initiation_sites(path.effect)), InitiationSite)
+    scorers = (titer_site_scorer(),)
+    assert_type(compare_initiation(path.baseline, path.mutant, extra_scorers=scorers), InitiationComparison)
+    site = next(initiation_sites(path.effect, extra_scorers=scorers))
+    assert_type(site.score_delta("titer_context"), ScoreDelta | None)
+    assert_type(site.model_conflicts, tuple[str, ...])
+    initiation_sites(path.effect, extra_scorers=("titer",))  # ty: ignore[invalid-argument-type]
     compare_initiation(path.effect, ref)  # ty: ignore[invalid-argument-type]
     for outcome, candidates in iter_transcript_outcomes(path.effect):
         assert_type(candidates, CandidatePath)
