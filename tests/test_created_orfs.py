@@ -66,7 +66,7 @@ def cdkn2a():
 def test_published_cdkn2a_start_gain_has_independent_refseq_peptide(cdkn2a):
     from orfdata.models import CoordinateMap, TranscriptInput
     from orfdata.models import compare_initiation as compare_sequences
-    from varcode import compare_initiation
+    from varcode import compare_translation_start_sites
 
     fixture, transcript, variant = cdkn2a
     expected, native = fixture["refseq"], fixture["native"]
@@ -90,7 +90,7 @@ def test_published_cdkn2a_start_gain_has_independent_refseq_peptide(cdkn2a):
     candidate = outcome.mutant.translate_from(start)
     assert candidate.protein_sequence == expected["expected_protein"]
     assert candidate.evidence["stop_codon_offset"] == native["stop_offset"]
-    comparison = compare_initiation(outcome.baseline, outcome.mutant)
+    comparison = compare_translation_start_sites(outcome.baseline, outcome.mutant)
     # Isovar can reconstruct the identical mature molecules from the shared
     # fixture alone. Rankings use sequence and annotation, independent of alphabet.
     rna = compare_sequences(
@@ -294,7 +294,7 @@ def test_malformed_origins_and_reference_mismatch_raise():
 
 
 def test_phase_alternatives_use_actual_baseline_and_preserve_hypotheses(cdkn2a):
-    from varcode import initiation_sites
+    from varcode import translation_start_sites
 
     _, tx, variant = cdkn2a
     # G>T in the same start triplet abolishes the gained AUG if inherited in cis.
@@ -305,7 +305,7 @@ def test_phase_alternatives_use_actual_baseline_and_preserve_hypotheses(cdkn2a):
     assert sorted(len(item.effects) for item in report.assessments) == [0, 1]
     gained, = report.effects
     assert any(state == "trans" for _, state in gained.hypothesis.phase)
-    sites = list(initiation_sites(root))
+    sites = list(translation_start_sites(root))
     assert len({r.path_index for r in sites}) == 2
     assert {r.phase.split("=")[-1] for r in sites} == {"cis", "trans"}
     assert {r.phase.split("=")[-1] for r in sites if r.start_gained and r.alt_start == 236} == {"trans"}

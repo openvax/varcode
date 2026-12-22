@@ -214,7 +214,7 @@ Varcode uses the installed ones, or none, and warns with the `orfdata` command
 that installs the rest. CSV files containing extra ORFs include an `effect_json` column
 so `EffectCollection.from_csv()` can restore the complete consequences.
 
-Add [`--initiation-csv sites.csv`](created_orfs.md#compare-competing-starts)
+Add [`--translation-start-sites-csv sites.csv`](created_orfs.md#compare-competing-starts)
 to compare competing translation starts for each retained transcript path.
 This uses the installed transcript sequences and runs offline. To compare
 two models, see [optional TITER scoring](created_orfs.md#add-titer-context-scores).

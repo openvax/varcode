@@ -8,6 +8,10 @@ Varcode predicts from DNA. This is opt-in. The conventional effect and its
 priority stay intact. A gained or lost start can change access to downstream
 starts even when their own flanking bases are unchanged.
 
+Use `translation_start_sites(effect)` to stream one `TranslationStartSite` per
+candidate on each transcript path. Use `compare_translation_start_sites(baseline, mutant)`
+to inspect the full ORFdata comparison for one pair of spliced sequences.
+
 For [BRCA2 c.67+3A>G](https://pmc.ncbi.nlm.nih.gov/articles/PMC4041856/),
 inspect the exon-2 omission alongside the unchanged and unresolved paths.
 The example uses Ensembl 81. It requires no alignments or external model weights.
@@ -15,8 +19,8 @@ The example uses Ensembl 81. It requires no alignments or external model weights
 ```python
 from pyensembl import cached_release
 from varcode import (
-    Variant, compare_initiation, compare_transcript_products,
-    initiation_sites, iter_transcript_outcomes,
+    Variant, compare_translation_start_sites, compare_transcript_products,
+    translation_start_sites, iter_transcript_outcomes,
 )
 from varcode.effects import StartLoss
 
@@ -25,7 +29,7 @@ tx = genome.transcript_by_id("ENST00000380152")
 effect = Variant("13", 32316530, "A", "G", genome=genome).effect_on_transcript(tx)
 skip, = [o for o, path in iter_transcript_outcomes(effect)
          if o is not None and isinstance(o.effect, StartLoss)]
-changes = compare_initiation(skip.baseline, skip.mutant)
+changes = compare_translation_start_sites(skip.baseline, skip.mutant)
 lead = changes.leading_initiation.primary_offset
 in_frame = changes.frame_preserving.best_offset
 print(lead, in_frame, changes.canonical_output.direction)
@@ -39,7 +43,7 @@ for offset in (lead, in_frame):
     difference, = compare_transcript_products([proposed], normals=[skip.baseline]).paths
     print(difference.novel_residues)
 
-unavailable = [row for row in initiation_sites(effect) if row.status == "unavailable"]
+unavailable = [row for row in translation_start_sites(effect) if row.status == "unavailable"]
 ```
 
 For this path, ORFdata's default model gives the following predictions.
@@ -61,7 +65,7 @@ Run the same comparison from the command line with a separate site file.
 
 ```bash
 varcode effects --genome GRCh38:81 --variant 13 32316530 A G \
-  --output-csv effects.csv --initiation-csv sites.csv
+  --output-csv effects.csv --translation-start-sites-csv sites.csv
 ```
 
 - `effect_index` is the zero-based data row in the effects file after any
@@ -77,7 +81,7 @@ varcode effects --genome GRCh38:81 --variant 13 32316530 A G \
   records a missing pair or sequence, ambiguous placement, or unsupported
   translation. Loss of all exons can yield `empty_mutant_sequence`, while
   an unresolved sequence gives `missing_transcript_sequence`.
-  Direct `compare_initiation` calls raise `ValueError` for these
+  Direct `compare_translation_start_sites` calls raise `ValueError` for these
   inputs. A repeated alternate copy can map to the same normal base. A base
   with several possible normal origins cannot be paired uniquely.
 - The table streams all sites, including retained starts. Proteins are
@@ -94,7 +98,7 @@ files are separate. ORFdata verifies their checksums before loading them.
 
 ```bash
 varcode effects --genome GRCh38:81 --variant 3 36993548 A G \
-  --output-csv effects.csv --initiation-csv sites.csv --titer
+  --output-csv effects.csv --translation-start-sites-csv sites.csv --titer
 ```
 
 Use `--titer` for the local ORFdata cache or `ORFDATA_TITER_WEIGHTS_DIR`.
@@ -108,10 +112,10 @@ In Python, reuse one scorer across effects. Continuing the BRCA2 example above,
 from orfdata.models import titer_site_scorer
 
 scorers = (titer_site_scorer(),)  # Local only. Use download=True to fetch missing weights.
-paired = compare_initiation(skip.baseline, skip.mutant, extra_scorers=scorers)
+paired = compare_translation_start_sites(skip.baseline, skip.mutant, extra_scorers=scorers)
 print(paired.leading_initiation.model_conflicts)
 print(paired.frame_preserving.best_offset)
-for row in initiation_sites(effect, extra_scorers=scorers):
+for row in translation_start_sites(effect, extra_scorers=scorers):
     if row.effect == "StartLoss" and row.alt_start in (449, 496):
         print(row.alt_start, row.score_delta("titer_context"), row.route_changed)
 ```

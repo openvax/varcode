@@ -14,7 +14,7 @@ from varcode import (
     AssembledAllele, ExonBoundary, ExonContext,
     Candidate, CandidatePath, classification_priority, get_effect_candidates,
     iter_candidate_effects, iter_candidate_paths, iter_transcript_outcomes,
-    ClassifiedOutcome, product_coordinate_map, compare_initiation, initiation_sites, InitiationSite,
+    ClassifiedOutcome, product_coordinate_map, compare_translation_start_sites, translation_start_sites, TranslationStartSite,
     ContigResolution, ContigResolver, CrypticSplicePolicy,
     DNAEffectAnnotator, EffectAnnotator, EffectCandidate, EffectCollection, EffectReference,
     EffectSummary, EvidenceSummary, FeatureContext, InvariantSummary, OutcomeSummary,
@@ -100,15 +100,15 @@ def check_product_inputs(tx: Transcript, path: ClassifiedOutcome, germline: Germ
     ref = transcript_product(tx)
     assert_type(ref, RealizedTranscriptProduct)
     assert_type(ref.base_origins, tuple[tuple[str, int, str] | None, ...] | None)
-    assert_type(compare_initiation(path.baseline, path.mutant), InitiationComparison)
-    assert_type(next(initiation_sites(path.effect)), InitiationSite)
+    assert_type(compare_translation_start_sites(path.baseline, path.mutant), InitiationComparison)
+    assert_type(next(translation_start_sites(path.effect)), TranslationStartSite)
     scorers = (titer_site_scorer(),)
-    assert_type(compare_initiation(path.baseline, path.mutant, extra_scorers=scorers), InitiationComparison)
-    site = next(initiation_sites(path.effect, extra_scorers=scorers))
+    assert_type(compare_translation_start_sites(path.baseline, path.mutant, extra_scorers=scorers), InitiationComparison)
+    site = next(translation_start_sites(path.effect, extra_scorers=scorers))
     assert_type(site.score_delta("titer_context"), ScoreDelta | None)
     assert_type(site.model_conflicts, tuple[str, ...])
-    initiation_sites(path.effect, extra_scorers=("titer",))  # ty: ignore[invalid-argument-type]
-    compare_initiation(path.effect, ref)  # ty: ignore[invalid-argument-type]
+    translation_start_sites(path.effect, extra_scorers=("titer",))  # ty: ignore[invalid-argument-type]
+    compare_translation_start_sites(path.effect, ref)  # ty: ignore[invalid-argument-type]
     for outcome, candidates in iter_transcript_outcomes(path.effect):
         assert_type(candidates, CandidatePath)
         assert_type(outcome, ClassifiedOutcome | None)

@@ -1,5 +1,10 @@
 # Change Log
 
+## v15.14.0
+
+- Use `translation_start_sites(effect)` for rows of type `TranslationStartSite` and `compare_translation_start_sites(baseline, mutant)` for a paired comparison. The CLI option is `--translation-start-sites-csv`. Scores, offsets, CSV columns and effect priorities are unchanged.
+- Existing direct imports of `initiation_sites`, `InitiationSite` and `compare_initiation` and the `--initiation-csv` option still work. Star imports and autocomplete use the new names.
+
 ## v15.13.0
 
 - Pass ORFdata site scorers to `compare_initiation` and `initiation_sites` with `extra_scorers`. Rows retain paired scores, units, missing values and model disagreements. Requires ORFdata 0.75.0 or later (#940).

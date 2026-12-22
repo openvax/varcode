@@ -132,11 +132,14 @@ for a splice example and the site CSV. Use
 [optional TITER scoring](created_orfs.md#add-titer-context-scores) to inspect
 paired context scores and model disagreements.
 
-::: varcode.compare_initiation
+<a id="varcode.compare_initiation"></a>
+::: varcode.compare_translation_start_sites
 
-::: varcode.initiation_sites
+<a id="varcode.initiation_sites"></a>
+::: varcode.translation_start_sites
 
-::: varcode.InitiationSite
+<a id="varcode.InitiationSite"></a>
+::: varcode.TranslationStartSite
 
 ## Protein collections
 

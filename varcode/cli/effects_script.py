@@ -39,13 +39,13 @@ def add_effects_args(parser):
         help="CSV output: variant coordinates, gene/transcript IDs, effect type and description, plus SV fields",
     )
     parser.add_argument(
-        "--initiation-csv", metavar="PATH",
-        help="Write an additional CSV of competing translation starts for each retained effect and "
+        "--translation-start-sites-csv", "--initiation-csv", metavar="PATH",
+        help="Write an additional CSV of competing translation start sites for each retained effect and "
              "transcript path. Includes mapped start and stop bases, phase and unresolved comparisons.",
     )
     parser.add_argument(
         "--titer", action="store_true",
-        help="Add TITER context scores to --initiation-csv using ORFDATA_TITER_WEIGHTS_DIR "
+        help="Add TITER context scores to --translation-start-sites-csv using ORFDATA_TITER_WEIGHTS_DIR "
              "or the local ORFdata cache. Requires varcode[titer].",
     )
     parser.add_argument(
@@ -58,7 +58,7 @@ def add_effects_args(parser):
     )
     parser.add_argument(
         "--extra-orfs", action="append", metavar="EVIDENCE",
-        help="Add ORFdata consequences and predicted AUG initiation changes. "
+        help="Add ORFdata consequences and predicted changes at AUG start sites. "
              "Choose all, ribosome, ms, proteomics or immunopeptidomics. "
              "Repeat to include ORFs with any selected evidence. Uses the ORF catalogues "
              "installed for the genome; `orfdata setup` installs more.",
@@ -97,11 +97,11 @@ arg_parser = make_variants_parser(
 add_effects_args(arg_parser)
 
 
-def write_initiation_csv(stream, effects, titer_scorer):
+def write_translation_start_sites_csv(stream, effects, titer_scorer):
     """Keep the original site columns and append paired model scores on request."""
-    from ..initiation import InitiationSite, initiation_sites
+    from ..translation_starts import TranslationStartSite, translation_start_sites
 
-    fields = tuple(f for f in InitiationSite._fields if f not in ("score_deltas", "model_conflicts"))
+    fields = tuple(f for f in TranslationStartSite._fields if f not in ("score_deltas", "model_conflicts"))
     values = attrgetter(*fields)
     scorers = (titer_scorer,) if titer_scorer is not None else ()
     extra = (
@@ -111,7 +111,7 @@ def write_initiation_csv(stream, effects, titer_scorer):
     writer = csv.writer(stream)
     writer.writerow(("effect_index", *fields, *extra))
     for index, effect in enumerate(effects):
-        for site in initiation_sites(effect, extra_scorers=scorers):
+        for site in translation_start_sites(effect, extra_scorers=scorers):
             row = (index, *values(site))
             if scorers:
                 noderer = site.score_delta("noderer2014")
@@ -151,17 +151,17 @@ def main(args_list=None):
     with exit_on_user_error(arg_parser, errors=(ValueError, OSError, ImportError)):
         if args.output_csv:
             check_output_directory(args.output_csv)
-        if args.initiation_csv:
-            check_output_directory(args.initiation_csv)
-            destination = Path(args.initiation_csv).resolve()
+        if args.translation_start_sites_csv:
+            check_output_directory(args.translation_start_sites_csv)
+            destination = Path(args.translation_start_sites_csv).resolve()
             other_files = [args.output_csv, args.genome_fasta, *args.vcf, *args.maf,
                            *args.germline_vcf, *args.json_variants]
             if any(destination == Path(f).resolve() for f in other_files if f):
-                raise ValueError("--initiation-csv requires a separate path from the inputs and --output-csv")
+                raise ValueError("--translation-start-sites-csv requires a separate path from the inputs and --output-csv")
         titer_scorer = None
         if args.titer or args.titer_weights_dir is not None or args.titer_download:
-            if not args.initiation_csv:
-                raise ValueError("TITER scoring requires --initiation-csv")
+            if not args.translation_start_sites_csv:
+                raise ValueError("TITER scoring requires --translation-start-sites-csv")
             from orfdata.models import titer_site_scorer
 
             directory = args.titer_weights_dir
@@ -203,9 +203,9 @@ def main(args_list=None):
 
     effects = effects.clone_with_new_elements(list(effects) + failures)
 
-    if args.initiation_csv:
-        with exit_on_user_error(arg_parser), open(args.initiation_csv, "w", newline="") as stream:
-            write_initiation_csv(stream, effects, titer_scorer)
+    if args.translation_start_sites_csv:
+        with exit_on_user_error(arg_parser), open(args.translation_start_sites_csv, "w", newline="") as stream:
+            write_translation_start_sites_csv(stream, effects, titer_scorer)
 
     effects_dataframe = effects.to_dataframe(include_archive=True)
     if args.skip_errors or failures:
