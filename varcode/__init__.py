@@ -115,10 +115,10 @@ if _TYPE_CHECKING:
         load_orf_catalog as load_orf_catalog,
         predict_orf_effects as predict_orf_effects,
     )
-    from .initiation import (
-        InitiationSite as InitiationSite,
-        compare_initiation as compare_initiation,
-        initiation_sites as initiation_sites,
+    from .translation_starts import (
+        TranslationStartSite as TranslationStartSite,
+        compare_translation_start_sites as compare_translation_start_sites,
+        translation_start_sites as translation_start_sites,
     )
     from .orf_discovery import (
         DiscoveredORF as DiscoveredORF,
@@ -307,9 +307,9 @@ _PUBLIC_MODULES = {
     "ORFDiscoveryPolicy": ".orf_discovery",
     "discover_created_orfs": ".orf_discovery",
     "discover_created_orfs_in_products": ".orf_discovery",
-    "InitiationSite": ".initiation",
-    "compare_initiation": ".initiation",
-    "initiation_sites": ".initiation",
+    "TranslationStartSite": ".translation_starts",
+    "compare_translation_start_sites": ".translation_starts",
+    "translation_start_sites": ".translation_starts",
     "DNAEffectAnnotator": ".dna_annotator",
     "EffectSummary": ".effect_summary",
     "EvidenceSummary": ".effect_summary",
@@ -325,6 +325,9 @@ __all__ = list(_PUBLIC_MODULES)
 
 # Existing direct imports stay available without appearing in dir() or star imports.
 _IMPORT_ONLY = {
+    "InitiationSite": (".translation_starts", "TranslationStartSite"),
+    "compare_initiation": (".translation_starts", "compare_translation_start_sites"),
+    "initiation_sites": (".translation_starts", "translation_start_sites"),
     "reference_base": (".genome_sequence", "reference_base"),
     "reference_range": (".genome_sequence", "reference_range"),
     "apply_germline_to_transcript": (".germline", "apply_germline_to_transcript"),

@@ -1,4 +1,4 @@
-"""Proposed initiation sites on DNA-predicted products, GRCh38 Ensembl 81."""
+"""Proposed translation start sites on DNA-predicted products, GRCh38 Ensembl 81."""
 
 from dataclasses import replace
 
@@ -7,7 +7,7 @@ from pyensembl import cached_release
 
 from varcode import (
     StructuralVariant, Variant, compare_transcript_products, iter_transcript_outcomes, parse_symbolic_alt,
-    product_coordinate_map, compare_initiation, initiation_sites,
+    product_coordinate_map, compare_translation_start_sites, translation_start_sites,
 )
 from varcode.effects import StartLoss
 
@@ -40,7 +40,7 @@ def test_mlh1_start_loss_retains_both_proposed_downstream_products():
     assert long.evidence["stop_codon_offset"] == 2484
     assert long.evidence["conditional_translation"]
     assert alt.evidence["start_codon_offset"] == 216
-    comparison = compare_initiation(ref, alt)
+    comparison = compare_translation_start_sites(ref, alt)
     assert comparison.lost_annotated_start.alt_codon == "GTG"
     assert comparison.pair_for_alt(304).alt_candidate.aa_length == 5
     assert comparison.leading_initiation.primary_offset == comparison.frame_preserving.best_offset == 318
@@ -73,7 +73,7 @@ def test_brca2_skip_is_one_hypothesis_and_moves_both_candidate_sites():
     long = skip.mutant.translate_from(496)
     assert long.protein_sequence == tx.protein_sequence[123:]
     assert len(long.protein_sequence) == 3295
-    comparison = compare_initiation(skip.baseline, skip.mutant)
+    comparison = compare_translation_start_sites(skip.baseline, skip.mutant)
     assert comparison.lost_annotated_start.status == "lost_deleted"
     assert comparison.leading_initiation.primary_offset == 449
     assert comparison.frame_preserving.best_offset == 496
@@ -81,7 +81,7 @@ def test_brca2_skip_is_one_hypothesis_and_moves_both_candidate_sites():
     for pos in (449, 496):
         site = comparison.pair_for_alt(pos)
         assert site.route_changed and site.noderer_delta.delta == 0
-    rows = list(initiation_sites(effect))
+    rows = list(translation_start_sites(effect))
     assert {r.path_index for r in rows} == set(range(len(pairs)))
     missing_rows = [r for r in rows if r.status == "unavailable"]
     assert len(missing_rows) == 2
@@ -103,7 +103,7 @@ def test_brca1_frameshift_changes_the_first_stop_and_retains_downstream_starts()
     assert short.protein_sequence == effect.mutant_protein_sequence
     assert len(short.protein_sequence) == 38
     assert short.evidence["stop_codon_offset"] == 233
-    site = next(s for s in initiation_sites(effect) if s.alt_start == 119)
+    site = next(s for s in translation_start_sites(effect) if s.alt_start == 119)
     assert site.status == "retained" and site.stop_changed and site.alt_stop == 233
     assert site.alt_aa_length == 38 and site.alt_start_bases == site.ref_start_bases
     assert site.alt_stop_bases != site.ref_stop_bases
@@ -131,7 +131,7 @@ def test_fast_path_preserves_leader_and_coding_changes(position, ref, alt, chang
     assert outcome.mutant.cdna_sequence[216 + position - 36993548] == alt
     assert (outcome.mutant.protein_sequence != outcome.baseline.protein_sequence) == changed
     assert outcome.mutant.evidence["start_codon_offset"] == 216
-    site = next(s for s in initiation_sites(effect) if s.ref_start == 216)
+    site = next(s for s in translation_start_sites(effect) if s.ref_start == 216)
     assert site.kozak_changed and site.coding_flank_changed == changed
     assert site.noderer_delta != 0 and site.frame_start == 216
     if changed:
@@ -157,7 +157,7 @@ def test_tmprss2_erg_start_in_partner_leaves_the_join_untranslated():
     assert translated.base_origins[start] == ("21", 38445543, "-")
     assert translated.evidence["stop_codon_offset"] == 1498
     assert not p.protein_sequence
-    comparison = compare_initiation(fusion.baseline, p)
+    comparison = compare_translation_start_sites(fusion.baseline, p)
     assert 79 in comparison.alternate.transcript.junction_offsets
     assert comparison.leading_initiation.primary_offset == start
     assert comparison.pair_for_alt(start).alt_candidate.stop_offset == 1498
@@ -178,10 +178,10 @@ def test_origin_lookup_distinguishes_repeated_inserted_and_unknown_bases():
     assert product_coordinate_map(clipped, inserted)[1] is None
     assert product_coordinate_map(clipped, inserted)[2] == (1,)
     with pytest.raises(ValueError, match="ambiguous_base_origin"):
-        compare_initiation(twice, ref)
+        compare_translation_start_sites(twice, ref)
     with pytest.raises(ValueError, match="ambiguous_base_origin"):
-        compare_initiation(ref, unknown)
-    assert compare_initiation(ref, twice).coordinate_map.map_ref_to_all_alts(1) == (1, 10)
+        compare_translation_start_sites(ref, unknown)
+    assert compare_translation_start_sites(ref, twice).coordinate_map.map_ref_to_all_alts(1) == (1, 10)
 
 
 def test_join_and_inserted_start_keep_three_individual_origins():
@@ -194,7 +194,7 @@ def test_join_and_inserted_start_keep_three_individual_origins():
     assert product_coordinate_map(ref, joined)[:3] == ((0,), (4,), (5,))
     assert product_coordinate_map(ref, inserted)[:3] == ((0,), (), (5,))
     for mutant in (joined, inserted):
-        site = compare_initiation(ref, mutant).pair_for_alt(0)
+        site = compare_translation_start_sites(ref, mutant).pair_for_alt(0)
         assert site.start_gained and site.origin_kind == "crosses_join"
         assert site.alt_candidate.stop_offset == 6
 
@@ -207,7 +207,7 @@ def test_explicit_start_requires_a_complete_sense_triplet_and_preserves_code():
         assert result.protein_sequence == expected
         assert result.evidence["translation_table"] == table
         assert result.evidence["stop_codon_offset"] == 3 * len(expected)
-        site = compare_initiation(p, p).pair_for_alt(0)
+        site = compare_translation_start_sites(p, p).pair_for_alt(0)
         assert site.alt_candidate.stop_offset == result.evidence["stop_codon_offset"]
         if table == 2:
             assert site.noderer_delta.delta is None
@@ -238,7 +238,7 @@ def test_hr_loses_the_inhibitory_u2hr_start_on_reverse_strand():
     g = cached_release(81)
     tx = g.transcript_by_id("ENST00000381418")
     effect = Variant("8", 22130707, "A", "G", genome=g).effect_on_transcript(tx)
-    site, = [s for s in initiation_sites(effect) if s.ref_start == 1160]
+    site, = [s for s in translation_start_sites(effect) if s.ref_start == 1160]
     assert (site.ref_codon, site.alt_codon, site.ref_aa_length) == ("ATG", "ACG", 34)
     assert site.start_lost and site.canonical_output == "increased"
     assert site.ref_start_bases == "8:22130708:-|8:22130707:-|8:22130706:-"
@@ -250,7 +250,7 @@ def test_hpr_gained_aug_and_upstream_stop_shift_have_conflicting_effects():
     tx = g.transcript_by_id("ENST00000356967")
     effect = Variant("16", 72073929, "C", "T", genome=g).effect_on_transcript(tx)
     (pair, _), = iter_transcript_outcomes(effect)
-    result = compare_initiation(pair.baseline, pair.mutant)
+    result = compare_translation_start_sites(pair.baseline, pair.mutant)
     assert result.pair_for_alt(68).start_gained
     previous = result.pair_for_ref(27)
     assert previous.stop_changed and previous.alt_candidate.stop_offset == 69
@@ -264,14 +264,14 @@ def test_nsd2_gained_aug_and_clipped_unannotated_leader():
     tx = g.transcript_by_id("ENST00000382888")
     effect = Variant("4", 1952809, "G", "A", genome=g).effect_on_transcript(tx)
     (pair, _), = iter_transcript_outcomes(effect)
-    result = compare_initiation(pair.baseline, pair.mutant)
+    result = compare_translation_start_sites(pair.baseline, pair.mutant)
     gained = result.pair_for_alt(184)
     assert gained.start_gained and (gained.ref_codon, gained.alt_codon) == ("GTG", "ATG")
     fragment = slice(73, 223)
     ref, alt = [product(tx, p.cdna_sequence[fragment], p.base_origins[fragment],
                         five_prime_complete=False, three_prime_complete=False)
                 for p in (pair.baseline, pair.mutant)]
-    clipped = compare_initiation(ref, alt)
+    clipped = compare_translation_start_sites(ref, alt)
     assert clipped.alternate.transcript.five_prime_complete is False
     assert clipped.reference.transcript.cds_start is None
     assert clipped.leading_initiation.uncertain_access
@@ -279,14 +279,32 @@ def test_nsd2_gained_aug_and_clipped_unannotated_leader():
     assert clipped.pair_for_alt(111).start_gained
 
 
-def test_initiation_csv_links_each_retained_effect_and_preserves_default_annotation(tmp_path):
+def test_existing_site_imports_and_saved_rows_match_the_new_names():
+    import pickle
+    from varcode import InitiationSite, TranslationStartSite, compare_initiation, initiation_sites
+
+    genome = cached_release(81)
+    tx = genome.transcript_by_id("ENST00000231790")
+    effect = Variant("3", 36993548, "A", "G", genome=genome).effect_on_transcript(tx)
+    (pair, _), = iter_transcript_outcomes(effect)
+    old = compare_initiation(pair.baseline, pair.mutant)
+    assert old == compare_translation_start_sites(pair.baseline, pair.mutant)
+    rows = list(translation_start_sites(effect))
+    assert list(initiation_sites(effect)) == rows
+    # Protocol 0 global reference used by existing pickles of site records.
+    old_type = pickle.loads(b"cvarcode.initiation\nInitiationSite\n.")
+    assert old_type is InitiationSite is TranslationStartSite
+    assert old_type(*rows[0]) == rows[0]
+
+
+def test_translation_start_sites_csv_links_each_retained_effect_and_preserves_default_annotation(tmp_path):
     import csv
     from varcode.cli.effects_script import main
 
     args = ["--genome", "GRCh38:81", "--variant", "3", "36993548", "A", "G"]
     normal, reported, sites = [tmp_path / f"{name}.csv" for name in ("normal", "reported", "sites")]
     main([*args, "--output-csv", str(normal)])
-    main([*args, "--output-csv", str(reported), "--initiation-csv", str(sites)])
+    main([*args, "--output-csv", str(reported), "--translation-start-sites-csv", str(sites)])
     with normal.open() as f, reported.open() as g:
         effects = list(csv.DictReader(f))
         assert effects == list(csv.DictReader(g))
@@ -298,8 +316,11 @@ def test_initiation_csv_links_each_retained_effect_and_preserves_default_annotat
     site, = [r for r in rows if int(r["effect_index"]) == expected and r["ref_start"] == "216"]
     assert site["effect"] == "StartLoss" and site["start_lost"] == "True"
     assert site["leading_start"] == "318" and site["noderer_delta"] == ""
+    previous = tmp_path / "previous.csv"
+    main([*args, "--output-csv", str(reported), "--initiation-csv", str(previous)])
+    assert previous.read_bytes() == sites.read_bytes()
     with pytest.raises(SystemExit):
-        main([*args, "--output-csv", str(normal), "--initiation-csv", str(normal)])
+        main([*args, "--output-csv", str(normal), "--translation-start-sites-csv", str(normal)])
 
 
 def test_titer_csv_preserves_paired_units_missing_scores_and_model_conflicts(tmp_path, monkeypatch):
@@ -326,7 +347,7 @@ def test_titer_csv_preserves_paired_units_missing_scores_and_model_conflicts(tmp
     monkeypatch.setattr(models, "titer_site_scorer", load_scorer)
     sites = tmp_path / "sites.csv"
     main(["--genome", "GRCh38:81", "--variant", "3", "36993548", "A", "G",
-          "--initiation-csv", str(sites), "--output-csv", str(tmp_path / "effects.csv"),
+          "--translation-start-sites-csv", str(sites), "--output-csv", str(tmp_path / "effects.csv"),
           "--titer-weights-dir", str(tmp_path)])
     assert loads == [(tmp_path, False)]
     with sites.open() as stream:
@@ -348,12 +369,12 @@ def test_titer_requires_site_output_and_verifies_weights_before_writing(tmp_path
     args = ["--variant", "3", "36993548", "A", "G"]
     with pytest.raises(SystemExit):
         main([*args, "--titer-download"])
-    assert "requires --initiation-csv" in capsys.readouterr().err
+    assert "requires --translation-start-sites-csv" in capsys.readouterr().err
     sites = tmp_path / "sites.csv"
     sites.write_text("previous results")
     (tmp_path / "bestmodel_0.hdf5").write_bytes(b"truncated")
     with pytest.raises(SystemExit):
-        main([*args, "--initiation-csv", str(sites), "--titer-weights-dir", str(tmp_path)])
+        main([*args, "--translation-start-sites-csv", str(sites), "--titer-weights-dir", str(tmp_path)])
     assert "bestmodel_0" in capsys.readouterr().err
     assert sites.read_text() == "previous results"
 
@@ -369,7 +390,7 @@ def test_local_titer_ensemble_brca2_unchanged_context_and_changed_route():
     genome = cached_release(81)
     tx = genome.transcript_by_id("ENST00000380152")
     effect = Variant("13", 32316530, "A", "G", genome=genome).effect_on_transcript(tx)
-    rows = {r.alt_start: r for r in initiation_sites(effect, extra_scorers=(scorer,)) if r.effect == "StartLoss"}
+    rows = {r.alt_start: r for r in translation_start_sites(effect, extra_scorers=(scorer,)) if r.effect == "StartLoss"}
     for offset, expected in ((449, 0.222911), (496, 0.325485)):
         site = rows[offset]
         score = site.score_delta("titer_context")
@@ -384,14 +405,14 @@ def test_unsupported_genetic_code_does_not_silently_use_standard():
     seq = "ATGTGATAA"
     p = product(host(seq, table=4), seq)
     with pytest.raises(ValueError, match="unsupported_genetic_code"):
-        compare_initiation(p, p)
+        compare_translation_start_sites(p, p)
 
 
 def test_loss_of_all_exons_has_an_empty_product_instead_of_a_missing_sequence():
     genome = cached_release(81)
     tx = genome.transcript_by_id("ENST00000231790")
     deletion = StructuralVariant("3", tx.start - 15, "DEL", end=tx.end + 15, genome=genome)
-    row, = initiation_sites(deletion.effect_on_transcript(tx))
+    row, = translation_start_sites(deletion.effect_on_transcript(tx))
     assert row.effect == "ExonLoss"
     assert row.status == "unavailable" and row.reason == "empty_mutant_sequence"
     assert row.leading_start is None and row.canonical_output is None
