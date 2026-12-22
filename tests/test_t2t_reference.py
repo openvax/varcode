@@ -15,7 +15,7 @@ from importlib.resources import files
 
 import orfdata
 import pytest
-
+from orfdata.genomes import pinned_genomes, resolve_pinned_genome
 from pyensembl import Genome
 
 from varcode import InvalidContigError, ReferenceMismatchError, Variant, VariantCollection, load_vcf
@@ -30,7 +30,7 @@ RCRS = "NC_012920.1"
 @pytest.fixture(scope="module")
 def chm13_with_rcrs(tmp_path_factory):
     """The CHM13 fixture with ORFdata's packaged rCRS MT annotation appended."""
-    t2t, = orfdata.pinned_genomes(species="human")
+    t2t, = pinned_genomes(species="human")
     assets = t2t.mitochondria[RCRS]["assets"]
     packaged = {role: files("orfdata").joinpath(asset["resource"]) for role, asset in assets.items()}
     directory = tmp_path_factory.mktemp("chm13-rcrs")
@@ -54,7 +54,7 @@ def chm13_with_rcrs(tmp_path_factory):
 def installed(chm13_with_rcrs, monkeypatch):
     """Every T2T name opens the fixture, as an installed t2t-chm13 would."""
     def load_genome(name, **kwargs):
-        assert orfdata.genomes._pinned(name).name == "t2t-chm13"
+        assert resolve_pinned_genome(name).name == "t2t-chm13"
         return chm13_with_rcrs
     monkeypatch.setattr(orfdata, "load_genome", load_genome)
     return chm13_with_rcrs

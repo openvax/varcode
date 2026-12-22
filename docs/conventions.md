@@ -67,7 +67,7 @@ The following legacy names were deprecated in 11.x and removed in 12.0 (#693):
 | `load_vcf_fast` | `load_vcf` |
 | `detect_loh` | `detect_germline_overlap` for allele matching |
 | `"realized"`, `RealizedEffectAnnotator`, `predict_realized_effect` (`varcode.realized_effects`) | Default `"dna"` (`DNAEffectAnnotator`) and `predict_transcript_model_effect` |
-| `varcode.uorf` (`UORFAnnotation`, `ORFTranscript`, `load_uorf_catalog`, `annotate_uorf_variants`, `annotate_uorf_product`, `predict_uorf_effects`) | `varcode.orf` (`ORFAnnotation`, `record.bind(transcript)`, `orfdata.load_uorf_catalog` / `load_orf_catalog`, `annotate_orf_variants`, `annotate_orf_rna_product`, `predict_orf_effects`) |
+| `varcode.uorf` (`UORFAnnotation`, `ORFTranscript`, `load_uorf_catalog`, `annotate_uorf_variants`, `annotate_uorf_product`, `predict_uorf_effects`) | `varcode.orf` (`ORFAnnotation`, `record.bind(transcript)`, `orfdata.load_catalog` / `load_orf_catalog`, `annotate_orf_variants`, `annotate_orf_rna_product`, `predict_orf_effects`) |
 
 Saved Variant JSON that stores the genome under its old `"ensembl"` key and
 saved CSV/proteome metadata referencing `"realized"` still load cleanly

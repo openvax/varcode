@@ -22,7 +22,7 @@ from varcode.nucleotides import reverse_complement
 
 @pytest.fixture(scope="module")
 def catalog():
-    return orfdata.load_uorf_catalog()
+    return orfdata.load_catalog()
 
 
 @pytest.fixture(scope="module")
@@ -185,8 +185,10 @@ class Transcript:
                 blocks[-1][1] = p
             else:
                 blocks.append([p, p])
-        return orfdata.UORFRecord("test-orf", "gene", "GENE", "test", "1", self.strand,
-                                  tuple(map(tuple, blocks)), "MKPG", "uORF", (), ())
+        return orfdata.ORFRecord(
+            "test-orf", "gene", "GENE", "test", "1", self.strand,
+            tuple(map(tuple, blocks)), "MKPG", "uORF", (), (),
+            taxon_id=9606, species="homo_sapiens", source="gencode_phase1")
 
     def variant(self, offset, ref, alt):
         position = self.positions[offset]
