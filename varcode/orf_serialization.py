@@ -113,7 +113,8 @@ class ReferenceTranscriptSnapshot(Serializable):
             Serializable snapshot preserving codon coordinates, exons, gene
             boundaries, and genome context without requiring a live Ensembl DB.
         """
-        from orfdata import SourceRNA
+        from orfdata.rna import SourceRNA
+
         if isinstance(transcript, SourceRNA):
             return transcript
         names = (

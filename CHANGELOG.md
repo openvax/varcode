@@ -1,5 +1,9 @@
 # Change Log
 
+## v15.14.1
+
+- Use public ORFdata APIs in the T2T reference tests, ORF examples and transcript serialization. This restores test compatibility with ORFdata 0.78.0 and keeps the minimum at 0.75.0 (#947).
+
 ## v15.14.0
 
 - Use `translation_start_sites(effect)` for rows of type `TranslationStartSite` and `compare_translation_start_sites(baseline, mutant)` for a paired comparison. The CLI option is `--translation-start-sites-csv`. Scores, offsets, CSV columns and effect priorities are unchanged.

@@ -262,12 +262,12 @@ alone, one outcome is scorable and two splice alternatives remain unresolved.
 
 ```python
 import json
-from orfdata import load_uorf_catalog
+from orfdata import load_catalog
 from pyensembl import cached_release
 from varcode import Variant
 
 genome = cached_release(95)
-record = load_uorf_catalog().get("c10norep100")
+record = load_catalog().get("c10norep100")
 reference = record.bind(genome.transcript_by_id(record.transcript_id))
 variant = Variant("10", 72088991, "C", "G", genome=genome)
 effects = variant.effects(extra_orfs=[reference])
@@ -352,8 +352,9 @@ support and unresolved polarity/initiation status.
 
 The legacy `varcode.uorf` compatibility module was removed in 12.0; ORFdata
 installs with Varcode, so there is no ORF extra. Use `varcode.orf` and the
-bound reference API above (`orfdata.load_uorf_catalog()` still provides the
-upstream-only catalogue). `annotate_orf_product`
+bound reference API above. For upstream ORFs only, select records from
+`orfdata.load_catalog().records` whose `biotype` is `uORF` or `uoORF`.
+`annotate_orf_product`
 retains its original dictionary return for existing RNA exporters; new Python
 code should use `annotate_orf_rna_product`. `ORFAnnotation.data` remains an
 export alias; construct annotations with native fields rather than a `data`
