@@ -1,5 +1,9 @@
 # Change Log
 
+## v15.14.2
+
+- Use `ChainFile.locate()` directly in `varcode.liftover.chain_placements`, removing the private `chain._index` bisect workaround now that ORFdata 0.77.0 exposes all unfiltered full placements by default (`openvax/orfdata#253`). Requires `orfdata>=0.77.0,<1`.
+
 ## v15.14.1
 
 - Use public ORFdata APIs in the T2T reference tests, ORF examples and transcript serialization. This restores test compatibility with ORFdata 0.78.0 and keeps the minimum at 0.75.0 (#947).
