@@ -5,6 +5,7 @@ from types import SimpleNamespace
 
 import orfdata
 import pytest
+from orfdata.rna import SourceRNA
 
 from varcode import EffectCollection, ReferenceMismatchError, Variant, annotate_orf_variants, to_proteome
 from varcode.effects import Unresolved
@@ -20,8 +21,8 @@ def source_orf(reverse=False, split=False, *, start=3, end=None, phase=0,
     tx = synthetic(reverse, split)
     context = orfdata.ReferenceContext.from_genome(tx.genome)
     exons = tuple((e.start, e.end) for e in sorted(tx.exons, key=lambda e: e.start, reverse=reverse))
-    rna = orfdata.SourceRNA("source-rna", tx.sequence, context, "test-source", contig=tx.contig,
-                           strand=tx.strand, exons=exons, gene_id="gene", gene_name="GENE")
+    rna = SourceRNA("source-rna", tx.sequence, context, "test-source", contig=tx.contig,
+                    strand=tx.strand, exons=exons, gene_id="gene", gene_name="GENE")
     reference = orfdata.TranscriptORF.at(
         rna, start, end=end, phase=phase, start_complete=start_complete, stop_complete=stop_complete,
         orf_id="source-orf", source="test-source", orf_type="source-defined",
