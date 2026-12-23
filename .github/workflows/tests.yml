@@ -67,40 +67,23 @@ jobs:
       - name: Run default linting script
         run: |
           ./lint.sh
-      # Cache the pyensembl downloads. The key encodes:
-      #   - the exact release tags below (auto-invalidates if a
-      #     release is added/changed)
-      #   - the requirements.txt hash (auto-invalidates if pyensembl
-      #     is bumped to a version with a different on-disk layout)
-      # Bump the trailing -vN suffix to force a refresh for other
-      # reasons.
+      # Cache the exact reference set and installed index writer. Pip's
+      # independent cache above still covers the full dependency graph.
+      - name: Identify the PyEnsembl index format
+        id: reference
+        run: |
+          python -c 'from importlib.metadata import version; print("pyensembl=" + version("pyensembl"))' >> "$GITHUB_OUTPUT"
       - name: Cache pyensembl releases
-        id: pyensembl-cache
         uses: actions/cache@v4
         with:
           path: ~/.cache/pyensembl
-          # PyEnsembl 2.27.5 keys downloads and indexes by their source URL.
-          key: pyensembl-${{ runner.os }}-grch37.75-grch38.81-grch38.93-grch38.95-grcm38.95-canfam3.99-roscfam.2020_10-${{ hashFiles('requirements.txt') }}-v3
-          # Reuse unchanged releases when adding the current dog annotation.
-          # Keep dependency and source-layout identities identical.
-          restore-keys: |
-            pyensembl-${{ runner.os }}-grch37.75-grch38.81-grch38.93-grch38.95-grcm38.95-canfam3.99-${{ hashFiles('requirements.txt') }}-v3
-            pyensembl-${{ runner.os }}-grch37.75-grch38.81-grch38.95-grcm38.95-${{ hashFiles('requirements.txt') }}-v3
+          key: pyensembl-${{ runner.os }}-${{ runner.arch }}-${{ steps.reference.outputs.pyensembl }}-${{ hashFiles('.github/ensembl-releases.txt') }}
       - name: Install Ensembl data
         run: |
-          echo "Before installing Ensembl releases" && df -h
-          # pyensembl install is idempotent — when the cache hit
-          # restores the data, these commands just verify and exit.
-          # Use the same canonical sources as EnsemblRelease in the tests.
-          # Mirror URLs have distinct cache identities (openvax/pyensembl#470).
-          pyensembl install --release 75 --species human
-          pyensembl install --release 81 --species human
-          pyensembl install --release 93 --species human
-          pyensembl install --release 95 --species human
-          pyensembl install --release 95 --species mouse
-          pyensembl install --release 99 --species dog
-          pyensembl install --release 2020_10 --species dog
-          echo "After installing Ensembl releases" && df -h
+          # Verify restored references too. pyensembl keys each index by source URL.
+          while read -r species release; do
+            pyensembl install --release "$release" --species "$species"
+          done < .github/ensembl-releases.txt
       - name: Run unit tests (no coverage overhead)
         if: matrix.python-version != '3.14'
         run: |

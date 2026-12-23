@@ -1,0 +1,7 @@
+human 75
+human 81
+human 93
+human 95
+mouse 95
+dog 99
+dog 2020_10
