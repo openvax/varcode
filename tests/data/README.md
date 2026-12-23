@@ -27,10 +27,41 @@ No BAM/CRAM files or shared RNA bundles belong here. See
 | `mutect-example*.vcf`, `strelka-example.vcf` | Legacy caller outputs introduced in [302ef49](https://github.com/openvax/varcode/commit/302ef49), retaining available caller/reference header metadata. |
 | `simple.*.vcf`, `duplicate-id.*.vcf`, `different-samples.*.vcf`, `same-samples.*.vcf`, `multiallelic.vcf`, `duplicates.vcf`, `duplicates.maf` | Parser/collection regression inputs introduced in [f82edd5](https://github.com/openvax/varcode/commit/f82edd5), [6b53cc7](https://github.com/openvax/varcode/commit/6b53cc7), and [22dcb0f](https://github.com/openvax/varcode/commit/22dcb0f). |
 
-The original external acquisition recipes for the legacy inputs were not
-recorded. Their repository history is the available provenance; no new upstream
-identity or scientific validation is inferred here. The legacy fixture payloads
-are byte-for-byte those in
+## What the legacy files establish
+
+- **dbNSFP**. The original 121 data rows in `5d0d268` record genomic alleles,
+  Ensembl transcript IDs, amino acid positions and replacements. The original
+  test used Ensembl 75 (GRCh37). Commit `30be45b` removed ten incomplete CDS
+  cases and `7133e43` removed the ENST00000356994 row at 8:144874944, leaving
+  110 rows. The annotation reference alone cannot identify the dbNSFP version,
+  original download or initial selection criteria.
+- **TCGA ovarian MAFs**. The four rows of `tcga_ov.head.maf` name
+  TCGA-04-1337, build 37, with no center given. For the parser fixture
+  `tcga_ov.head.xychr.maf` change only column 5 of the first two data rows
+  to X and Y respectively. Those are artificial chromosome assignments.
+  The Washington University file declares MAF 2.4, build 37 and
+  `genome.wustl.edu`. To reproduce `ov.wustle.subset5.maf`, take lines
+  1–6 and 10 of `30c9082:test/data/ov.wustle.subset.maf`, counting from 1.
+  The retained records identify TCGA-13-1405, TCGA-13-0920, TCGA-04-1542,
+  TCGA-23-1022 and TCGA-13-0893. Neither file identifies a data freeze,
+  upstream object URL or the original sampling rule.
+- **Mouse dbSNP**. The header identifies build 142 and assembly
+  [GCF_000001635.22](https://www.ncbi.nlm.nih.gov/datasets/genome/GCF_000001635.22/).
+  There are 216 VCF records on chromosome 1 from rs580370473 (3000126)
+  through rs259142656 (3010666). The original test used GRCm38 release 81.
+  The endpoints do not establish whether the extraction was a region query,
+  a row limit or a filtered set. The precise source file is unknown.
+- **Human caller VCFs**. Both identify a local `hg19.fasta`. Removing all
+  lines beginning with `#` from `mutect-example.vcf` reproduces the 4,889
+  records of its headerless counterpart in order. Its filename is the only
+  attribution to MuTect and the version is unknown. Strelka identifies
+  `2.0.17.strelka1`, 2015-04-27 and 20 somatic indel calls. Neither gives
+  a public run accession, source URL or original selection command.
+  The two 14-call somatic fixtures have the same records and name a
+  local UCSC hg19 FASTA. Their original caller and acquisition are unknown.
+
+These observations establish provenance limits. They do not independently
+validate the expected consequences. The legacy fixture payloads are byte-for-byte those in
 [commit 6f29cf8](https://github.com/openvax/varcode/tree/6f29cf8c5201189ae2803ad319aacca8053f7ddf/tests/data).
 To recover those exact payloads, use the raw files under that commit's
 `tests/data/` tree and verify them against `SHA256SUMS`. The new inventory notes
