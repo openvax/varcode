@@ -48,6 +48,10 @@ def structural_product(model: MutantTranscript) -> RealizedTranscriptProduct:
     segments = model.reference_segments
     if not segments or model.edits:
         return product
+    # A supplied sequence can carry its own single-transcript coordinate map.
+    # Its assembled sequence provider has no exons from which to rebuild it.
+    if "genomic_positions" in evidence and not any(hasattr(s.source, "exons") for s in segments):
+        return product
     # An edited fusion needs its realized segment lengths to identify the
     # partner of each position. Older records have only the host's contig.
     lengths = evidence.get("realized_segment_lengths")
@@ -379,6 +383,26 @@ class ProductDifference:
     def product(self) -> RealizedTranscriptProduct:
         """Return the candidate product, including the original coordinate evidence."""
         return self.source.mutant if isinstance(self.source, ClassifiedOutcome) else self.source
+
+    @property
+    def altered_protein_intervals(self) -> Intervals:
+        """Return changed residues and clean internal protein joins, in protein order.
+
+        A zero-width interval marks a new bond between two familiar residues.
+        Split codons and inserted or shifted residues already have nonempty
+        intervals. Ambiguous residues and untranslated cuts provide no targets.
+        """
+        start = coding_start(self.product)
+        if start is None:
+            return ()
+        size = len(self.product.protein_sequence or "")
+        changes = list(self.novel_residues)
+        for cut in self.novel_junctions:
+            k, remainder = divmod(cut - start, 3)
+            if (not remainder and 0 < k < size
+                    and not any(a <= k <= b for a, b in self.novel_residues + self.ambiguous_residues)):
+                changes.append((k, k))
+        return tuple(sorted(changes))
 
 
 @dataclass(frozen=True, slots=True)

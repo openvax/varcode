@@ -6,11 +6,12 @@ reports the predicted consequence and, where it can be determined, the mutant
 protein sequence.
 
 In the OpenVax tools, Varcode reads annotations through
-[PyEnsembl](https://github.com/openvax/pyensembl);
-[Isovar](https://github.com/openvax/isovar) reconstructs variant sequences from
-RNA reads, and [Topiary](https://github.com/openvax/topiary) and
-[Vaxrank](https://github.com/openvax/vaxrank) use predicted proteins to rank
-candidate peptides. See [how the libraries fit together](library_roles.md).
+[PyEnsembl](https://github.com/openvax/pyensembl).
+[Isovar](https://github.com/openvax/isovar) reconstructs transcript paths from
+RNA reads. [Topiary](https://github.com/openvax/topiary) projects protein
+changes onto fragments and predicts peptide binding.
+[Vaxrank](https://github.com/openvax/vaxrank) evaluates evidence and selects
+vaccine candidates. See the [shared glossary](library_roles.md).
 
 ## Install
 

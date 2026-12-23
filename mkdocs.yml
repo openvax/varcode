@@ -59,7 +59,7 @@ nav:
       - Translation starts and competing ORFs: created_orfs.md
       - Annotation pipeline and compatibility: experimental_annotators.md
   - Reference:
-      - Varcode, Isovar & Vaxrank: library_roles.md
+      - Shared glossary and path-specific consequences: library_roles.md
       - Transcript models: transcript_models.md
       - SV coordinates & fusion rules: sv_reference.md
       - Effect types: effect_types.md

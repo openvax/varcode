@@ -107,6 +107,8 @@ for coordinate conventions, normal selection and peptide interpretation.
 
 ::: varcode.transcript_product
 
+::: varcode.transcript_consequence
+
 ::: varcode.germline_transcript_products
 
 ::: varcode.iter_transcript_outcomes

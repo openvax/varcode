@@ -1,5 +1,10 @@
 # Change Log
 
+## v15.16.0
+
+- Add `transcript_consequence` for a specified exon path, a supplied `MutantTranscript` or an existing annotation outcome. Compare phased edits against the appropriate normal copies, retain partner origins and distinguish skipped, unresolved and already present edits (#953).
+- Build ordered paths with `MutantTranscript.from_segments`. Read changed residues and new protein adjacencies together from `ProductDifference.altered_protein_intervals` or `compare-products` JSON.
+
 ## v15.14.3
 
 - `GermlineContext.from_germline_vcf` and `--germline-vcf` now select the normal sample's called ALTs before overlap checks and transcript annotation. Partial calls retain the known alleles and their original indices. Sites-only inputs retain all listed alleles. Ambiguous samples raise an error (#950).

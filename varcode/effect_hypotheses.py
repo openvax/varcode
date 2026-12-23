@@ -264,6 +264,14 @@ class RealizedTranscriptProduct:
         mutant_protein = (
             None if self.start_codon_present is False else self.protein_sequence)
         evidence = dict(self.evidence)
+        source = evidence.get("source_path")
+        if isinstance(source, MutantTranscript) and source.reference_segments and "base_origins" in evidence:
+            # The edited sequence has its own map. Keep the ordered partner
+            # slices when presenting it for a subsequent comparison.
+            return MutantTranscript(
+                reference_transcript=self.transcript, reference_segments=source.reference_segments,
+                cdna_sequence=self.cdna_sequence, mutant_protein_sequence=mutant_protein,
+                annotator_name="transcript_model", evidence=evidence)
         if self.cdna_sequence is not None:
             return MutantTranscript.from_sequence(
                 self.cdna_sequence,

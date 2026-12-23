@@ -184,6 +184,10 @@ It cannot determine a unique breakpoint in a repeat.
 
 ## Compare transcript products
 
+To keep a splice path fixed while changing an allele, or to include intact
+partners in a fusion comparison, see [path-specific consequences](library_roles.md#path-specific-consequences).
+The examples below show how to choose a different normal panel.
+
 A new junction can join two familiar stretches of protein. Ask separately
 whether the two bases are adjacent in any normal transcript, whether the
 reading frame changes and whether the entire peptide occurs in a normal
