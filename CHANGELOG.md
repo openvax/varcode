@@ -1,5 +1,9 @@
 # Change Log
 
+## v15.15.0
+
+- Expose shared VCF, germline and collection annotation defaults through the public API. The Python loaders and CLI argument groups use the same values.
+
 ## v15.14.4
 
 - Add `transcript_consequence` for a specified exon path, a supplied `MutantTranscript` or an existing annotation outcome. Compare phased edits against the appropriate normal copies, retain partner origins and distinguish skipped, unresolved and already present edits (#953).

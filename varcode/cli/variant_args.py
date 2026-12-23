@@ -16,6 +16,12 @@ from contextlib import contextmanager
 import os
 import sys
 
+from ..defaults import (
+    DEFAULT_GERMLINE_OVERLAP,
+    DEFAULT_GERMLINE_WINDOW_BP,
+    DEFAULT_ONLY_PASSING,
+    DEFAULT_RAISE_ON_ERROR,
+)
 from ..version import __version__
 from .help import HelpArgumentParser, style_table_header
 
@@ -46,6 +52,11 @@ def write_cli_dataframe(df, *, stream=None, drop_display_columns=()):
         out.write(style_table_header(text, out))
     else:
         df.to_csv(out, index=False)
+
+
+def collection_raise_on_error_from_args(args) -> bool | None:
+    """Resolve --skip-errors for VariantCollection.effects, including composed CLIs."""
+    return False if getattr(args, "skip_errors", False) else DEFAULT_RAISE_ON_ERROR
 
 
 def add_germline_args(arg_parser):
@@ -79,9 +90,9 @@ def add_germline_args(arg_parser):
     germline_group.add_argument(
         "--germline-window-bp", metavar="BP|all",
         help="Load the normal within BP bases of each somatic span and mate "
-             "(default 10000). Use all to include distant alleles on long transcripts.")
+             f"(default {DEFAULT_GERMLINE_WINDOW_BP}). Use all to include distant alleles on long transcripts.")
     germline_group.add_argument(
-        "--germline-overlap", choices=("keep", "drop", "error"), default="keep",
+        "--germline-overlap", choices=("keep", "drop", "error"), default=DEFAULT_GERMLINE_OVERLAP,
         help="Keep exact shared alleles for overlap annotation (default), "
              "warn and drop them from the normal, or stop with an error.")
     return germline_group
@@ -121,7 +132,7 @@ def add_variant_args(arg_parser, *, include_germline=False):
         help="Genomic variants in VCF format, including SVs (repeatable)")
 
     variant_arg_group.add_argument(
-        "--include-filtered", action="store_true",
+        "--include-filtered", action="store_true", default=not DEFAULT_ONLY_PASSING,
         help="Include VCF records with FILTER values other than PASS or '.'")
     variant_arg_group.add_argument(
         "--skip-errors", action="store_true",
@@ -395,7 +406,7 @@ def germline_context_from_args(
         Omitting this argument preserves full-file loading.
     only_passing : bool or None, optional
         Whether to drop filtered VCF records. When ``None``, defaults to
-        ``not getattr(args, "include_filtered", False)``.
+        ``not getattr(args, "include_filtered", not DEFAULT_ONLY_PASSING)``.
     completeness : Completeness or None, optional
         Defaults to SPARSE for scoped loads and COMPLETE for full files.
 
@@ -411,7 +422,7 @@ def germline_context_from_args(
         If the supplied files use different reference assemblies or name
         more than one sample.
     """
-    from ..germline import DEFAULT_GERMLINE_WINDOW_BP, GermlineContext
+    from ..germline import GermlineContext
 
     raw = getattr(args, "germline_vcf", None)
     if not raw:
@@ -425,7 +436,7 @@ def germline_context_from_args(
 
     resolved_genome = genome if genome is not None else getattr(args, "genome", None)
     resolved_only_passing = (
-        not getattr(args, "include_filtered", False)
+        not getattr(args, "include_filtered", not DEFAULT_ONLY_PASSING)
         if only_passing is None
         else only_passing
     )
@@ -454,5 +465,5 @@ def germline_context_from_args(
         only_passing=resolved_only_passing, warn_on_filtered=True,
         completeness=completeness, metadata={"source_paths": tuple(paths)},
         somatic_variants=somatic_variants, window_bp=window,
-        overlap_policy=getattr(args, "germline_overlap", "keep"),
+        overlap_policy=getattr(args, "germline_overlap", DEFAULT_GERMLINE_OVERLAP),
     )

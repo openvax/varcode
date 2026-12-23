@@ -15,6 +15,7 @@
 from .variant_args import (
     add_germline_args,
     add_variant_args,
+    collection_raise_on_error_from_args,
     germline_context_from_args,
     make_variants_parser,
     variant_collection_from_args,
@@ -23,6 +24,7 @@ from .variant_args import (
 __all__ = [
     "add_germline_args",
     "add_variant_args",
+    "collection_raise_on_error_from_args",
     "germline_context_from_args",
     "make_variants_parser",
     "variant_collection_from_args",

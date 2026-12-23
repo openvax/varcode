@@ -22,6 +22,7 @@ from varcode import Completeness, StructuralVariant, Variant, load_vcf
 from varcode.cli import (
     add_germline_args,
     add_variant_args,
+    collection_raise_on_error_from_args,
     germline_context_from_args,
     make_variants_parser,
     variant_collection_from_args,
@@ -216,3 +217,25 @@ def test_variant_collection_from_args_mixed_vcf_and_partition_structural_variant
         structural.source_to_metadata_dict[str(manta_vcf)][v]["id"]
         for v in structural
     } == {"del1", "bnd1"}
+
+
+def test_public_defaults_match_loaders_and_composed_parser():
+    from inspect import signature
+
+    import varcode
+
+    load = signature(varcode.load_vcf).parameters
+    normal = signature(varcode.GermlineContext.from_germline_vcf).parameters
+    effects = signature(varcode.VariantCollection.effects).parameters
+    parser = make_variants_parser(include_germline=True)
+    args = parser.parse_args([])
+    assert load["only_passing"].default == varcode.DEFAULT_ONLY_PASSING == (not args.include_filtered)
+    assert load["window_bp"].default == normal["window_bp"].default == varcode.DEFAULT_GERMLINE_WINDOW_BP
+    assert normal["overlap_policy"].default == varcode.DEFAULT_GERMLINE_OVERLAP == args.germline_overlap
+    assert effects["raise_on_error"].default is varcode.DEFAULT_RAISE_ON_ERROR
+    table = signature(varcode.VariantCollection.to_dataframe).parameters
+    assert table["raise_on_error"].default is varcode.DEFAULT_RAISE_ON_ERROR
+    assert collection_raise_on_error_from_args(args) is effects["raise_on_error"].default
+    explicit = parser.parse_args(["--include-filtered", "--germline-overlap", "drop", "--skip-errors"])
+    assert collection_raise_on_error_from_args(explicit) is False
+    assert explicit.include_filtered and explicit.germline_overlap == "drop"

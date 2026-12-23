@@ -25,6 +25,7 @@ import pandas as pd
 from serializable import DataclassSerializable
 
 from .collection import Collection
+from .defaults import DEFAULT_RAISE_ON_ERROR
 
 from .effects import EffectCollection, Failure
 from .csv_helpers import (
@@ -438,7 +439,7 @@ class VariantCollection(Collection[Variant]):
         )
 
     def effects(
-            self, raise_on_error: bool | None = None,
+            self, raise_on_error: bool | None = DEFAULT_RAISE_ON_ERROR,
             annotator: str | EffectAnnotator | None = None,
             phase_resolver=None, rna_resolver=None,
             germline=None, validate_reference: bool = True, extra_orfs=None,
@@ -955,7 +956,7 @@ class VariantCollection(Collection[Variant]):
         missing = self._missing_contigs(None, outcome="skipped")
         return self.excluding_records(missing) if missing else self
 
-    def to_dataframe(self, raise_on_error: bool | None = None) -> pd.DataFrame:
+    def to_dataframe(self, raise_on_error: bool | None = DEFAULT_RAISE_ON_ERROR) -> pd.DataFrame:
         """Build a DataFrame from this variant collection.
 
         By default, missing contigs are retained with diagnostic columns while

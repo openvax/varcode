@@ -25,6 +25,7 @@ from .variant_args import (
     check_output_directory,
     configure_cli_logging,
     exit_on_user_error,
+    collection_raise_on_error_from_args,
     germline_context_from_args,
     make_variants_parser,
     variant_collection_from_args,
@@ -182,7 +183,7 @@ def main(args_list=None):
                 extra_orfs.for_genome(genome)
     try:
         effects_kwargs = dict(
-            raise_on_error=False if args.skip_errors else None,
+            raise_on_error=collection_raise_on_error_from_args(args),
             extra_orfs=extra_orfs,
         )
         if germline_context is not None:
