@@ -292,30 +292,34 @@ def variant_windows(variants: Iterable[Variant], reference_name: str, window_bp:
 def vcf_frames(records, header, chunk_size, path, include_info):
     """Validate sample width before projection for both full and regional loads."""
     columns = ["CHROM", "POS", "ID", "REF", "ALT", "QUAL", "FILTER", "INFO"]
+    expected = 9 + len(header.samples) if header.samples else 8
     if include_info and header.samples:
         columns.extend(["FORMAT", *header.samples])
     rows = []
     warned = False
     for number, record in enumerate(records, 1):
-        fields = record.split("\t") if include_info else record.split("\t", 8)[:8]
-        while len(fields) > len(columns) and not fields[-1]:
-            fields.pop()
-        if len(fields) != len(columns):
-            message = (f"{path} record {number} ({':'.join(fields[:2])}) expected "
-                       f"{len(columns)} VCF columns, found {len(fields)}")
-            # Some SURVIVOR exports append an unnamed missing call. Never
-            # discard a populated genotype or assign an invented sample ID.
-            if (header.samples and len(fields) == len(columns) + 1
-                    and "SURVIVOR" in header.metadata.get("source", ())
-                    and fields[8].split(":", 1)[0] == "GT"
-                    and fields[-1].split(":", 1)[0] in (".", "./.", ".|.")):
+        # Avoid allocating a string per sample when projecting a valid row.
+        if not include_info and record.count("\t") + 1 == expected:
+            fields = record.split("\t", 8)[:8]
+        else:
+            fields = record.split("\t")
+            while len(fields) > expected and not fields[-1]:
+                fields.pop()
+            if len(fields) != expected:
+                message = (f"{path} record {number} ({':'.join(fields[:2])}) expected "
+                           f"{expected} VCF columns, found {len(fields)}")
+                # Some SURVIVOR exports append an unnamed missing call. Never
+                # discard a populated genotype or assign an invented sample ID.
+                if not (header.samples and len(fields) == expected + 1
+                        and "SURVIVOR" in header.metadata.get("source", ())
+                        and fields[8].split(":", 1)[0] == "GT"
+                        and fields[-1].split(":", 1)[0] in (".", "./.", ".|.")):
+                    raise ValueError(message)
                 if not warned:
                     warn(message + ". Ignoring undeclared trailing SURVIVOR columns "
                          "with missing GT.", stacklevel=2)
                     warned = True
-                fields.pop()
-            else:
-                raise ValueError(message)
+            del fields[len(columns):]
         rows.append(fields)
         if len(rows) == chunk_size:
             yield pandas.DataFrame(rows, columns=columns)
@@ -356,8 +360,8 @@ def load_vcf(
     They do not count toward ``max_variants``; retained alleles keep their
     original VCF ALT indices and metadata.
 
-    When reading samples, a row with a different number of columns from
-    the header raises ValueError. SURVIVOR exports with one undeclared
+    Rows with a different number of columns from the header raise ValueError
+    even with ``include_info=False``. SURVIVOR exports with one undeclared
     trailing missing genotype are accepted with a warning. For legacy
     Clair3 FORMAT/AF fields declared Number=1, a vector with one frequency
     per alternate allele is retained with a warning.

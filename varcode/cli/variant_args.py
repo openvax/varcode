@@ -71,9 +71,9 @@ def add_germline_args(arg_parser):
         action="append",
         metavar="VCF",
         help=(
-            "Matched-normal germline VCF file(s) for varcode.GermlineContext so "
-            "somatic effect prediction and phasing use the patient's germline "
-            "baseline (repeatable)."
+            "Matched-normal VCF (repeatable). Use one normal sample across files. "
+            "Only ALTs called in its genotype enter the baseline. Sites-only "
+            "files contribute all listed ALTs."
         ),
     )
     germline_group.add_argument(
@@ -408,8 +408,8 @@ def germline_context_from_args(
     Raises
     ------
     ValueError
-        If multiple ``--germline-vcf`` files resolve to different reference
-        assemblies.
+        If the supplied files use different reference assemblies or name
+        more than one sample.
     """
     from ..germline import DEFAULT_GERMLINE_WINDOW_BP, GermlineContext
 

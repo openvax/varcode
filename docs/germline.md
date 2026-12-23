@@ -58,11 +58,21 @@ ctx = GermlineContext.empty()
 ctx = GermlineContext.from_variants(germline_variants, reference_name="GRCh38")
 ```
 
-`completeness=` distinguishes "no call here = ref/ref" (a real
-germline caller's output) from "no call here = unknown" (the
-`NORMAL` column of a somatic VCF, which only reports rows the
-somatic caller looked at). Forcing the caller to declare prevents
-silently mis-treating sparse data as complete.
+`from_germline_vcf` and `--germline-vcf` use the single sample across the
+supplied files. For `ALT=C,T`, a genotype of `0|1` contributes C, `1|2`
+contributes both alleles and `./2` contributes T with unknown zygosity.
+The original allele indices and phase sets survive selection. A reference
+call (`0/0`), a no-call (`./.`) or a sample without a genotype field
+contributes no alternate allele. Only the first establishes a reference
+genotype. Use `load_vcf` to inspect all source records.
+
+Sites-only files have no sample columns. Supply one only when every listed
+allele belongs in the baseline. For multiple samples, select the normal
+with `from_multi_sample_vcf` as above. The CLI rejects ambiguous inputs.
+
+`completeness=` controls how annotation interprets positions where the
+baseline has no retained allele. Use `SPARSE` when missing genotypes or
+limited coverage leave the normal sequence uncertain.
 
 | Completeness | Pipeline | Absence at a position |
 |---|---|---|

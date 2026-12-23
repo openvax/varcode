@@ -8,7 +8,7 @@ import pytest
 
 from varcode import (
     Completeness, GenomeBuildMismatchError, GermlineContext, StructuralVariant,
-    Variant, VariantCollection, VCFPhaseResolver, load_vcf, parse_symbolic_alt,
+    SampleNotFoundError, Variant, VariantCollection, VCFPhaseResolver, load_vcf, parse_symbolic_alt,
 )
 from varcode.cli import germline_context_from_args, make_variants_parser, variant_collection_from_args
 from varcode.effects import Failure
@@ -247,6 +247,67 @@ def test_repeated_transcript_queries_resolve_the_normal_sample_once(normal):
     assert records.scans == 1
 
 
+@pytest.fixture
+def normal_calls(tmp_path):
+    path = tmp_path / "normal.vcf"
+    path.write_text(
+        '##fileformat=VCFv4.2\n##reference=GRCh38\n'
+        '##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">\n'
+        '##FORMAT=<ID=PS,Number=1,Type=Integer,Description="Phase set">\n'
+        '#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tNORMAL\n'
+        'chr1\t100\t.\tA\tC,T\t60\tPASS\t.\tGT:PS\t0|1:100\n'
+        'chr1\t103\t.\tA\tG\t60\tPASS\t.\tGT\t0/0\n'
+        'chr1\t104\t.\tA\tC,T\t60\tPASS\t.\tGT:PS\t1|2:100\n'
+        'chr1\t105\t.\tA\tC,T\t60\tPASS\t.\tGT\t./2\n'
+        'chr1\t106\t.\tA\tG\t60\tPASS\t.\tGT\t./.\n'
+        'chr1\t107\t.\tA\tG\t60\tPASS\t.\tGT\t0/.\n'
+        'chr1\t108\t.\tA\tG\t60\tPASS\t.\tDP\t30\n')
+    return path
+
+
+@pytest.mark.parametrize("window", [None, 8])
+def test_normal_carriers_before_overlap_resolution(normal_calls, window):
+    somatic = [Variant("1", pos, "A", alt, genome=81) for pos, alt in [(100, "T"), (103, "G")]]
+    ctx = GermlineContext.from_germline_vcf(
+        normal_calls, somatic_variants=somatic, window_bp=window, overlap_policy="error")
+    assert ctx.sample == "NORMAL"
+    assert [(v.start, v.alt) for v in ctx] == [(100, "C"), (104, "C"), (104, "T"), (105, "T")]
+    first, left, right, partial = ctx
+    assert ctx.variants.genotype(right, ctx.sample).raw_gt == "1|2"
+    assert ctx.variants.genotype(right, ctx.sample).phase_set == 100
+    phase = VCFPhaseResolver(ctx.variants, ctx.sample)
+    assert phase.in_cis(first, left) is False
+    assert phase.in_cis(first, right) is True
+    assert ctx.variants.metadata[partial]["alt_allele_index"] == 1
+    assert ctx.variants.genotype(partial, ctx.sample).alleles == (None, 2)
+    assert ctx.homozygous(ctx) == ()
+    with pytest.raises(ValueError, match="1 exact"):
+        ctx.resolve_overlaps([first], "error")
+
+
+def test_cli_normal_selects_carriers_and_preserves_sites_only_input(normal_calls, tmp_path):
+    sites = tmp_path / "sites.vcf"
+    sites.write_text(
+        "##fileformat=VCFv4.2\n##reference=GRCh38\n"
+        "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
+        "chr1\t101\t.\tG\tA,T\t60\tPASS\t.\n")
+    args = make_variants_parser(include_germline=True).parse_args([
+        "--germline-vcf", str(normal_calls), "--germline-vcf", str(sites),
+        "--germline-window-bp", "3", "--germline-overlap", "error"])
+    with pytest.warns(UserWarning, match="3 bp"):
+        ctx = germline_context_from_args(args, somatic_variants=[Variant("1", 100, "A", "T", genome=81)])
+    assert ctx.sample == "NORMAL"
+    assert [(v.start, v.alt) for v in ctx] == [(100, "C"), (101, "A"), (101, "T")]
+
+
+def test_normal_no_calls_keep_sample_and_reference(normal_calls):
+    ctx = GermlineContext.from_germline_vcf(
+        normal_calls, somatic_variants=[Variant("1", 107, "A", "G", genome=81)], window_bp=1)
+    assert not ctx and ctx.sample == "NORMAL" and ctx.reference_name == "GRCh38"
+    with pytest.raises(ValueError, match="include_info"):
+        GermlineContext.from_germline_vcf(normal_calls, include_info=False)
+
+
 def test_normal_sample_does_not_create_overlap_with_tumor_only_alt(tmp_path):
     path = tmp_path / "paired.vcf"
     path.write_text(
@@ -255,8 +316,14 @@ def test_normal_sample_does_not_create_overlap_with_tumor_only_alt(tmp_path):
         '##FORMAT=<ID=PS,Number=1,Type=Integer,Description="Phase set">\n'
         '#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tNORMAL\tTUMOR\n'
         'chr1\t99\trepeat\tAT\tA,AC\t60\tPASS\t.\tGT:PS\t2|2:80\t1|2:80\n')
+    with pytest.raises(ValueError, match="from_multi_sample_vcf"):
+        GermlineContext.from_germline_vcf(path, genome=81)
+    with pytest.raises(SampleNotFoundError, match="UNKNOWN"):
+        GermlineContext.from_germline_vcf(path, genome=81, metadata={"sample": "UNKNOWN"})
     ctx = GermlineContext.from_multi_sample_vcf(
         path, sample="NORMAL", completeness=Completeness.SPARSE, genome=81)
+    selected = GermlineContext.from_germline_vcf(path, genome=81, metadata={"sample": "NORMAL"})
+    assert list(selected) == list(ctx)
     tumor = Variant("1", 99, "AT", "A", genome=81)
     assert ctx.resolve_overlaps([tumor], "error") is ctx
     assert [v.alt for v in ctx] == ["C"]
@@ -267,8 +334,12 @@ def test_normal_sample_does_not_create_overlap_with_tumor_only_alt(tmp_path):
 def test_strelka_padded_deletion_overlap_and_original_metadata():
     path = Path(__file__).parent / "data/strelka-example.vcf"
     somatic = Variant("1", 16385739, "C", "", genome=75)
-    ctx = GermlineContext.from_germline_vcf(
-        path, genome=75, somatic_variants=[somatic], window_bp=0)
+    # This paired somatic export has depth measurements but no GT.
+    normal = GermlineContext.from_germline_vcf(
+        path, genome=75, somatic_variants=[somatic], window_bp=0, metadata={"sample": "NORMAL"})
+    assert not normal
+    # Explicitly supply the site to test overlap with its padded representation.
+    ctx = GermlineContext.from_variants(load_vcf(path, genome=75, near_variants=[somatic], window_bp=0))
     assert list(ctx) == [somatic]
     assert ctx.variants.metadata[somatic]["info"]["NT"] == "ref"
     with pytest.warns(UserWarning, match="Dropping 1"):
@@ -353,21 +424,35 @@ def test_legacy_clair3_multiallelic_af(tmp_path, regional):
 
 
 @pytest.mark.parametrize("indexed", [None, False, True])
-def test_vcf_sample_width_before_projection(tmp_path, indexed):
+@pytest.mark.parametrize("include_info", [True, False])
+@pytest.mark.parametrize("samples,width", [("", 9), ("\t0/1\t1/1", 11)])
+def test_vcf_sample_width_before_projection(tmp_path, indexed, include_info, samples, width):
     path = tmp_path / "extra.vcf"
     body = (
         "##fileformat=VCFv4.2\n##source=SURVIVOR\n"
         "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS1\n"
         "chr1\t101\ta\tT\tG\t.\tPASS\t.\tGT\t0/0\t./.\n"
-        "chr1\t102\tb\tT\tC\t.\tPASS\t.\tGT\t0/1\t1/1\n")
+        f"chr1\t102\tb\tT\tC\t.\tPASS\t.\tGT{samples}\n")
     path.write_text(body)
     if indexed:
         path = Path(pysam.tabix_index(str(path), preset="vcf"))
     near = None if indexed is None else [Variant("1", 101, "T", "G", genome=115)]
     with pytest.warns(UserWarning, match="missing GT"):
-        with pytest.raises(ValueError, match=r"extra.vcf.*record 2 .*chr1:102.*expected 10.*found 11"):
-            load_vcf(path, genome=115, near_variants=near, chunk_size=1)
-    assert len(load_vcf(path, genome=115, include_info=False, near_variants=near)) == 2
+        with pytest.raises(ValueError, match=rf"extra.vcf.*record 2 .*chr1:102.*expected 10.*found {width}"):
+            load_vcf(path, genome=115, near_variants=near, chunk_size=1, include_info=include_info)
+
+
+@pytest.mark.parametrize("include_info", [True, False])
+def test_sites_only_width_and_undeclared_missing_sample(tmp_path, include_info):
+    path = tmp_path / "sites.vcf"
+    body = (
+        "##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
+        "chr1\t101\ta\tT\tG\t.\tPASS\t.")
+    path.write_text(body + "\n")
+    assert len(load_vcf(path, genome=81, include_info=include_info)) == 1
+    path.write_text(body + "\tGT\t./.\n")
+    with pytest.raises(ValueError, match="expected 8 VCF columns, found 10"):
+        load_vcf(path, genome=81, include_info=include_info)
 
 
 @pytest.mark.parametrize("alt", ["AAG[chr6:500[", "]chr6:500]TC"])
