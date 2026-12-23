@@ -47,6 +47,22 @@ def test_missing_genotype_still_only_establishes_overlap(allele):
     assert all(e.is_loh is None for e in effects)
 
 
+def test_cftr_baseline_uses_only_the_called_allele(tmp_path):
+    path = tmp_path / "normal.vcf"
+    path.write_text(
+        '##fileformat=VCFv4.2\n'
+        '##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">\n'
+        '#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tNORMAL\n'
+        '7\t117531100\t.\tT\tA\t.\tPASS\t.\tGT\t0/0\n'
+        '7\t117531101\t.\tT\tG,C\t.\tPASS\t.\tGT\t2|2\n')
+    ctx = GermlineContext.from_germline_vcf(path, genome=81)
+    somatic = Variant("7", 117531100, "T", "A", genome=81)
+    effect = somatic.effect_on_transcript(
+        cached_release(81).transcript_by_id("ENST00000003084"), germline=ctx)
+    assert isinstance(effect, Substitution)
+    assert effect.short_description == "p.S159T"
+
+
 def test_overlap_requires_matching_build_and_alleles(allele):
     assert detect_germline_overlap(allele, [allele])
     for kwargs in ({"genome": 75}, {"alt": "G"}, {"ref": "A"}, {"start": 117531102}):

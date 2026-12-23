@@ -1,5 +1,10 @@
 # Change Log
 
+## v15.14.3
+
+- `GermlineContext.from_germline_vcf` and `--germline-vcf` now select the normal sample's called ALTs before overlap checks and transcript annotation. Partial calls retain the known alleles and their original indices. Sites-only inputs retain all listed alleles. Ambiguous samples raise an error (#950).
+- `load_vcf` checks the number of columns in each selected record even with `include_info=False`, including regional queries. Missing and extra sample columns now fail consistently (#951).
+
 ## v15.14.2
 
 - Use `ChainFile.locate()` directly in `varcode.liftover.chain_placements`, removing the private `chain._index` bisect workaround now that ORFdata 0.77.0 exposes all unfiltered full placements by default (`openvax/orfdata#253`). Requires `orfdata>=0.77.0,<1`.
