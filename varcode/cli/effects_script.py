@@ -20,13 +20,12 @@ import sys
 
 import argcomplete
 
+from .effect_args import add_effect_annotation_args, effect_request_from_args
 from .variant_args import (
     add_variant_args,
     check_output_directory,
     configure_cli_logging,
     exit_on_user_error,
-    collection_raise_on_error_from_args,
-    germline_context_from_args,
     make_variants_parser,
     variant_collection_from_args,
     write_cli_dataframe,
@@ -57,13 +56,7 @@ def add_effects_args(parser):
         "--titer-download", action="store_true",
         help="Allow ORFdata to download missing pinned TITER weights. Implies --titer.",
     )
-    parser.add_argument(
-        "--extra-orfs", action="append", metavar="EVIDENCE",
-        help="Add ORFdata consequences and predicted changes at AUG start sites. "
-             "Choose all, ribosome, ms, proteomics or immunopeptidomics. "
-             "Repeat to include ORFs with any selected evidence. Uses the ORF catalogues "
-             "installed for the genome; `orfdata setup` installs more.",
-    )
+    add_effect_annotation_args(parser)
     parser.add_argument(
         "--one-per-variant",
         default=False,
@@ -170,25 +163,10 @@ def main(args_list=None):
                 raise ValueError(f"TITER weights directory not found: {directory}")
             titer_scorer = titer_site_scorer(weights_dir=directory, download=args.titer_download)
         variants = variant_collection_from_args(args)
-        germline_context = germline_context_from_args(args, somatic_variants=variants)
-        from ..extra_orfs import prepare_extra_orfs
-        selection = args.extra_orfs
-        if selection and "all" in selection:
-            if len(selection) != 1:
-                raise ValueError("--extra-orfs all cannot be combined with evidence filters")
-            selection = "all"
-        extra_orfs = prepare_extra_orfs(selection)
-        if extra_orfs is not None:
-            for genome in {id(v.genome): v.genome for v in variants}.values():
-                extra_orfs.for_genome(genome)
+        request = effect_request_from_args(args, variants)
     try:
-        effects_kwargs = dict(
-            raise_on_error=collection_raise_on_error_from_args(args),
-            extra_orfs=extra_orfs,
-        )
-        if germline_context is not None:
-            effects_kwargs["germline"] = germline_context
-        effects = variants.effects(**effects_kwargs)
+        with exit_on_user_error(arg_parser, errors=(OSError,)):
+            effects = request.annotate()
     except ReferenceMismatchError as error:
         arg_parser.exit(1, "%s: error: %s Use --skip-errors to retain failed annotations.\n" % (
             arg_parser.prog, error))
@@ -208,9 +186,9 @@ def main(args_list=None):
         with exit_on_user_error(arg_parser), open(args.translation_start_sites_csv, "w", newline="") as stream:
             write_translation_start_sites_csv(stream, effects, titer_scorer)
 
-    effects_dataframe = effects.to_dataframe(include_archive=True)
-    if args.skip_errors or failures:
-        effects_dataframe["annotation_error"] = [getattr(e, "error", None) for e in effects]
+    effects_dataframe = effects.to_dataframe(include_archive=None)
+    if args.skip_errors and not failures:
+        effects_dataframe["annotation_error"] = None
     if args.output_csv:
         with exit_on_user_error(arg_parser, errors=(OSError,)):
             effects_dataframe.to_csv(args.output_csv, index=False)

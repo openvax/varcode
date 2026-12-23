@@ -411,6 +411,7 @@ def test_without_installed_catalogues_variants_get_their_ordinary_effects(native
         (type(e), e.transcript_id) for e in variant.effects()]
     assert not effects.orf_annotations
     assert prepare_extra_orfs("all").excluded(variant.genome) == ()
+    assert prepare_extra_orfs("all").placement_summary(variant.genome)["status"] == "unavailable"
 
 
 def test_placements_are_made_once_per_genome_and_reused(native):

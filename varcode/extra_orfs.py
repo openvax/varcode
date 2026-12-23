@@ -213,8 +213,9 @@ class GenomeExtraORFs:
 
     max_genomes = 4
 
-    def __init__(self, evidence=None):
+    def __init__(self, evidence=None, *, catalogs=None):
         self.evidence = evidence
+        self.catalogs = catalogs
         self._inputs = OrderedDict()
 
     def _placed(self, genome):
@@ -226,7 +227,11 @@ class GenomeExtraORFs:
             self._inputs.move_to_end(key)
             return self._inputs[key]
         try:
-            placed = _place_installed(genome, self.evidence)
+            if self.catalogs is None:
+                placed = _place_installed(genome, self.evidence)
+            else:
+                from orfdata import extra_orfs
+                placed = extra_orfs(genome, self.evidence, catalogs=self.catalogs)
         except ValueError as error:
             if "ReferenceContext" not in str(error):
                 raise
@@ -243,6 +248,20 @@ class GenomeExtraORFs:
 
     def for_genome(self, genome):
         return self._placed(genome)[1]
+
+    def placement_summary(self, genome) -> dict:
+        """Describe the catalog, evidence rule and missing placements for this annotation."""
+        from orfdata import __version__ as orfdata_version
+
+        placed, prepared = self._placed(genome)
+        return dict(
+            status="unavailable" if placed is None else "assessed",
+            orfdata_version=orfdata_version, catalogs=list(self.catalogs) if self.catalogs else None,
+            evidence=self.evidence.to_dict() if self.evidence is not None else "all",
+            catalog=prepared.metadata, placements=len(prepared.references),
+            excluded=[dict(orf_id=item.orf_id, transcript_id=getattr(item, "transcript_id", None),
+                           reason=item.reason) for item in self.excluded(genome)],
+        )
 
     def excluded(self, genome):
         """ORFdata's ORFs that could not be placed on ``genome``, each with its reason."""

@@ -1,5 +1,11 @@
 # Change Log
 
+## v15.16.0
+
+- Share the DNA annotation request across CLI consumers. Save all input effects and resolved settings with `--output-effects-json` before applying summary filters. Explicit `include_archive=True` includes a graph for every effect (#952).
+- Document recovered fixture identities, subset recipes and unresolved acquisition history without changing the legacy data (#571).
+- Cache the CI reference set by platform, PyEnsembl version and reference releases. Changes to unrelated packages still invalidate the pip cache (#944).
+
 ## v15.15.0
 
 - Expose shared VCF, germline and collection annotation defaults through the public API. The Python loaders and CLI argument groups use the same values.

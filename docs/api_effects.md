@@ -180,3 +180,11 @@ graphs) without importing arbitrary classes or functions from input files.
 ::: varcode.effect_collection_from_json
 
 ::: varcode.effects.effect_collection_from_serializable_repr
+
+## Shared annotation arguments
+
+::: varcode.cli.add_effect_annotation_args
+
+::: varcode.cli.effect_request_from_args
+
+::: varcode.cli.EffectRequest

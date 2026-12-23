@@ -123,7 +123,8 @@ class EffectCollection(Collection["MutationEffect"]):
             sources=None,
             annotator=None,
             annotator_version=None,
-            annotated_at=None):
+            annotated_at=None,
+            annotation_settings=None):
         """
         Parameters
         ----------
@@ -157,6 +158,9 @@ class EffectCollection(Collection["MutationEffect"]):
         annotated_at : str or None
             ISO-8601 UTC timestamp recording when the annotation ran.
             Populated by :func:`predict_variant_effects`.
+
+        annotation_settings : dict, optional
+            Resolved input and annotation scope, retained by JSON and filtered views.
         """
         if sort_key is None:
             sort_key = default_effect_sort_key
@@ -177,6 +181,7 @@ class EffectCollection(Collection["MutationEffect"]):
         self.annotator = annotator
         self.annotator_version = annotator_version
         self.annotated_at = annotated_at
+        self.annotation_settings = dict(annotation_settings or {})
 
     def to_dict(self):
         return dict(
@@ -186,7 +191,26 @@ class EffectCollection(Collection["MutationEffect"]):
             sources=self.sources,
             annotator=self.annotator,
             annotator_version=self.annotator_version,
-            annotated_at=self.annotated_at)
+            annotated_at=self.annotated_at,
+            annotation_settings=self.annotation_settings)
+
+    def write_json(self, path: str | os.PathLike[str]) -> None:
+        """Save the current effects and annotation settings for replay.
+
+        Parameters
+        ----------
+        path : path
+            UTF-8 JSON destination. Call on the original collection before
+            filtering to retain failures, alternatives and joint effects.
+
+        Returns
+        -------
+        None
+            Read the saved text with ``EffectCollection.from_json`` without
+            reannotating. An empty input still records its annotation scope.
+        """
+        from pathlib import Path
+        Path(path).write_text(self.to_json(), encoding="utf-8")
 
     @classmethod
     def from_json(cls, json_string: str | bytes) -> Self:
@@ -210,6 +234,7 @@ class EffectCollection(Collection["MutationEffect"]):
             annotator=self.annotator,
             annotator_version=self.annotator_version,
             annotated_at=self.annotated_at,
+            annotation_settings=self.annotation_settings,
         )
 
     def effects_for_variant(
@@ -608,13 +633,15 @@ class EffectCollection(Collection["MutationEffect"]):
 
     def to_dataframe(
             self,
-            include_archive: bool = False,
+            include_archive: bool | None = False,
             *,
             deletion_notation: Literal["sequence", "range"] = "sequence",
             include_summary: bool = False,
     ) -> pd.DataFrame:
         """Build a summary; optionally retain full graphs in ``effect_json``.
 
+        Pass ``include_archive=True`` for every native graph, False for
+        summaries or None to include graphs for ORF and start-loss tables.
         With extra ORFs, ``orf_initiation_deltas`` holds the predicted changes
         in relative mammalian reporter units as a JSON array in outcome order.
         Unscored outcomes retain their position as null.
@@ -708,7 +735,11 @@ class EffectCollection(Collection["MutationEffect"]):
                      + start_loss_columns + discovery_columns
                      + summary_columns),
         )
-        if include_archive and (self.orf_annotations or start_loss_columns or discovery_columns):
+        if any(getattr(e, "error", None) is not None for e in self):
+            frame["annotation_error"] = [getattr(e, "error", None) for e in self]
+        if include_archive is None:
+            include_archive = bool(orf_columns or start_loss_columns or discovery_columns)
+        if include_archive:
             frame["effect_json"] = [effect.to_json() for effect in self]
         return frame
 
@@ -765,7 +796,7 @@ class EffectCollection(Collection["MutationEffect"]):
             ``p.R3_P5del``. This does not change the archived effect; loading
             the CSV restores effects with their default display notation.
         """
-        df = self.to_dataframe(include_archive=True, deletion_notation=deletion_notation)
+        df = self.to_dataframe(include_archive=None, deletion_notation=deletion_notation)
         if not include_header:
             write_csv_with_metadata(path, df, include_header=False)
             return

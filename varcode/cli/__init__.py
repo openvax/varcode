@@ -12,6 +12,7 @@
 
 """Command-line interface package for Varcode."""
 
+from .effect_args import EffectRequest, add_effect_annotation_args, effect_request_from_args
 from .variant_args import (
     add_germline_args,
     add_variant_args,
@@ -22,6 +23,9 @@ from .variant_args import (
 )
 
 __all__ = [
+    "EffectRequest",
+    "add_effect_annotation_args",
+    "effect_request_from_args",
     "add_germline_args",
     "add_variant_args",
     "collection_raise_on_error_from_args",

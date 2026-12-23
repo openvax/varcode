@@ -1,5 +1,6 @@
 """Static consumer checks; checked by ty, never executed as tests."""
 
+from argparse import ArgumentParser
 from collections import OrderedDict
 from collections.abc import Mapping, Sequence
 from pathlib import Path
@@ -202,6 +203,15 @@ class InvalidAnnotator:
 
     def annotate_on_transcript(self, variant: Variant, transcript: Transcript) -> None:
         return None
+
+
+def check_effect_export(variants: VariantCollection, path: Path) -> None:
+    from varcode.cli import EffectRequest, add_effect_annotation_args, effect_request_from_args
+
+    parser = assert_type(add_effect_annotation_args(ArgumentParser()), ArgumentParser)
+    request = assert_type(effect_request_from_args(parser.parse_args(), variants), EffectRequest)
+    effects = assert_type(request.annotate(), EffectCollection)
+    assert_type(effects.write_json(path), None)
 
 
 def check_annotation_workflow(
