@@ -233,6 +233,8 @@ def test_public_defaults_match_loaders_and_composed_parser():
     assert load["window_bp"].default == normal["window_bp"].default == varcode.DEFAULT_GERMLINE_WINDOW_BP
     assert normal["overlap_policy"].default == varcode.DEFAULT_GERMLINE_OVERLAP == args.germline_overlap
     assert effects["raise_on_error"].default is varcode.DEFAULT_RAISE_ON_ERROR
+    table = signature(varcode.VariantCollection.to_dataframe).parameters
+    assert table["raise_on_error"].default is varcode.DEFAULT_RAISE_ON_ERROR
     assert collection_raise_on_error_from_args(args) is effects["raise_on_error"].default
     explicit = parser.parse_args(["--include-filtered", "--germline-overlap", "drop", "--skip-errors"])
     assert collection_raise_on_error_from_args(explicit) is False

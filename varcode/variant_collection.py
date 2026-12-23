@@ -956,7 +956,7 @@ class VariantCollection(Collection[Variant]):
         missing = self._missing_contigs(None, outcome="skipped")
         return self.excluding_records(missing) if missing else self
 
-    def to_dataframe(self, raise_on_error: bool | None = None) -> pd.DataFrame:
+    def to_dataframe(self, raise_on_error: bool | None = DEFAULT_RAISE_ON_ERROR) -> pd.DataFrame:
         """Build a DataFrame from this variant collection.
 
         By default, missing contigs are retained with diagnostic columns while

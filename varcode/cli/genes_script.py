@@ -20,6 +20,7 @@ import argcomplete
 from .variant_args import (
     add_variant_args,
     check_output_directory,
+    collection_raise_on_error_from_args,
     configure_cli_logging,
     exit_on_user_error,
     make_variants_parser,
@@ -86,7 +87,7 @@ def main(args_list=None):
             check_output_directory(args.output_csv)
         variants = variant_collection_from_args(args)
     variants_dataframe = _normalize_genes_dataframe(
-        variants, raise_on_error=False if args.skip_errors else None
+        variants, raise_on_error=collection_raise_on_error_from_args(args)
     )
     if args.output_csv:
         with exit_on_user_error(arg_parser, errors=(OSError,)):
