@@ -67,6 +67,7 @@ from typing import (
 )
 
 from .contigs import allele_contig
+from .defaults import DEFAULT_GERMLINE_OVERLAP, DEFAULT_GERMLINE_WINDOW_BP
 
 if TYPE_CHECKING:
     from .variant import Variant
@@ -77,7 +78,6 @@ logger = logging.getLogger(__name__)
 #: Default cap on phase hypotheses per somatic variant: up to three
 #: independently unphased germline variants (2**3 = 8).
 DEFAULT_MAX_PHASE_HYPOTHESES = 8
-DEFAULT_GERMLINE_WINDOW_BP = 10_000
 
 
 _ACCESSION_CONTIG_RE = re.compile(r"^[A-Za-z]{2}_?[0-9]+")
@@ -275,7 +275,7 @@ class GermlineContext:
             *,
             somatic_variants: Iterable[Variant] | None = None,
             window_bp: int | None = DEFAULT_GERMLINE_WINDOW_BP,
-            overlap_policy: Literal["keep", "drop", "error"] = "keep",
+            overlap_policy: Literal["keep", "drop", "error"] = DEFAULT_GERMLINE_OVERLAP,
             completeness: Completeness | None = None,
             metadata: Optional[Mapping[str, Any]] = None,
             **load_vcf_kwargs) -> "GermlineContext":

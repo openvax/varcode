@@ -418,3 +418,13 @@ See [comparing haplotypes](structural_variants.md#compare-the-dna) for examples.
 ::: varcode.GenomeBuildMismatchError
 
 ::: varcode.HypothesisLimitError
+
+## Shared variant defaults
+
+Consumers can import `DEFAULT_ONLY_PASSING`, `DEFAULT_GERMLINE_WINDOW_BP`,
+`DEFAULT_GERMLINE_OVERLAP` and `DEFAULT_RAISE_ON_ERROR` directly from
+`varcode`. Use `varcode.cli.add_variant_args(parser, include_germline=True)`
+and `varcode.cli.germline_context_from_args` to inherit CLI handling.
+An omitted window is resolved when somatic loci are known. An explicit
+`--germline-window-bp all` loads the entire normal. The error default
+applies to `VariantCollection.effects`. Single-variant annotation remains strict.

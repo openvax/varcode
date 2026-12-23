@@ -25,6 +25,7 @@ import pandas
 
 from .contigs import (
     RCRS_LENGTH, annotation_contig_name, is_grch37, is_hg19_mitochondrion)
+from .defaults import DEFAULT_GERMLINE_WINDOW_BP, DEFAULT_ONLY_PASSING
 from .genotype import Genotype
 from .pinned_references import (
     find_pinned_name, is_pinned_assembly, names_rcrs, pinned_assembly, pinned_contig_lengths,
@@ -332,7 +333,7 @@ def load_vcf(
         path: str | os.PathLike[str],
         genome=None,
         reference_vcf_key="reference",
-        only_passing=True,
+        only_passing=DEFAULT_ONLY_PASSING,
         allow_extended_nucleotides=False,
         include_info=True,
         chunk_size=10 ** 5,
@@ -345,7 +346,7 @@ def load_vcf(
         genome_fasta=None,
         warn_on_filtered=False, *,
         near_variants: Iterable[Variant] | None = None,
-        window_bp: int = 10_000) -> VariantCollection:
+        window_bp: int = DEFAULT_GERMLINE_WINDOW_BP) -> VariantCollection:
     """
     Load reference name and Variant objects from the given VCF filename.
 
@@ -968,7 +969,7 @@ def dataframes_to_variant_collection(
         dataframes,
         source_path,
         info_parser=None,
-        only_passing=True,
+        only_passing=DEFAULT_ONLY_PASSING,
         max_variants=None,
         sample_names=None,
         sample_info_parser=None,
