@@ -497,8 +497,13 @@ class EffectCollection(Collection["MutationEffect"]):
                 lines.append("  Highest Priority Effect: %s" % best)
         return "\n".join(lines)
 
-    def top_priority_effect(self) -> MutationEffect:
+    def top_priority_effect(self, *, policy: Literal["canonical", "protein"] = "canonical") -> MutationEffect:
         """Select one effect using Varcode's severity and transcript heuristics.
+
+        Parameters
+        ----------
+        policy : {"canonical", "protein"}
+            Optionally rank by protein change before canonical tie breaking.
 
         Returns
         -------
@@ -513,40 +518,47 @@ class EffectCollection(Collection["MutationEffect"]):
             The collection is empty. This method does not synthesize an
             Intergenic effect for an empty or filtered collection.
         """
-        return top_priority_effect(self.elements)
+        return top_priority_effect(self.elements, policy=policy)
 
     def top_priority_effect_per_variant(
             self,
             *,
+            policy: Literal["canonical", "protein"] = "canonical",
             include_haplotype_members: bool = False,
     ) -> OrderedDict[Variant, MutationEffect]:
         """Highest priority effect for each unique variant.
 
         Parameters
         ----------
+        policy : {"canonical", "protein"}
+            Optionally rank by protein change before canonical tie breaking.
         include_haplotype_members : bool, default False
             Forwarded to :meth:`groupby_variant`. When ``True``, every
             constituent member in ``effect.variants`` on a joint cis-haplotype
             effect receives an entry in the returned mapping.
         """
         return OrderedDict(
-            (variant, top_priority_effect(variant_effects))
+            (variant, top_priority_effect(variant_effects, policy=policy))
             for (variant, variant_effects)
             in self.groupby_variant(
                 include_haplotype_members=include_haplotype_members
             ).items())
 
-    def top_priority_effect_per_transcript_id(self) -> OrderedDict[str | None, MutationEffect]:
+    def top_priority_effect_per_transcript_id(
+            self, *, policy: Literal["canonical", "protein"] = "canonical",
+    ) -> OrderedDict[str | None, MutationEffect]:
         """Highest priority effect for each unique transcript ID"""
         return OrderedDict(
-            (transcript_id, top_priority_effect(variant_effects))
+            (transcript_id, top_priority_effect(variant_effects, policy=policy))
             for (transcript_id, variant_effects)
             in self.groupby_transcript_id().items())
 
-    def top_priority_effect_per_gene_id(self) -> OrderedDict[str | None, MutationEffect]:
+    def top_priority_effect_per_gene_id(
+            self, *, policy: Literal["canonical", "protein"] = "canonical",
+    ) -> OrderedDict[str | None, MutationEffect]:
         """Highest priority effect for each unique gene ID"""
         return OrderedDict(
-            (gene_id, top_priority_effect(variant_effects))
+            (gene_id, top_priority_effect(variant_effects, policy=policy))
             for (gene_id, variant_effects)
             in self.groupby_gene_id().items())
 

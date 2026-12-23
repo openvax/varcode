@@ -12,6 +12,8 @@
 
 """Severity ranking and priority heuristics for selecting representative mutation effects."""
 
+from typing import Literal
+
 from .effect_classes import (
     MutationEffect,
     AlternateStartCodon,
@@ -736,13 +738,64 @@ def top_priority_effect_for_single_gene(effects):
     )
 
 
-def top_priority_effect(effects):
+def protein_change_priority(effect: MutationEffect) -> int:
+    """Rank the protein changes established across retained alternatives.
+
+    Parameters
+    ----------
+    effect : MutationEffect
+        One prediction, including any alternative outcomes. Use the
+        tri-state change flag even for a partial protein. Ignore speculative
+        splice alternatives by the same rule as classification ranking.
+
+    Returns
+    -------
+    int
+        3 if all eligible outcomes change protein, 2 if some do, 1 when
+        unresolved without an established change, 0 for unchanged, and
+        -1 for annotation failure. Counts and support never weight a call.
     """
-    Given a collection of variant transcript effects, return the top-priority
-    canonical consequence across transcripts and genes.
+    from ..effect_traversal import iter_candidate_paths
+
+    if isinstance(effect, Failure):
+        return -1
+    flags = {
+        terminal.modifies_protein_sequence
+        if terminal is not None and not isinstance(terminal, Failure) else None
+        for terminal, path in iter_candidate_paths(effect)
+        if terminal is effect or not any(is_speculative_splice_candidate(c) for c in path)
+    }
+    if True in flags:
+        return 3 if flags == {True} else 2
+    return 0 if flags == {False} else 1
+
+
+def top_priority_effect(effects, *, policy: Literal["canonical", "protein"] = "canonical"):
+    """Select a representative while retaining its original candidate set.
+
+    Parameters
+    ----------
+    effects : collection of MutationEffect
+        Nonempty set of alternatives across genes and transcripts.
+    policy : {"canonical", "protein"}
+        Canonical uses the established transcript and classification rules.
+        Protein first restricts to the best protein change tier and applies
+        canonical rules, including custom priority classes, to ties.
+
+    Returns
+    -------
+    MutationEffect
+        The original selected effect. Empty inputs or unknown policies raise ValueError.
     """
     if len(effects) == 0:
         raise ValueError("List of effects cannot be empty")
+
+    if policy == "protein":
+        ranked = [(protein_change_priority(e), e) for e in effects]
+        best = max(score for score, _ in ranked)
+        effects = [e for score, e in ranked if score == best]
+    elif policy != "canonical":
+        raise ValueError("Expected canonical or protein ranking policy")
 
     effects_grouped_by_gene = apply_groupby(
         effects, fn=gene_id_of_associated_transcript, skip_none=False)

@@ -943,6 +943,39 @@ class VariantCollection(Collection[Variant]):
         }
         return kept
 
+    def filter_by_interval_list(
+            self, path: str | os.PathLike[str], *,
+            mode: Literal["overlap", "contained"] = "overlap",
+    ) -> Self:
+        """Restrict this collection to targets in a Picard interval list.
+
+        Parameters
+        ----------
+        path : path-like
+            One-based inclusive intervals with a SAM sequence dictionary.
+        mode : {"overlap", "contained"}
+            Test any or all affected bases, insertion flanks or breakend anchors.
+
+        Returns
+        -------
+        VariantCollection
+            Selected calls in input order with their source metadata.
+            An empty collection remains empty.
+
+        Raises
+        ------
+        ValueError
+            Invalid intervals, assembly, contigs or mode.
+        """
+        from .capture import CaptureIntervals
+
+        if mode not in ("overlap", "contained"):
+            raise ValueError("Expected overlap or contained")
+        if not self:
+            return self.clone_with_new_elements(())
+        targets = CaptureIntervals.from_interval_list(os.fspath(path), self[0].reference_name)
+        return self.filter(lambda variant: targets.matches(variant, mode))
+
     def on_annotated_contigs(self) -> Self:
         """Restrict primary loci to contigs present in each annotation database.
 

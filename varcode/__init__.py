@@ -25,6 +25,8 @@ from typing import TYPE_CHECKING as _TYPE_CHECKING, Any as _Any
 from .version import __version__
 
 if _TYPE_CHECKING:
+    from .capture import CaptureIntervals as CaptureIntervals
+    from .effects.effect_ordering import protein_change_priority as protein_change_priority
     from .defaults import (
         DEFAULT_ONLY_PASSING as DEFAULT_ONLY_PASSING,
         DEFAULT_GERMLINE_WINDOW_BP as DEFAULT_GERMLINE_WINDOW_BP,
@@ -203,6 +205,8 @@ if _TYPE_CHECKING:
 # The insertion order is also the public import order. Keep the typed
 # imports above in sync with this table (checked in test_private_imports).
 _PUBLIC_MODULES = {
+    "CaptureIntervals": ".capture",
+    "protein_change_priority": ".effects.effect_ordering",
     "DEFAULT_ONLY_PASSING": ".defaults",
     "DEFAULT_GERMLINE_WINDOW_BP": ".defaults",
     "DEFAULT_GERMLINE_OVERLAP": ".defaults",

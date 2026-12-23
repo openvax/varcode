@@ -498,3 +498,13 @@ def check_bind_orf_reference(record: ORFRecord, transcript: Transcript) -> None:
     )
     bind_orf_reference(record, transcript, 123)  # ty: ignore[invalid-argument-type]
     bind_orf_reference(record, transcript, allow_annotation_release_mismatch="yes")  # ty: ignore[invalid-argument-type]
+
+
+def check_capture_and_ranking(calls: VariantCollection, effects: EffectCollection, path: Path) -> None:
+    from varcode import CaptureIntervals, protein_change_priority
+
+    targets = CaptureIntervals.from_interval_list(path, "GRCh38")
+    assert_type(targets.matches(calls[0]), bool)
+    assert_type(calls.filter_by_interval_list(path, mode="contained"), VariantCollection)
+    assert_type(protein_change_priority(effects[0]), int)
+    assert_type(effects.top_priority_effect(policy="protein"), MutationEffect)

@@ -153,6 +153,8 @@ offline provenance, alternatives and reference composition.
 <a id="varcode.effect_priority"></a>
 ::: varcode.effects.effect_priority
 
+::: varcode.protein_change_priority
+
 ::: varcode.classification_priority
 
 ::: varcode.effects.top_priority_effect
@@ -180,3 +182,12 @@ graphs) without importing arbitrary classes or functions from input files.
 ::: varcode.effect_collection_from_json
 
 ::: varcode.effects.effect_collection_from_serializable_repr
+
+Use `effects.top_priority_effect(policy="protein")` to prefer established protein
+changes. The same keyword works for each grouping method. All retained outcomes
+changing protein outrank a mixture, followed by unresolved, unchanged and failed
+calls. Partial products use their reported three-state change flag. Speculative
+splice predictions alone cannot upgrade a call. The default `canonical` order
+breaks ties, including custom `priority_class` values. Neither policy assigns
+probabilities or weights read support. Selection returns the original prediction
+with its alternatives.
