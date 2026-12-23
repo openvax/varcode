@@ -27,7 +27,8 @@ from varcode import (
     bind_orf_reference, combine_cis_snvs,
     allele_junctions, AlleleJunction, as_literal_variant,
     allele_key, local_edit, LocalEdit, compare_variant_sequences, SequenceComparison,
-    compare_transcript_products, transcript_product, germline_transcript_products, RealizedTranscriptProduct,
+    compare_transcript_products, transcript_product, transcript_consequence, germline_transcript_products,
+    RealizedTranscriptProduct,
     ProductComparison, ProductDifference, PeptideWindow,
     effect_collection_from_json,
     effect_collection_to_json, effect_from_json,
@@ -98,6 +99,12 @@ def check_product_inputs(tx: Transcript, path: ClassifiedOutcome, germline: Germ
     assert_type(normals, tuple[RealizedTranscriptProduct, ...])
     germline_transcript_products(tx, path)  # ty: ignore[invalid-argument-type]
     ref = transcript_product(tx)
+    model = MutantTranscript.from_segments([ReferenceSegment(tx, 0, 30)])
+    assert_type(model, MutantTranscript)
+    assert_type(transcript_consequence(model), ProductComparison)
+    assert_type(transcript_consequence(tx, skip_exons=[2]), ProductComparison)
+    assert_type(transcript_consequence(path).paths[0].altered_protein_intervals, tuple[tuple[int, int], ...])
+    transcript_consequence(path, variants=["A>C"])  # ty: ignore[invalid-argument-type]
     assert_type(ref, RealizedTranscriptProduct)
     assert_type(ref.base_origins, tuple[tuple[str, int, str] | None, ...] | None)
     assert_type(compare_translation_start_sites(path.baseline, path.mutant), InitiationComparison)

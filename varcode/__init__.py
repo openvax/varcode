@@ -154,6 +154,7 @@ if _TYPE_CHECKING:
     from .liftover import LiftoverBatch as LiftoverBatch, LiftoverResult as LiftoverResult
     from .effect_hypotheses import ClassifiedOutcome as ClassifiedOutcome
     from .effect_hypotheses import RealizedTranscriptProduct as RealizedTranscriptProduct
+    from .path_consequence import transcript_consequence as transcript_consequence
     from .product_comparison import (
         PeptideWindow as PeptideWindow,
         ProductComparison as ProductComparison,
@@ -245,6 +246,7 @@ _PUBLIC_MODULES = {
     "ProductComparison": ".product_comparison",
     "ProductDifference": ".product_comparison",
     "transcript_product": ".product_comparison",
+    "transcript_consequence": ".path_consequence",
     "germline_transcript_products": ".product_comparison",
     "compare_transcript_products": ".product_comparison",
     "AlleleJunction": ".sequence_equivalence",

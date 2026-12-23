@@ -10,6 +10,7 @@ from varcode import (
     CrypticSplicePolicy,
     DNAEffectAnnotator,
     GermlineContext,
+    MutantTranscript,
     ReferenceSegment,
     StructuralVariant,
     Variant,
@@ -18,6 +19,7 @@ from varcode import (
     effect_to_json,
     load_vcf,
     make_fusion_outcome,
+    transcript_consequence,
 )
 from varcode.effects import (
     FrameShift,
@@ -564,6 +566,103 @@ def test_noncanonical_without_complete_cds_remains_noncoding(tmp_path):
 # =====================================================================
 
 
+def test_same_path_consequence_distinguishes_skipped_from_unplaced(tmp_path):
+    from varcode import compare_transcript_products
+
+    genome, _ = _make_synthetic_genome(tmp_path)
+    tx = genome.transcript_by_id("TXA")
+    v = Variant("1", 202, "A", "C", genome=genome)
+    full = transcript_consequence(tx, variants=[v])
+    assert full.paths[0].altered_protein_intervals == ((10, 11),)
+    skipped = transcript_consequence(tx, variants=[v], skip_exons=[2])
+    difference, = skipped.paths
+    assert difference.product.protein_sequence == skipped.normals[0].protein_sequence
+    assert difference.altered_protein_intervals == ()
+    assert difference.product.evidence["skipped_variants"] == (v,)
+    assert difference.product.evidence["unresolved_variants"] == ()
+    other, = compare_transcript_products([difference.product], normals=full.normals).paths
+    assert other.altered_protein_intervals == ((10, 10),)
+
+    partial = MutantTranscript.from_sequence(tx.sequence[:30], reference_transcript=tx,
+                                             evidence={"partial_sequence": True})
+    unknown, = transcript_consequence(partial, variants=[v]).paths
+    assert unknown.product.evidence["skipped_variants"] == ()
+    assert unknown.product.evidence["unresolved_variants"] == (v,)
+    assert unknown.ambiguous_bases == ((0, 30),)
+    assert unknown.product.protein_sequence is None
+
+    missing_call = MutantTranscript.from_sequence(
+        "ATGN", reference_transcript=tx, evidence={
+            "genomic_positions": (101, 102, 103, 104), "start_codon_offset": 0,
+            "partial_sequence": True})
+    snv = Variant("1", 104, "G", "T", genome=genome)
+    unresolved, = transcript_consequence(missing_call, variants=[snv]).paths
+    assert unresolved.product.evidence["unresolved_variants"] == (snv,)
+    assert unresolved.ambiguous_bases == ((3, 4),)
+    assert unresolved.product.protein_sequence is None
+
+
+def test_supplied_ordered_path_with_edits_on_both_partners(tmp_path):
+    genome, _ = _make_synthetic_genome(tmp_path)
+    a, b = (genome.transcript_by_id(t) for t in ("TXA", "TXB"))
+    model = MutantTranscript.from_segments([
+        ReferenceSegment(a, 0, 30), ReferenceSegment(b, 30, len(b.sequence))])
+    g = Variant("1", 108, "C", "T", genome=genome)
+    s = Variant("2", 347, "A", "G", genome=genome)
+    result = transcript_consequence(model, variants=[s], germline_variants=[g])
+    assert [p.transcript.id for p in result.normals] == ["TXA", "TXB"]
+    difference, = result.paths
+    assert difference.altered_protein_intervals == ((10, 10), (35, 36))
+    assert difference.product.evidence["source_path"] is model
+    assert difference.product.base_origins[29:31] == (("1", 130, "+"), ("2", 201, "+"))
+    assert difference.product.evidence["start_codon_offset"] == 0
+    assert model.mutant_protein_sequence is None
+    assert model.cdna_sequence == a.sequence[:30] + b.sequence[30:]
+    supplied = difference.product.to_mutant_transcript()
+    observed, = transcript_consequence(supplied, variants=[s], germline_variants=[g]).paths
+    assert observed.product.evidence["already_present_variants"] == (g, s)
+    assert observed.product.cdna_sequence == difference.product.cdna_sequence
+    assert observed.altered_protein_intervals == difference.altered_protein_intervals
+    inherited, = transcript_consequence(model, germline_variants=[s]).paths
+    assert inherited.altered_protein_intervals == ((10, 10),)
+
+
+def test_path_allele_revisited_on_opposite_strand_and_missing_start(tmp_path):
+    genome, _ = _make_synthetic_genome(tmp_path)
+    tx = genome.transcript_by_id("TXA")
+    model = MutantTranscript.from_segments([
+        ReferenceSegment(tx, 6, 9), ReferenceSegment(tx, 6, 9, strand="-")])
+    v = Variant("1", 108, "C", "T", genome=genome)
+    change, = transcript_consequence(model, variants=[v]).paths
+    p = change.product
+    assert p.cdna_sequence[1] == "T" and p.cdna_sequence[4] == "A"
+    assert p.base_origins[1] == ("1", 108, "+")
+    assert p.base_origins[4] == ("1", 108, "-")
+    assert p.protein_sequence is None and not change.altered_protein_intervals
+    with pytest.raises(ValueError, match="Overlapping"):
+        transcript_consequence(model, variants=[v, Variant("1", 108, "C", "A", genome=genome)])
+    with pytest.raises(ValueError, match="conflicts"):
+        transcript_consequence(model, variants=[Variant("1", 108, "G", "T", genome=genome)])
+    with pytest.raises(ValueError, match="slice"):
+        MutantTranscript.from_segments([ReferenceSegment(tx, 0, len(tx.sequence) + 1)])
+
+
+def test_path_allele_keeps_distinct_synonymous_predictions(tmp_path):
+    from varcode import compare_transcript_products
+    from varcode.mutant_transcript import apply_variant_to_transcript
+
+    genome, _ = _make_synthetic_genome(tmp_path)
+    tx = genome.transcript_by_id("TXA")
+    variants = [Variant("1", 109, tx.sequence[8], alt, genome=genome)
+                for alt in "ACGT" if alt != tx.sequence[8]]
+    results = [transcript_consequence(apply_variant_to_transcript(v, tx), variants=[v]) for v in variants]
+    predictions = [result.paths[0].product for result in results]
+    assert [p.evidence["already_present_variants"] for p in predictions] == [(v,) for v in variants]
+    comparison = compare_transcript_products(predictions, normals=results[0].normals)
+    assert comparison.groups("protein") == ((0, 1, 2),)
+    assert comparison.groups("cdna") == ((0,), (1,), (2,))
+
+
 def test_phased_fusion_with_cis_germline_and_somatic_variants_across_partners(tmp_path):
     from varcode import iter_transcript_outcomes
 
@@ -624,6 +723,15 @@ def test_phased_fusion_with_cis_germline_and_somatic_variants_across_partners(tm
     assert isinstance(restored, GeneFusion)
     assert restored.mutant_protein_sequence == expected_prot
     assert restored.mutant_transcript.evidence["fusion_path_transcript_ids"] == ("TXA", "TXB")
+    for prediction in (joint, restored):
+        (outcome, _), = iter_transcript_outcomes(prediction)
+        comparison = transcript_consequence(outcome)
+        assert {p.transcript.id for p in comparison.normals} == {"TXA", "TXB"}
+        change, = comparison.paths
+        assert change.source is outcome
+        (inherited_allele, phase), = outcome.hypothesis.phase
+        assert (inherited_allele.short_description, phase) == (g_5p.short_description, "cis")
+        assert change.altered_protein_intervals == ((10, 10), (35, 36))
 
 
 def test_inherited_insertion_shifts_partner_boundary_only_on_cis_copy(tmp_path):

@@ -23,7 +23,7 @@ consume them.
 """
 
 from dataclasses import dataclass, field
-from typing import Optional, Tuple
+from typing import Iterable, Optional, Tuple
 
 from serializable import DataclassSerializable
 
@@ -248,6 +248,40 @@ class MutantTranscript(DataclassSerializable):
             raise ValueError(
                 "MutantTranscript requires either reference_transcript "
                 "(point-variant shape) or reference_segments (SV shape).")
+
+    @classmethod
+    def from_segments(cls, segments: Iterable[ReferenceSegment]) -> "MutantTranscript":
+        """Spell a complete proposed path in transcript order.
+
+        Parameters
+        ----------
+        segments : iterable of ReferenceSegment
+            Nonempty, zero-based half-open slices of oriented source sequences.
+            Start with the host transcript. A minus slice is reverse complemented.
+
+        Returns
+        -------
+        MutantTranscript
+            The proposed cDNA with its source slices and no assumed translation.
+            Use from_sequence for a partial observation.
+
+        Raises
+        ------
+        ValueError
+            Missing host, sequence or invalid slice bounds.
+        """
+        parts = tuple(segments)
+        if not parts or not hasattr(parts[0].source, "exons"):
+            raise ValueError("Start the path with a transcript segment")
+        pieces = []
+        for part in parts:
+            sequence = getattr(part.source, "sequence", None)
+            if not sequence or not 0 <= part.start < part.end <= len(sequence):
+                raise ValueError("Expected a nonempty slice within its source sequence")
+            piece = str(sequence[part.start:part.end])
+            pieces.append(reverse_complement(piece) if part.strand == "-" else piece)
+        return cls(reference_transcript=parts[0].source, reference_segments=parts,
+                   cdna_sequence="".join(pieces), annotator_name="transcript_path")
 
     @classmethod
     def from_sequence(cls, sequence, *, reference_transcript=None,

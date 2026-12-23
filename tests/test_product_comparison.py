@@ -8,13 +8,30 @@ import pytest
 
 from varcode import (
     EffectCollection, RealizedTranscriptProduct, Variant, compare_transcript_products,
-    parse_symbolic_alt, predict_transcript_model_effect, transcript_product,
+    parse_symbolic_alt, predict_transcript_model_effect, transcript_consequence, transcript_product,
 )
 from varcode.cli.main import main
 
 
 def vps13b():
     return cached_release(81).transcript_by_id("ENST00000357162")
+
+
+@pytest.mark.parametrize("edit", [
+    (99013811, "C", "G"), (99013814, "", "GCC"), (99013811, "CAAT", ""),
+])
+def test_mapped_path_edit_applied_once_on_real_vps13b(edit):
+    tx = vps13b()
+    v = Variant("8", *edit, genome=81)
+    expected = transcript_product(tx, variants=[v])
+    for original in (transcript_product(tx), expected):
+        supplied = original.to_mutant_transcript()
+        change, = transcript_consequence(supplied, variants=[v]).paths
+        assert change.product.cdna_sequence == expected.cdna_sequence
+        assert change.product.base_origins == expected.base_origins
+        assert change.product.protein_sequence == expected.protein_sequence
+        assert change.product.evidence["already_present_variants"] == ((v,) if original is expected else ())
+        assert supplied.cdna_sequence == original.cdna_sequence
 
 
 def test_vps13b_join_without_new_residues_and_exact_peptide_screen():
@@ -29,6 +46,7 @@ def test_vps13b_join_without_new_residues_and_exact_peptide_screen():
     assert path.novel_bases == path.novel_residues == path.shifted_residues == ()
     assert path.absent_intervals == (((258, 402),),)
     assert path.novel_junctions == (258,)
+    assert path.altered_protein_intervals == ((49, 49),)
     assert len(path.peptides) == 8
     assert all(w.junctions == (258,) for w in path.peptides)
     assert all(not w.novel_residues and not w.shifted_residues for w in path.peptides)
@@ -49,6 +67,7 @@ def test_negative_strand_multi_exon_omission_moves_frame_through_stop():
     assert path.novel_junctions == (264,)
     assert path.absent_intervals == (((264, 565),),)
     assert path.shifted_residues == path.novel_residues == ((24, 68),)
+    assert path.altered_protein_intervals == ((24, 68),)
     assert path.peptides[-1].start == 59
     assert not path.peptides[-1].junctions
     assert sum(bool(w.junctions) for w in path.peptides) == 9  # split codon
@@ -166,6 +185,19 @@ def test_errors_and_empty_predictions():
     for invalid in ([0], [1000], [1, 1], [True]):
         with pytest.raises(ValueError, match="exon"):
             transcript_product(tx, skip_exons=invalid)
+
+
+def test_compare_products_command_on_same_exon_path(capsys):
+    args = ["compare-products", "--release", "81", "--transcript", vps13b().id,
+            "--variant", "8", "99013811", "C", "G", "--skip-exons", "3"]
+    assert main(args) == 0
+    result = json.loads(capsys.readouterr().out)
+    assert result["baseline"] == "same_exon_path"
+    assert result["reference_isoforms"] == [vps13b().id]
+    assert result["novel_junctions"] == []
+    assert result["altered_protein_intervals"] == [[7, 8]]
+    with pytest.raises(SystemExit):
+        main(args + ["--germline-vcf", "normal.vcf"])
 
 
 def test_compare_products_command(capsys):
