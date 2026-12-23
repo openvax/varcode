@@ -1,6 +1,6 @@
 # Change Log
 
-## v15.16.0
+## v15.14.4
 
 - Add `transcript_consequence` for a specified exon path, a supplied `MutantTranscript` or an existing annotation outcome. Compare phased edits against the appropriate normal copies, retain partner origins and distinguish skipped, unresolved and already present edits (#953).
 - Build ordered paths with `MutantTranscript.from_segments`. Read changed residues and new protein adjacencies together from `ProductDifference.altered_protein_intervals` or `compare-products` JSON.
