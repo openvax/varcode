@@ -1,0 +1,100 @@
+"""Exercise the downstream parser and Varcode CLI on identical DNA inputs."""
+
+from pathlib import Path
+
+import pandas as pd
+from pyensembl import cached_release
+import pytest
+
+from varcode import DNAAnnotation, VCFPhaseResolver, annotate_variants, effect_from_json
+from varcode.cli import add_annotation_args, annotation_kwargs_from_args, make_variants_parser, variant_collection_from_args
+from varcode.cli.effects_script import main
+from varcode.effects import Failure
+
+
+def effect_key(effect):
+    return (str(effect.variant), effect.transcript_id, type(effect).__name__, effect.short_description,
+            getattr(effect, "error", None), getattr(effect.orf, "orf_id", None),
+            tuple((c.source, c.mechanisms, c.probability) for c in effect.candidates))
+
+
+def compare_exports(tmp_path, options):
+    parser = add_annotation_args(make_variants_parser(include_germline=True))
+    args = parser.parse_args(options)
+    calls = variant_collection_from_args(args)
+    resolved = annotation_kwargs_from_args(args, calls)
+    baseline = annotate_variants(calls, **resolved)
+    archive = tmp_path / "all.json"
+    summary = tmp_path / "selected.csv"
+    main([*options, "--one-per-variant", "-o", str(summary), "--output-effects-json", str(archive)])
+    result = DNAAnnotation.from_json(archive.read_bytes())
+    assert result.settings == baseline.settings
+    assert sorted(map(effect_key, result.effects), key=repr) == sorted(map(effect_key, baseline.effects), key=repr)
+    rows = pd.read_csv(summary)
+    assert list(rows.effect_type) == [type(e).__name__ for e in baseline.select(one_per_variant=True)]
+    return result
+
+
+def test_dna_archive_before_selection(tmp_path):
+    data = compare_exports(tmp_path, ["--genome", "GRCh38:81", "--variant", "7", "117531100", "T", "A"])
+    assert len(data.effects) > 1
+    assert len(data.select(one_per_variant=True)) == 1
+    ref, = data.settings["references"]
+    assert (ref["reference_name"], ref["annotation_version"]) == ("GRCh38", "81")
+    assert ref["extra_orfs"]["status"] == "disabled"
+    frame = data.effects.to_dataframe(include_archive=True)
+    assert [effect_key(effect_from_json(s)) for s in frame.effect_json] == list(map(effect_key, data.effects))
+
+
+def test_dna_failures_survive_export_and_coding_selection(tmp_path):
+    data = compare_exports(tmp_path, ["--genome", "GRCh38:81", "--skip-errors",
+                                     "--variant", "7", "117531100", "G", "A",
+                                     "--variant", "99", "1", "A", "G"])
+    failed = [e for e in data.select(only_coding=True, one_per_variant=True) if isinstance(e, Failure)]
+    assert {e.variant.contig for e in failed if e.error} == {"7", "99"}
+    assert data.settings["raise_on_error"] is False
+
+
+def test_phase_refined_archive_is_separate(tmp_path):
+    vcf = tmp_path / "phase.vcf"
+    vcf.write_text(
+        "##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tT\n"
+        "7\t117531100\t.\tT\tA\t.\tPASS\t.\tGT:PS\t0|1:2\n"
+        "7\t117534280\t.\tT\tG\t.\tPASS\t.\tGT:PS\t0|1:2\n")
+    options = ["--genome", "GRCh38:81", "--vcf", str(vcf)]
+    baseline = compare_exports(tmp_path, options)
+    args = add_annotation_args(make_variants_parser()).parse_args(options)
+    calls = variant_collection_from_args(args)
+    original = annotate_variants(calls, phase_resolver=VCFPhaseResolver(calls, "T"), stage="phase_refined")
+    phased = DNAAnnotation.from_json(original.to_json())
+    assert baseline.settings["stage"] == "input"
+    assert phased.settings["stage"] == "phase_refined"
+    assert phased.settings["phase"]["source"] == "vcf_ps"
+    assert any(len(e.variants) == 2 for e in phased.effects)
+    assert list(map(effect_key, original.effects)) == list(map(effect_key, phased.effects))
+    with pytest.raises(ValueError, match="separate path"):
+        annotation_kwargs_from_args(add_annotation_args(make_variants_parser()).parse_args(
+            [*options, "--output-effects-json", str(vcf)]), calls)
+
+
+def test_extra_orf_archive(tmp_path):
+    data = compare_exports(tmp_path, ["--genome", "GRCh38:95", "--variant", "7", "66205486", "C", "G",
+                                     "--extra-orfs", "ms"])
+    scope = data.settings["references"][0]["extra_orfs"]
+    assert scope["status"] == "assessed" and scope["catalog"]["source"]
+    assert scope["evidence"] != "all"
+    assert any(a.orf_id == "c7riboseqorf56" for a in data.effects.orf_annotations)
+
+
+def test_b16_and_dynll2_on_original_annotation_releases(tmp_path):
+    # These two releases are optional for the standard CI reference panel.
+    if not all(g.required_local_files_exist() for g in (cached_release(102, species="mouse"), cached_release(87))):
+        pytest.skip("Requires GRCm38:102 and GRCh38:87")
+    b16 = Path(__file__).parent / "data" / "documentation" / "b16.vcf"
+    mouse = compare_exports(tmp_path, ["--genome", "GRCm38:102", "--vcf", str(b16)])
+    assert len(mouse.effects) == 18
+    assert len(mouse.select(one_per_variant=True)) == 5
+    args = ["--genome", "GRCh38:87", "--variant", "17", "58089866", "G", "A"]
+    assert len(compare_exports(tmp_path, args).effects) == 1
+    data = compare_exports(tmp_path, [*args, "--extra-orfs", "all"])
+    assert {"c17norep133", "c17riboseqorf123"} <= {a.orf_id for a in data.effects.orf_annotations}

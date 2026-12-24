@@ -25,6 +25,7 @@ from typing import TYPE_CHECKING as _TYPE_CHECKING, Any as _Any
 from .version import __version__
 
 if _TYPE_CHECKING:
+    from .annotation import DNAAnnotation as DNAAnnotation, annotate_variants as annotate_variants
     from .capture import CaptureIntervals as CaptureIntervals
     from .effects.effect_ordering import protein_change_priority as protein_change_priority
     from .defaults import (
@@ -205,6 +206,8 @@ if _TYPE_CHECKING:
 # The insertion order is also the public import order. Keep the typed
 # imports above in sync with this table (checked in test_private_imports).
 _PUBLIC_MODULES = {
+    "DNAAnnotation": ".annotation",
+    "annotate_variants": ".annotation",
     "CaptureIntervals": ".capture",
     "protein_change_priority": ".effects.effect_ordering",
     "DEFAULT_ONLY_PASSING": ".defaults",

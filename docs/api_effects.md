@@ -191,3 +191,13 @@ splice predictions alone cannot upgrade a call. The default `canonical` order
 breaks ties, including custom `priority_class` values. Neither policy assigns
 probabilities or weights read support. Selection returns the original prediction
 with its alternatives.
+
+## Shared DNA annotation
+
+::: varcode.annotate_variants
+
+::: varcode.DNAAnnotation
+
+::: varcode.cli.add_annotation_args
+
+::: varcode.cli.annotation_kwargs_from_args

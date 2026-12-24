@@ -12,6 +12,7 @@
 
 """Command-line interface package for Varcode."""
 
+from .annotation_args import add_annotation_args, annotation_kwargs_from_args
 from .variant_args import (
     add_germline_args,
     add_variant_args,
@@ -22,6 +23,8 @@ from .variant_args import (
 )
 
 __all__ = [
+    "add_annotation_args",
+    "annotation_kwargs_from_args",
     "add_germline_args",
     "add_variant_args",
     "collection_raise_on_error_from_args",

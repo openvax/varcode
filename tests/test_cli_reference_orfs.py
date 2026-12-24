@@ -18,7 +18,13 @@ def test_cli_fasta_is_attached_without_downloading(tmp_path):
     with pytest.warns(UserWarning, match="names none of the"):
         variants = variant_collection_from_args(args)
     try:
+        from hashlib import sha256
+        from varcode import annotate_variants
+
         assert variants[0].genome.reference_range("99", 1, 4) == "ACGT"
+        with pytest.warns(UserWarning, match="absent"):
+            run = annotate_variants(variants)
+        assert run.settings["references"][0]["fasta"]["sha256"] == sha256(fasta.read_bytes()).hexdigest()
     finally:
         variants[0].genome.close()
 

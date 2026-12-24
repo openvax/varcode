@@ -508,3 +508,11 @@ def check_capture_and_ranking(calls: VariantCollection, effects: EffectCollectio
     assert_type(calls.filter_by_interval_list(path, mode="contained"), VariantCollection)
     assert_type(protein_change_priority(effects[0]), int)
     assert_type(effects.top_priority_effect(policy="protein"), MutationEffect)
+
+
+def check_dna_archive(calls: VariantCollection) -> None:
+    from varcode import DNAAnnotation, annotate_variants
+
+    result = assert_type(annotate_variants(calls), DNAAnnotation)
+    assert_type(result.select(one_per_variant=True), EffectCollection)
+    assert_type(DNAAnnotation.from_json(result.to_json()), DNAAnnotation)

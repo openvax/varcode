@@ -73,6 +73,9 @@ class ExtraORFInput:
         self.catalog = value if isinstance(value, ORFCatalog) else None
         self.context = getattr(value, "reference", None) if self.catalog is None else None
         self.metadata = getattr(value, "metadata", None)
+        self.missing = None
+        self.evidence = getattr(value, "evidence", None)
+        self.unlifted = getattr(value, "unlifted", ())
         self.excluded = ()
         self.references = ()
         self._index = None
@@ -226,7 +229,7 @@ class GenomeExtraORFs:
             self._inputs.move_to_end(key)
             return self._inputs[key]
         try:
-            placed = _place_installed(genome, self.evidence)
+            placed, missing = _place_installed(genome, self.evidence)
         except ValueError as error:
             if "ReferenceContext" not in str(error):
                 raise
@@ -236,6 +239,7 @@ class GenomeExtraORFs:
                 % str(error).rstrip(".")) from error
         found = (None, ExtraORFInput(())) if placed is None else (
             placed, ExtraORFInput(placed, metadata=_summary(placed.catalog), report_excluded=False))
+        found[1].missing = missing
         self._inputs[key] = found
         while len(self._inputs) > self.max_genomes:
             self._inputs.popitem(last=False)
@@ -262,7 +266,7 @@ _INSTALLED = ("bundled", "downloaded", "built")
 
 
 def _place_installed(genome, evidence):
-    """ORFdata's ORFs on ``genome`` from the catalogues installed for it, or None.
+    """ORFdata's ORFs on ``genome`` and any missing catalogue diagnostic.
 
     ``orfdata.extra_orfs`` needs the species' whole default set of
     catalogues, and the chain files lifting them to the genome's assembly.
@@ -273,7 +277,7 @@ def _place_installed(genome, evidence):
     from orfdata import NotInstalledError, ReferenceContext, catalog_status, extra_orfs
 
     try:
-        return extra_orfs(genome, evidence)
+        return extra_orfs(genome, evidence), None
     except NotInstalledError as error:
         missing = error
     reference = ReferenceContext.from_genome(genome)
@@ -295,7 +299,7 @@ def _place_installed(genome, evidence):
     else:
         warn("Annotating extra ORFs from the installed ORFdata catalogues %s only: %s"
              % (", ".join(names), missing), stacklevel=2)
-    return placed
+    return placed, str(missing)
 
 
 def _summary(catalog):

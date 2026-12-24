@@ -620,12 +620,15 @@ class EffectCollection(Collection["MutationEffect"]):
 
     def to_dataframe(
             self,
-            include_archive: bool = False,
+            include_archive: bool | None = False,
             *,
             deletion_notation: Literal["sequence", "range"] = "sequence",
             include_summary: bool = False,
     ) -> pd.DataFrame:
         """Build a summary; optionally retain full graphs in ``effect_json``.
+
+        True archives every effect. None retains the automatic CSV policy
+        for extra ORFs, start losses and discovery. False omits the graph.
 
         With extra ORFs, ``orf_initiation_deltas`` holds the predicted changes
         in relative mammalian reporter units as a JSON array in outcome order.
@@ -720,7 +723,8 @@ class EffectCollection(Collection["MutationEffect"]):
                      + start_loss_columns + discovery_columns
                      + summary_columns),
         )
-        if include_archive and (self.orf_annotations or start_loss_columns or discovery_columns):
+        if include_archive or (include_archive is None and (
+                self.orf_annotations or start_loss_columns or discovery_columns)):
             frame["effect_json"] = [effect.to_json() for effect in self]
         return frame
 
@@ -777,7 +781,7 @@ class EffectCollection(Collection["MutationEffect"]):
             ``p.R3_P5del``. This does not change the archived effect; loading
             the CSV restores effects with their default display notation.
         """
-        df = self.to_dataframe(include_archive=True, deletion_notation=deletion_notation)
+        df = self.to_dataframe(include_archive=None, deletion_notation=deletion_notation)
         if not include_header:
             write_csv_with_metadata(path, df, include_header=False)
             return
