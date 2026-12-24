@@ -25,6 +25,7 @@ from typing import TYPE_CHECKING as _TYPE_CHECKING, Any as _Any
 from .version import __version__
 
 if _TYPE_CHECKING:
+    from .circexplorer import import_circexplorer as import_circexplorer
     from .vep import import_vep_json as import_vep_json
     from .annotation import DNAAnnotation as DNAAnnotation, annotate_variants as annotate_variants
     from .capture import CaptureIntervals as CaptureIntervals
@@ -207,6 +208,7 @@ if _TYPE_CHECKING:
 # The insertion order is also the public import order. Keep the typed
 # imports above in sync with this table (checked in test_private_imports).
 _PUBLIC_MODULES = {
+    "import_circexplorer": ".circexplorer",
     "import_vep_json": ".vep",
     "DNAAnnotation": ".annotation",
     "annotate_variants": ".annotation",

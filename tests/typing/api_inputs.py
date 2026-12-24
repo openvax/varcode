@@ -522,3 +522,9 @@ def check_external_annotation(variant: Variant, line: str) -> None:
     from varcode import import_vep_json
 
     assert_type(import_vep_json(variant, line, release=81), EffectCollection)
+
+
+def check_backsplice(row: str) -> None:
+    from varcode import import_circexplorer
+
+    assert_type(import_circexplorer(row, genome=81), tuple[MutantTranscript, ...])
