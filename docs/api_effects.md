@@ -201,3 +201,18 @@ with its alternatives.
 ::: varcode.cli.add_annotation_args
 
 ::: varcode.cli.annotation_kwargs_from_args
+
+## External interpretations
+
+::: varcode.import_vep_json
+
+Pass one line of [Ensembl VEP JSON](https://www.ensembl.org/info/docs/tools/vep/vep_formats.html#json)
+and the producer's Ensembl cache release. Use unversioned transcript IDs,
+forward genomic alleles, the exact reference contig name and one-based
+closed coordinates. The importer checks all transcript rows, including
+reported codons and amino acids. It rejects indels, intronic rows and
+records without assembly, gene or spliced coordinates. Other feature types
+remain in the original JSON only. Read `effect.candidates[0].evidence` for
+the native consequence fields, source line and row index. Compare separately
+to `variant.effects()`. Use `EffectCollection.from_json(imported.to_json())`
+to retain producer order and duplicate interpretations.

@@ -516,3 +516,9 @@ def check_dna_archive(calls: VariantCollection) -> None:
     result = assert_type(annotate_variants(calls), DNAAnnotation)
     assert_type(result.select(one_per_variant=True), EffectCollection)
     assert_type(DNAAnnotation.from_json(result.to_json()), DNAAnnotation)
+
+
+def check_external_annotation(variant: Variant, line: str) -> None:
+    from varcode import import_vep_json
+
+    assert_type(import_vep_json(variant, line, release=81), EffectCollection)
