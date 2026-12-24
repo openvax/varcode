@@ -950,13 +950,18 @@ class VariantCollection(Collection[Variant]):
                 UserWarning, stacklevel=stacklevel)
         return missing
 
-    def excluding_records(self, variants: Iterable[Variant]) -> Self:
+    def excluding_records(
+            self, variants: Iterable[Variant], *,
+            key: Callable[[Variant], object] | None = None) -> Self:
         """Remove alleles and their genotype records from every source.
 
         Parameters
         ----------
         variants : iterable of Variant
             Alleles to remove, including all duplicate occurrences.
+        key : callable, optional
+            Compare records by this key. Defaults to record equality.
+            Use allele_key for DNA identity across record formats.
 
         Returns
         -------
@@ -964,13 +969,18 @@ class VariantCollection(Collection[Variant]):
             Subset with the original ALT indices and sample metadata for
             retained alleles. Genotype queries for removed alleles return None.
         """
-        excluded = set(variants)
-        kept = self.filter(lambda v: v not in excluded)
+        identity = key if key is not None else lambda v: v
+        excluded = {identity(v) for v in variants}
+
+        def retain(v):
+            return identity(v) not in excluded
+
+        kept = self.filter(retain)
         kept.source_to_metadata_dict = {
             path: RecordMetadataDict([
-                (v, meta) for v, meta in records.record_items() if v not in excluded
+                (v, meta) for v, meta in records.record_items() if retain(v)
             ]) if isinstance(records, RecordMetadataDict) else {
-                v: meta for v, meta in records.items() if v not in excluded
+                v: meta for v, meta in records.items() if retain(v)
             }
             for path, records in self.source_to_metadata_dict.items()
         }

@@ -492,11 +492,11 @@ class GermlineContext:
             The original context or a subset retaining source metadata.
             Different alleles at the same site remain in the baseline.
         """
+        from .sequence_equivalence import allele_key
         from .structural_variant import StructuralVariant
-
         if policy not in ("keep", "drop", "error"):
             raise ValueError("overlap_policy must be keep, drop or error")
-        shared = set()
+        shared = {}
         for v in somatic_variants:
             if self.reference_name and v.reference_name != self.reference_name:
                 raise GenomeBuildMismatchError(v.reference_name, self.reference_name)
@@ -508,14 +508,15 @@ class GermlineContext:
             for chrom, pos in loci:
                 contig = allele_contig(chrom, v.reference_name, v.chrm_is_rcrs)
                 candidates = self.variants_in_window(contig, pos, pos)
-                shared.update(g for g in candidates if detect_germline_overlap(v, (g,)))
+                if candidates and detect_germline_overlap(v, candidates):
+                    shared[allele_key(v)] = v
         if not shared:
             return self
         message = f"{len(shared)} exact somatic/germline overlap(s)"
         if policy == "error":
             raise ValueError(message)
         warnings.warn(f"Dropping {message} from the germline baseline", stacklevel=2)
-        return replace(self, variants=self.variants.excluding_records(shared))
+        return replace(self, variants=self.variants.excluding_records(shared.values(), key=allele_key))
 
     @cached_property
     def sample(self) -> str | None:

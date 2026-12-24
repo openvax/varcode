@@ -4,6 +4,7 @@
 
 - Keep local input paths stable across working directory changes so annotation archives cannot overwrite a loaded VCF or MAF (#968).
 - Validate sample names, FORMAT fields and genotype indices against the source VCF. Matched-normal loading checks sample identity even in empty windows and detects conflicting carrier counts before filtering (#971–974).
+- Use the same DNA identity for finding and removing germline matches. Compare typed breakend pairs independently of caller IDs and recognize direct paired deletions across representations (#969, #970).
 
 ## v15.17.0
 

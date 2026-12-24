@@ -194,3 +194,61 @@ def test_manual_pair_can_reuse_one_of_its_own_halves(tmp_path):
     assert restored.source_variants == (one, two)
     assert not any(v.source_variants for v in restored.source_variants)
     assert allele_junctions(restored) == allele_junctions(one)
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+def test_drop_preserves_discordant_mate_and_its_metadata(tmp_path, reverse):
+    exact, = pair_breakends(calls(tmp_path / "clean.vcf", A, B))
+    discordant, = pair_breakends(calls(tmp_path / "conflict.vcf", A, B.replace("]C", "]TC")))
+    other, = pair_breakends(calls(tmp_path / "other.vcf", A, B.replace("]C", "]GC")))
+    assert exact == discordant  # The same primary record.
+    assert len({allele_key(v) for v in (exact, discordant, other)}) == 3
+    from varcode.variant_collection import RecordMetadataDict
+    pairs = [(exact, {"id": "exact"}), (discordant, {"id": "discordant"})]
+    if reverse:
+        pairs.reverse()
+    normal = VariantCollection([v for v, _ in pairs], distinct=False,
+                               source_to_metadata_dict={"combined": RecordMetadataDict(pairs)})
+    with pytest.warns(UserWarning, match="Dropping 1"):
+        kept = GermlineContext.from_variants(normal).resolve_overlaps([exact], "drop").variants
+    assert len(kept) == 1 and kept[0] is discordant
+    assert kept.metadata.all_metadata() == [{"id": "discordant"}]
+    assert len(normal.metadata.all_metadata()) == 2
+
+
+@pytest.mark.parametrize("kind,low,high", [
+    ("DEL", "A[1:104[", "]1:100]C"),
+    ("DUP", "]1:104]A", "C[1:100["),
+    ("INV", "A]1:104]", "C]1:100]"),
+    ("DEL", "ATG[1:104[", "]1:100]TGC"),
+])
+def test_typed_pairs_match_when_the_opposite_record_sorts_first(tmp_path, kind, low, high):
+    from varcode import Variant, compare_variant_sequences, parse_symbolic_alt
+
+    def pair(name):
+        event, = pair_breakends(calls(
+            tmp_path / f"{name}.vcf",
+            f"1 100 {name} A {low} . PASS SVTYPE={kind};MATEID=B",
+            f"1 104 B C {high} . PASS SVTYPE={kind};MATEID={name}"))
+        return event
+    first, second = pair("A"), pair("Z")
+    assert first.sv_type == second.sv_type == kind
+    assert first != second
+    assert detect_germline_overlap(first, [second])
+    with pytest.warns(UserWarning, match="Dropping 1"):
+        assert not GermlineContext.from_variants([first]).resolve_overlaps([second], "drop")
+
+    symbolic = parse_symbolic_alt("1", 100, "A", f"<{kind}>", {"END": first.end}, genome=81)
+    literal = Variant("1", 101, "GTA", "", genome=81)
+    if kind == "DEL" and low == "A[1:104[":
+        assert allele_key(first) == allele_key(symbolic) == allele_key(literal)
+        for event in (first, second):
+            result = compare_variant_sequences(event, literal, sequence_provider=lambda *_: "AGTAC")
+            assert result.status == "equivalent" and result.left_sequence == "AC"
+            mismatch = compare_variant_sequences(event, literal, sequence_provider=lambda *_: "AGTAT")
+            assert mismatch.status == "unresolved" and "REF mismatch" in mismatch.reason
+    else:
+        # An insertion at a deletion junction changes the product.
+        # A single edge cannot stand in for an entire inversion or generic DUP.
+        assert allele_key(first) != allele_key(symbolic)
+        assert allele_key(first) != allele_key(literal)

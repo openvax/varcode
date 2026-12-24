@@ -597,6 +597,12 @@ class StructuralVariant(Variant):
         return tuple(loci) or ((self.contig, self.start),)
 
     @property
+    def is_breakend_pair(self) -> bool:
+        """Whether two original BND records support this event, including typed pairs."""
+        return len(self.source_variants) == 2 and all(
+            getattr(row, "sv_type", None) == "BND" for row in self.source_variants)
+
+    @property
     def includes_mate_locus(self) -> bool:
         """Whether this breakend represents a complete two-ended event rather
         than one half-record of an unpaired VCF breakend pair.
