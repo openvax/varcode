@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from hashlib import file_digest
 import json
+import os
 from pathlib import Path
 from typing import Any, Literal, Self
 
@@ -41,18 +42,47 @@ def orf_scope(prepared, genome):
     }
 
 
-def reference_scope(genome, prepared):
-    """Record local DNA identity without opening or downloading an uninstalled genome."""
-    reference = reference_metadata(genome)
+def reference_fasta_path(genome) -> Path | None:
+    """Find an attached or installed DNA file without opening a new reader."""
     reader = getattr(genome, "_fasta_override", None)
     path = getattr(genome, "_fasta_path", None) or (
         getattr(reader, "filename", None) if reader is not None else getattr(genome, "genome_fasta_path", None))
+    return Path(os.fsdecode(path)).resolve() if path else None
+
+
+def validate_annotation_outputs(variants, outputs, *, germline=None, inputs=()) -> None:
+    """Reject output aliases of known inputs and other requested outputs."""
+    if not any(path is not None for path in outputs.values()):
+        return
+    sources: list[object] = list(inputs)
+    collections = [variants]
+    if germline is not None:
+        collections.append(germline.variants)
+        sources.append(germline.metadata.get("source_path"))
+    for calls in collections:
+        sources.extend(calls.sources)
+        genomes = {id(v.genome): v.genome for v in calls}
+        sources.extend(reference_fasta_path(g) for g in genomes.values())
+    paths = {Path(os.fsdecode(p)).resolve() for p in sources if isinstance(p, (str, bytes, os.PathLike)) and p}
+    for name, path in outputs.items():
+        if path is None:
+            continue
+        destination = Path(path).resolve()
+        if destination in paths or (destination.exists() and any(
+                p.exists() and destination.samefile(p) for p in paths)):
+            raise ValueError(f"{name} requires a separate path from inputs and other outputs")
+        paths.add(destination)
+
+
+def reference_scope(genome, prepared):
+    """Record local DNA identity without opening or downloading an uninstalled genome."""
+    reference = reference_metadata(genome)
+    path = reference_fasta_path(genome)
     reference["fasta"] = None
     if path:
-        path = Path(path).resolve()
         with path.open("rb") as stream:
             reference["fasta"] = {"path": str(path), "sha256": file_digest(stream, "sha256").hexdigest()}
-    elif reader is not None:
+    elif (reader := getattr(genome, "_fasta_override", None)) is not None:
         reference["fasta"] = {"reader": type(reader).__qualname__, "sha256": None}
     reference["extra_orfs"] = orf_scope(prepared, genome)
     return reference
@@ -147,6 +177,8 @@ def annotate_variants(
         JSON-compatible loading options supplied by the caller.
     output_effects_json : path-like, optional
         Write the complete native archive before selecting a display view.
+        A path shared with a known input, including a hard link or symlink,
+        raises ValueError before annotation.
 
     Returns
     -------
@@ -156,6 +188,9 @@ def annotate_variants(
     """
     if stage not in ("input", "phase_refined"):
         raise ValueError("Expected input or phase_refined stage")
+    validate_annotation_outputs(
+        variants, {"output_effects_json": output_effects_json}, germline=germline,
+        inputs=((input_settings or {}).get("interval_list"),))
     prepared = prepare_extra_orfs(extra_orfs)
     genomes = {id(v.genome): v.genome for v in variants}
     effects = variants.effects(extra_orfs=prepared, germline=germline, phase_resolver=phase_resolver,

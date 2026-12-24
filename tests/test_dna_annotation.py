@@ -98,3 +98,58 @@ def test_b16_and_dynll2_on_original_annotation_releases(tmp_path):
     assert len(compare_exports(tmp_path, args).effects) == 1
     data = compare_exports(tmp_path, [*args, "--extra-orfs", "all"])
     assert {"c17norep133", "c17riboseqorf123"} <= {a.orf_id for a in data.effects.orf_annotations}
+
+
+@pytest.mark.parametrize("alias", ["direct", "hardlink", "symlink"])
+@pytest.mark.parametrize("source", ["somatic", "normal", "fasta"])
+def test_archive_writer_protects_all_known_sources(tmp_path, source, alias):
+    from varcode import Genome, GermlineContext, Variant, VariantCollection, load_vcf
+
+    path = tmp_path / "input"
+    calls = VariantCollection([])
+    germline = None
+    if source == "fasta":
+        path.write_text(">1\nACTG\n")
+        genome = Genome(81, fasta=path, verify=False)
+        calls = VariantCollection([Variant("1", 2, "C", "A", genome)])
+    else:
+        path.write_text("##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
+                        "7\t117531100\t.\tT\tA\t.\tPASS\t.\n")
+        if source == "somatic":
+            calls = load_vcf(str(path), genome=81)
+        else:
+            germline = GermlineContext.from_germline_vcf(path, genome=81)
+    output = tmp_path / "results.json"
+    if alias == "direct":
+        output = path
+    elif alias == "symlink":
+        output.symlink_to(path)
+    else:
+        output.hardlink_to(path)
+    original = path.read_bytes()
+    try:
+        with pytest.raises(ValueError, match="separate path"):
+            annotate_variants(calls, germline=germline, output_effects_json=output)
+        assert output.read_bytes() == path.read_bytes() == original
+    finally:
+        if source == "fasta":
+            genome.close()
+
+
+def test_archive_writer_allows_independent_destination(tmp_path):
+    from varcode import VariantCollection
+
+    dest = tmp_path / "out.json"
+    result = annotate_variants(VariantCollection([]), output_effects_json=dest)
+    assert DNAAnnotation.from_json(dest.read_bytes()).settings == result.settings
+
+
+def test_cli_rejects_hard_link_between_output_files(tmp_path, capsys):
+    first, second = tmp_path / "out.csv", tmp_path / "out.json"
+    first.write_text("previous results")
+    second.hardlink_to(first)
+    with pytest.raises(SystemExit):
+        main(["--genome", "GRCh38:81", "--variant", "7", "117531100", "T", "A",
+              "-o", str(first), "--output-effects-json", str(second)])
+    assert "separate path" in capsys.readouterr().err
+    assert first.read_text() == second.read_text() == "previous results"
