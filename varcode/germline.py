@@ -493,6 +493,8 @@ class GermlineContext:
             The original context or a subset retaining source metadata.
             Different alleles at the same site remain in the baseline.
         """
+        from .structural_variant import StructuralVariant
+
         if policy not in ("keep", "drop", "error"):
             raise ValueError("overlap_policy must be keep, drop or error")
         shared = set()
@@ -501,12 +503,13 @@ class GermlineContext:
                 raise GenomeBuildMismatchError(v.reference_name, self.reference_name)
             if policy == "keep":
                 continue
-            contig = allele_contig(v.contig, v.reference_name, v.chrm_is_rcrs)
-            # A symbolic deletion's POS precedes its first deleted base.
-            position = getattr(v, "affected_start", v.start)
-            for g in self.variants_in_window(contig, position, position):
-                if detect_germline_overlap(v, (g,)):
-                    shared.add(g)
+            # BND callers can start at either end. A symbolic DEL starts after POS.
+            loci = (v.breakpoints if isinstance(v, StructuralVariant) and v.sv_type == "BND"
+                    else ((v.contig, getattr(v, "affected_start", v.start)),))
+            for chrom, pos in loci:
+                contig = allele_contig(chrom, v.reference_name, v.chrm_is_rcrs)
+                candidates = self.variants_in_window(contig, pos, pos)
+                shared.update(g for g in candidates if detect_germline_overlap(v, (g,)))
         if not shared:
             return self
         message = f"{len(shared)} exact somatic/germline overlap(s)"

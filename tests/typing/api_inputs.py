@@ -26,7 +26,7 @@ from varcode import (
     Unresolved, Variant, VariantCollection, VCFPhaseResolver, Zygosity,
     bind_orf_reference, combine_cis_snvs,
     allele_junctions, AlleleJunction, as_literal_variant,
-    allele_key, local_edit, LocalEdit, compare_variant_sequences, SequenceComparison,
+    allele_key, local_edit, LocalEdit, compare_junction_sequences, compare_variant_sequences, SequenceComparison,
     compare_transcript_products, transcript_product, transcript_consequence, germline_transcript_products,
     RealizedTranscriptProduct,
     ProductComparison, ProductDifference, PeptideWindow,
@@ -292,6 +292,8 @@ def check_annotation_workflow(
     dna_ann = DNAEffectAnnotator(cryptic_policy=ml_policy, annotate_noncanonical_coding=True)
     assert_type(register_annotator(dna_ann), DNAEffectAnnotator)
     sv = StructuralVariant("1", 100, "BND", alt="N[2:200[")
+    assert_type(compare_junction_sequences(sv, sv, max_shift_bp=3), SequenceComparison)
+    compare_junction_sequences(sv, sv)  # ty: ignore[missing-argument]
     seg = ReferenceSegment(source=transcript, start=0, end=10)
     assert_type(
         make_fusion_outcome(

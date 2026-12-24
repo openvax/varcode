@@ -283,7 +283,9 @@ class StructuralVariant(Variant):
     ci_start : (int, int), optional
         Confidence interval around ``start`` (VCF CIPOS).
     ci_end : (int, int), optional
-        Confidence interval around ``end`` (VCF CIEND).
+        Confidence interval around ``end``, or ``mate_start`` for a BND (VCF CIEND).
+    source_variants : tuple, optional
+        Original breakend records of a paired event, retained during serialization.
     alt_assembly : str, optional
         Caller-supplied assembled sequence of the rearranged allele.
         Hook for long-read / targeted-assembly pipelines. The SV
@@ -347,6 +349,7 @@ class StructuralVariant(Variant):
             affected_start: Optional[int] = None,
             affected_end: Optional[int] = None,
             *,
+            source_variants=(),
             original_reference_name=None,
             original_genome_was_ucsc=None,
             original_genome=None,
@@ -376,6 +379,8 @@ class StructuralVariant(Variant):
             original_genome_was_ucsc=original_genome_was_ucsc,
             original_genome=original_genome,
             chrm_is_rcrs=chrm_is_rcrs)
+
+        self.source_variants = tuple(source_variants)
 
         # Override end position — base Variant ignores end for SNVs
         # but we need it as an explicit SV endpoint.
@@ -641,6 +646,15 @@ class StructuralVariant(Variant):
         return self._gene_ids
 
     @property
+    def gene_names(self) -> list[str]:
+        """Gene names at the same loci as the structural variant's gene IDs."""
+        if not self.includes_mate_locus:
+            return super().gene_names
+        if self._gene_names is None:
+            self._gene_names = list(dict.fromkeys(gene.name for gene in self.genes))
+        return self._gene_names
+
+    @property
     def genes(self) -> list[Any]:
         """Return Gene objects overlapping this structural variant (including
         the mate locus when :attr:`includes_mate_locus` is True)."""
@@ -766,7 +780,7 @@ class StructuralVariant(Variant):
 
     def to_dict(self):
         """Constructor state and input labels, retaining every SV field."""
-        state = dict(
+        state: dict[str, Any] = dict(
             contig=self.original_contig,
             start=self.original_start,
             sv_type=self.sv_type,
@@ -790,4 +804,10 @@ class StructuralVariant(Variant):
             convert_ucsc_contig_names=self.convert_ucsc_contig_names)
         if self.chrm_is_rcrs:
             state["chrm_is_rcrs"] = True
+        if self.source_variants:
+            # Manual pairs may reuse this record as a half. Serialize that
+            # original as an independent, unpaired record to avoid a cycle.
+            state["source_variants"] = tuple(
+                StructuralVariant(**state) if source is self else source
+                for source in self.source_variants)
         return state

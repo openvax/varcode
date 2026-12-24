@@ -710,8 +710,8 @@ def parse_symbolic_alt(
         # pair. The label rides along in ``info`` for it to read.
         bnd_info = {
             **precision,
-            "mateid": (_string_info(info, "MATEID")
-                       or _string_info(info, "PARID")),
+            "mateid": _string_info(info, "MATEID"),
+            "parid": _string_info(info, "PARID"),
             "bnd_anchor": prefix or suffix,
             "svtype": _string_info(info, "SVTYPE"),
         }

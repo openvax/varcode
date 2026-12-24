@@ -539,7 +539,7 @@ def test_composition_with_left_align_and_pair_breakends_preserves_non_snvs(tmp_p
         [
             "7\t117559590\ts1\tA\tG\t50\tPASS\t.\tGT:PS\t1|0:100",
             "7\t117559591\ts2\tT\tC\t50\tPASS\t.\tGT:PS\t1|0:100",
-            "7\t117559600\tind\tGA\tG\t50\tPASS\t.\tGT:PS\t0/1:.",
+            "7\t117559600\tind\tTT\tT\t50\tPASS\t.\tGT:PS\t0/1:.",
         ],
     )
     vc = load_vcf(path, genome=ENSEMBL81)

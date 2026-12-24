@@ -1,5 +1,12 @@
 # Change Log
 
+## v15.17.0
+
+- Match precise breakend junctions in either traversal direction, including inserted DNA and matched-normal lookup. Compare shifted placements explicitly with `compare_junction_sequences` (#964).
+- Scope VCF mate IDs to their file, check reciprocal loci and orientations, and retain confidence at both ends when pairing (#960, #962).
+- Preserve paired records in JSON and include both partners in gene names (#961, #966).
+- Validate original REF and padding before repeat alignment. Known disagreements raise `ReferenceMismatchError` (#963).
+
 ## v15.16.1
 
 - Protect known variant, matched-normal and FASTA inputs from accidental overwrite by the Python DNA archive writer. Python and CLI exports check for symlink and hard-link aliases before annotation (#959).

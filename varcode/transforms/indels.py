@@ -15,6 +15,7 @@
 
 from __future__ import annotations
 
+from ..errors import ReferenceMismatchError
 from ..genome_sequence import reference_range
 from ..variant import Variant
 from ..variant_collection import RecordMetadataDict, VariantCollection
@@ -66,6 +67,12 @@ def left_align_indels(vc):
         positions. Variants that shifted carry
         ``source_variants=(original,)``; everything else passes through
         with ``source_variants=()``.
+
+    Raises
+    ------
+    ReferenceMismatchError
+        Original REF, including any padding, disagrees with known reference
+        bases. Indels without complete unambiguous REF coverage stay in place.
 
     See :doc:`/transforms` for the behavior table covering all
     six (location × FASTA-attached) combinations and the metadata
@@ -168,6 +175,21 @@ def _left_align_one(variant, reference_range_fn):
     if not payload:
         return variant, False
 
+    # Validate the reported locus before rotation can hide a bad REF.
+    # Shared VCF padding is absent from the trimmed insertion/deletion.
+    if variant.original_ref:
+        first = variant.original_start
+        last = first + len(variant.original_ref) - 1
+        dna = reference_range_fn(variant.genome, variant.contig, first, last).upper()
+        if len(dna) != len(variant.original_ref):
+            return variant, False
+        if any(a != b and a in "ACGT" and b in "ACGT"
+               for a, b in zip(dna, variant.original_ref)):
+            raise ReferenceMismatchError(
+                variant, None, dna, variant.original_ref, genome_start=first, genome_end=last)
+        if set(dna + variant.original_ref) - set("ACGT"):
+            return variant, False
+
     start = variant.start
     new_start = start
     new_payload = payload
@@ -179,7 +201,7 @@ def _left_align_one(variant, reference_range_fn):
         check_pos = new_start if is_insertion else (new_start - 1)
         prev = reference_range_fn(
             variant.genome, variant.contig, check_pos, check_pos)
-        if not prev:
+        if not prev or prev.upper() not in "ACGT":
             # Reference coverage ran out at this position. If we
             # already moved, this is a partial shift — a chromosome
             # FASTA would have allowed continuing.

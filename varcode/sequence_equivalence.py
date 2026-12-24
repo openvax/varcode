@@ -27,7 +27,7 @@ from .variant import Variant
 
 @dataclass(frozen=True, slots=True)
 class SequenceComparison:
-    """Result of comparing allele sequences over one common reference interval.
+    """Result of comparing DNA across a local interval or an oriented junction.
 
     Inspect ``status`` explicitly. Truth testing raises TypeError so an
     unresolved result cannot be mistaken for either a match or a difference.
@@ -43,7 +43,9 @@ class SequenceComparison:
     start, end : int or None
         One-based inclusive reference bounds, including any input padding.
     left_sequence, right_sequence : str or None
-        Forward DNA within those boundaries after editing. An empty string
+        For junctions, DNA in the same traversal direction between shared
+        anchors. Single-contig bounds are absent for these comparisons.
+        For local edits, forward DNA after editing. An empty string
         is a complete deletion. Unresolved results have no sequences or bounds.
     """
 
@@ -287,6 +289,25 @@ def as_literal_variant(variant: Variant, *, max_ref_bases: int) -> Variant | Non
     return result
 
 
+def resolved_breakend(variant: StructuralVariant) -> AlleleJunction | None:
+    """Return a single precise BND in canonical traversal order, or None."""
+    if variant.sv_type != "BND" or variant.alt_assembly:
+        return None
+    joins = allele_junctions(variant)
+    if len(joins) != 1:
+        return None
+    a, b, bases = joins[0]
+    if not a.keeps or not b.keeps or bases is None or re.search("[^ACGT]", bases):
+        return None
+    build = variant.reference_name
+    first = a._replace(contig=allele_contig(a.contig, build, variant.chrm_is_rcrs))
+    second = b._replace(contig=allele_contig(b.contig, build, variant.chrm_is_rcrs))
+    junction = AlleleJunction(first, second, bases)
+    # Sort by side before position so a shift cannot flip a local junction.
+    return min((junction, junction.reversed()), key=lambda j: (
+        j.first.contig, j.first.keeps, j.first.position, j.inserted_sequence))
+
+
 def allele_key(variant: Variant) -> tuple[object, ...]:
     """Identify a single DNA edit across record formats without loading a FASTA.
 
@@ -302,6 +323,8 @@ def allele_key(variant: Variant) -> tuple[object, ...]:
         Hashable comparison key scoped to the reference and contig. A resolved
         insertion uses the preceding one-based position and inserted bases.
         A deletion uses the interval removed from that reference.
+        A fully specified BND uses both retained ends and inserted DNA,
+        independent of which end is reported first.
         Other literal replacements retain both alleles. Unresolved structural
         calls retain their structural fields, including breakpoint uncertainty.
 
@@ -328,6 +351,9 @@ def allele_key(variant: Variant) -> tuple[object, ...]:
     locus = (build, checksum, contig)
     if not isinstance(variant, StructuralVariant):
         return (*locus, variant.start, variant.end, variant.ref, variant.alt)
+    junction = resolved_breakend(variant)
+    if junction is not None:
+        return (build, checksum, junction)
     alt = variant.alt
     mate = variant.mate_contig
     if mate is not None:
@@ -440,23 +466,113 @@ def compare_variant_sequences(
     if start < 1 or any(high < low for low, high, _ in edits):
         return SequenceComparison("unresolved", "Invalid linear reference interval")
 
-    if sequence_provider is None:
-        genomes = {id(v.genome): v.genome for v in variants}
-        sequences = {reference_range(g, contig, start, end).upper() for g in genomes.values()}
-        sequences.discard("")
-        if len(sequences) > 1:
-            return SequenceComparison("unresolved", "Input genomes disagree on reference DNA")
-        reference = next(iter(sequences), "")
-    else:
-        reference = sequence_provider(contig, start, end).upper()
-    # An N excised on both paths cannot affect either product. Check for
-    # ambiguous bases after editing, but require the full interval up front.
-    if len(reference) != end - start + 1:
-        return SequenceComparison("unresolved", f"Missing reference DNA at {contig}:{start}-{end}")
     try:
+        reference = comparison_reference(variants, contig, start, end, sequence_provider)
         a, b = (realize_haplotype(path, reference, start) for path in paths)
     except (SequenceUnavailable, UnsupportedLayoutEdit) as exc:
         return SequenceComparison("unresolved", str(exc))
     return SequenceComparison(
         "equivalent" if a == b else "different", contig=contig, start=start, end=end,
         left_sequence=a, right_sequence=b)
+
+
+def comparison_reference(variants, contig, start, end, sequence_provider) -> str:
+    """Fetch one complete interval on which the input reference sources agree."""
+    if sequence_provider is None:
+        genomes = {id(v.genome): v.genome for v in variants}
+        sequences = {reference_range(g, contig, start, end).upper() for g in genomes.values()}
+        sequences.discard("")
+        if len(sequences) > 1:
+            raise SequenceUnavailable("Input genomes disagree on reference DNA")
+        reference = next(iter(sequences), "")
+    else:
+        reference = sequence_provider(contig, start, end).upper()
+    # An N excised on both paths cannot affect either product. Check for
+    # ambiguous bases after editing, but require the full interval up front.
+    if len(reference) != end - start + 1:
+        raise SequenceUnavailable(f"Missing reference DNA at {contig}:{start}-{end}")
+    return reference
+
+
+def compare_junction_sequences(
+        left: StructuralVariant,
+        right: StructuralVariant,
+        *,
+        max_shift_bp: int,
+        sequence_provider: Callable[[str, int, int], str] | None = None,
+) -> SequenceComparison:
+    """Compare two precise DNA junctions across a possible microhomology shift.
+
+    Parameters
+    ----------
+    left, right : StructuralVariant
+        BND records or paired BND events on the same assembly. Both retained
+        sides and the intervening DNA must be known.
+    max_shift_bp : int
+        Maximum difference in one-based retained positions at each end.
+        Zero compares only identical placements. Each reference request
+        spans at most this many bases plus one anchor.
+    sequence_provider : callable, optional
+        Forward reference DNA for (contig, start, end), one-based inclusive.
+        Defaults to reference_range on the inputs. Return "" for missing DNA.
+
+    Returns
+    -------
+    SequenceComparison
+        Equivalent or different DNA traversing the join between common
+        retained anchors. Incompatible ends, excessive shifts, conflicting
+        REF, missing coverage and ambiguous calls are unresolved. A match
+        establishes neither the rest of a rearrangement nor its RNA product.
+
+    Raises
+    ------
+    ValueError
+        The requested shift bound is not a nonnegative integer.
+    TypeError
+        Either input is not a structural variant.
+    """
+    from .nucleotides import reverse_complement
+
+    if isinstance(max_shift_bp, bool) or not isinstance(max_shift_bp, Integral) or max_shift_bp < 0:
+        raise ValueError("max_shift_bp must be a nonnegative integer")
+    if not isinstance(left, StructuralVariant) or not isinstance(right, StructuralVariant):
+        raise TypeError("Expected two StructuralVariant objects")
+    if left.reference_name != right.reference_name:
+        return SequenceComparison("unresolved", "Different reference assemblies")
+    a, b = resolved_breakend(left), resolved_breakend(right)
+    if a is None or b is None or a.inserted_sequence is None or b.inserted_sequence is None:
+        return SequenceComparison("unresolved", "Expected two fully specified BND junctions")
+
+    # Both paths start and finish on the same retained reference bases.
+    # Only the short interval between placements on each arm is needed.
+    paths = [[a.inserted_sequence], [b.inserted_sequence]]
+    for index, ends in enumerate(((a.first, b.first), (a.second, b.second))):
+        x, y = ends
+        if x.contig != y.contig or x.keeps != y.keeps:
+            return SequenceComparison("unresolved", "Different contigs or retained sides")
+        low, high = sorted((x.position, y.position))
+        if high - low > max_shift_bp:
+            return SequenceComparison("unresolved", "Junction shift exceeds max_shift_bp")
+        try:
+            dna = comparison_reference((left, right), x.contig, low, high, sequence_provider)
+        except SequenceUnavailable as exc:
+            return SequenceComparison("unresolved", str(exc))
+        if re.search("[^ACGT]", dna):
+            return SequenceComparison("unresolved", "Ambiguous reference DNA at junction")
+        for path, end, variant in zip(paths, ends, (left, right)):
+            offset = end.position - low
+            for row in variant.source_variants or (variant,):
+                contig = allele_contig(row.contig, row.reference_name, row.chrm_is_rcrs)
+                if (contig == end.contig and row.start == end.position
+                        and row.ref.upper() not in ("N", dna[offset])):
+                    return SequenceComparison("unresolved", f"REF mismatch at {contig}:{row.start}")
+            flank = dna[:offset + 1] if end.keeps == "left" else dna[offset:]
+            if (index == 0) != (end.keeps == "left"):
+                flank = reverse_complement(flank)
+            if index == 0:
+                path.insert(0, flank)
+            else:
+                path.append(flank)
+    first, second = ("".join(path) for path in paths)
+    return SequenceComparison(
+        "equivalent" if first == second else "different", left_sequence=first, right_sequence=second)

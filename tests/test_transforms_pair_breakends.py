@@ -81,7 +81,7 @@ def test_manta_paired_bnd_collapses_to_single_combined():
     with source_variants pointing at both originals."""
     body = (
         "19\t15250000\tbnd1\tG\tG]15:34350000]\t100\tPASS\tMATEID=bnd2\n"
-        "15\t34350000\tbnd2\tA\tA[19:15250000[\t100\tPASS\tMATEID=bnd1\n"
+        "15\t34350000\tbnd2\tA\tA]19:15250000]\t100\tPASS\tMATEID=bnd1\n"
     )
     vc = _load(body)
     assert len(_bnds(vc)) == 2
@@ -111,7 +111,7 @@ def test_delly_paired_bnd_with_long_ids():
     body = (
         "19\t15250000\tDEL00000001_1\tG\tG]15:34350000]\t100\tPASS\t"
         "MATEID=DEL00000001_2\n"
-        "15\t34350000\tDEL00000001_2\tA\tA[19:15250000[\t100\tPASS\t"
+        "15\t34350000\tDEL00000001_2\tA\tA]19:15250000]\t100\tPASS\t"
         "MATEID=DEL00000001_1\n"
     )
     vc = _load(body)
@@ -127,12 +127,11 @@ def test_delly_paired_bnd_with_long_ids():
 
 
 def test_gridss_paired_bnd_with_parid_alias():
-    """Older GRIDSS uses PARID instead of MATEID. The transform treats
-    them as aliases."""
+    """Legacy PARID pairs require exact reciprocal endpoints."""
     body = (
         "19\t15250000\tgridss1o\tG\tG]15:34350000]\t100\tPASS\t"
         "PARID=gridss1h\n"
-        "15\t34350000\tgridss1h\tA\tA[19:15250000[\t100\tPASS\t"
+        "15\t34350000\tgridss1h\tA\tA]19:15250000]\t100\tPASS\t"
         "PARID=gridss1o\n"
     )
     vc = _load(body)
@@ -213,7 +212,7 @@ def test_three_way_mateid_collision_leaves_group_unpaired():
     same id, creating a degenerate pairing group.)"""
     body = (
         "19\t15250000\tbnd1\tG\tG]15:34350000]\t100\tPASS\tMATEID=bnd2\n"
-        "15\t34350000\tbnd2\tA\tA[19:15250000[\t100\tPASS\tMATEID=bnd1\n"
+        "15\t34350000\tbnd2\tA\tA]19:15250000]\t100\tPASS\tMATEID=bnd1\n"
         "19\t15260000\tbnd3\tG\tG]15:34350000]\t100\tPASS\tMATEID=bnd2\n"
     )
     vc = _load(body)
@@ -239,7 +238,7 @@ def test_asymmetric_mateid_leaves_pair_unpaired():
     is left unpaired with a warning."""
     body = (
         "19\t15250000\tbnd1\tG\tG]15:34350000]\t100\tPASS\tMATEID=bnd2\n"
-        "15\t34350000\tbnd2\tA\tA[19:15250000[\t100\tPASS\tMATEID=bndX\n"
+        "15\t34350000\tbnd2\tA\tA]19:15250000]\t100\tPASS\tMATEID=bndX\n"
     )
     vc = _load(body)
     with warnings.catch_warnings(record=True) as captured:
@@ -270,7 +269,7 @@ def test_disagreeing_genotypes_raise():
         "##FORMAT=<ID=GT,Number=1,Type=String,Description=\"gt\">\n"
         "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tTUMOR\n"
         "19\t15250000\tbnd1\tG\tG]15:34350000]\t100\tPASS\tMATEID=bnd2\tGT\t0/1\n"
-        "15\t34350000\tbnd2\tA\tA[19:15250000[\t100\tPASS\tMATEID=bnd1\tGT\t1/1\n"
+        "15\t34350000\tbnd2\tA\tA]19:15250000]\t100\tPASS\tMATEID=bnd1\tGT\t1/1\n"
     )
     path = _write_vcf(header_with_sample)
     try:
@@ -302,7 +301,7 @@ def test_disagreeing_alt_assembly_warns_a_wins():
     )
     b = StructuralVariant(
         contig="15", start=34_350_000, sv_type="BND",
-        alt="A[19:15250000[", mate_contig="19",
+        alt="A]19:15250000]", mate_contig="19",
         mate_start=15_250_000, alt_assembly="TTTTT",
         info={"mateid": "bnd1"},
         genome="GRCh38",
@@ -341,7 +340,7 @@ def test_mixed_vc_only_paired_bnds_collapse():
         "1\t2000\t.\tG\tC\t100\tPASS\t.\n"
         "22\t51179178\tdel1\tA\t<DEL>\t100\tPASS\tSVTYPE=DEL;END=51179500\n"
         "19\t15250000\tbnd1\tG\tG]15:34350000]\t100\tPASS\tMATEID=bnd2\n"
-        "15\t34350000\tbnd2\tA\tA[19:15250000[\t100\tPASS\tMATEID=bnd1\n"
+        "15\t34350000\tbnd2\tA\tA]19:15250000]\t100\tPASS\tMATEID=bnd1\n"
     )
     vc = _load(body)
     assert len(vc) == 5  # 2 SNVs + DEL + 2 BNDs
@@ -368,7 +367,7 @@ def test_idempotent_on_already_paired_input():
     skips re-pairing."""
     body = (
         "19\t15250000\tbnd1\tG\tG]15:34350000]\t100\tPASS\tMATEID=bnd2\n"
-        "15\t34350000\tbnd2\tA\tA[19:15250000[\t100\tPASS\tMATEID=bnd1\n"
+        "15\t34350000\tbnd2\tA\tA]19:15250000]\t100\tPASS\tMATEID=bnd1\n"
     )
     vc = _load(body)
     once = pair_breakends(vc)
@@ -422,7 +421,7 @@ def test_combined_variant_has_merged_metadata_entry():
     entry per source path with the merged qual/filter/info."""
     body = (
         "19\t15250000\tbnd1\tG\tG]15:34350000]\t50\tPASS\tMATEID=bnd2\n"
-        "15\t34350000\tbnd2\tA\tA[19:15250000[\t30\tLowQual\tMATEID=bnd1\n"
+        "15\t34350000\tbnd2\tA\tA]19:15250000]\t30\tLowQual\tMATEID=bnd1\n"
     )
     vc = _load(body, only_passing=False)
     out = pair_breakends(vc)
@@ -445,14 +444,10 @@ def test_combined_variant_has_merged_metadata_entry():
 
 
 def test_paired_bnd_in_genes_produces_single_event_after_pairing():
-    """Reciprocal BND between BRD4 (chr19) and NUTM1 (chr15) gives N
-    GeneFusion effects per BRD4 transcript pre-pair (one fusion
-    direction per half × transcripts), and only the primary-side
-    direction × transcripts after pair_breakends — the second
-    direction is reachable via combined.source_variants."""
+    """BRD4 and NUTM1 fusion predictions share the combined DNA event."""
     body = (
         "19\t15250000\tbnd1\tG\tG]15:34350000]\t100\tPASS\tMATEID=bnd2\n"
-        "15\t34350000\tbnd2\tA\tA[19:15250000[\t100\tPASS\tMATEID=bnd1\n"
+        "15\t34350000\tbnd2\tA\tA]19:15250000]\t100\tPASS\tMATEID=bnd1\n"
     )
     vc = _load(body)
     out = pair_breakends(vc)

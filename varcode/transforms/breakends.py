@@ -17,8 +17,8 @@ from __future__ import annotations
 
 import warnings
 
+from ..contigs import allele_contig
 from ..structural_variant import StructuralVariant
-from ..variant import Variant
 from ..variant_collection import RecordMetadataDict, VariantCollection
 
 __all__ = ["pair_breakends"]
@@ -51,25 +51,43 @@ def _mate_reference(variant):
     return None
 
 
-def _build_id_indices(vc):
-    """Return ``(variant_to_id, id_to_variants)`` from VC source metadata.
+def compatible_breakends(a, b):
+    """Check reciprocal loci, retained sides and positional confidence.
 
-    ``id_to_variants`` is a list because a VCF ID is, in principle, only
-    unique within a single VCF — when multiple sources merge, two rows
-    can technically share an ID. We keep the multiplicity so pairing
-    can detect ambiguity instead of silently picking one.
+    VCF 4.5 allows a remote ALT anchor to differ from its mate's POS
+    within microhomology. A PARID alone describes the other side of the
+    original cut, so require exact reciprocal ALTs for legacy PARID pairs.
     """
-    variant_to_id: dict[int, str] = {}
-    id_to_variants: dict[str, list[Variant]] = {}
-    for by_variant in vc.source_to_metadata_dict.values():
-        for variant in vc:
-            row_id = (by_variant.get(variant) or {}).get("id")
-            if row_id is None or row_id == "." or row_id == "":
-                continue
-            row_id = str(row_id)
-            variant_to_id.setdefault(id(variant), row_id)
-            id_to_variants.setdefault(row_id, []).append(variant)
-    return variant_to_id, id_to_variants
+    if a.reference_name != b.reference_name or not a.junctions or not b.junctions:
+        return False
+    if getattr(a.genome, "sequence_sha256", None) != getattr(b.genome, "sequence_sha256", None):
+        return False
+    legacy = any(not (v.info.get("mateid") or v.info.get("MATEID")) for v in (a, b))
+    for local, other in ((a, b), (b, a)):
+        end = local.junctions[0][0]
+        remote = other.junctions[0][1]
+        if (allele_contig(end.contig, local.reference_name, local.chrm_is_rcrs)
+                != allele_contig(remote.contig, other.reference_name, other.chrm_is_rcrs)):
+            return False
+        if end.keeps != remote.keeps or end.keeps is None:
+            return False
+        if end.position != remote.position:
+            low, high = local.ci_start or (0, 0)
+            lo, hi = other.ci_end or (0, 0)
+            offset = remote.position - end.position
+            if legacy or offset + hi < low or offset + lo > high:
+                return False
+    return True
+
+
+def endpoint_confidence(local, other, position):
+    """Envelope both descriptions of one anchor, relative to its stored position."""
+    if local.ci_start is None and other.ci_end is None:
+        return None
+    offsets = [base + delta - position
+               for base, interval in ((local.start, local.ci_start), (other.mate_start, other.ci_end))
+               for delta in (interval or (0, 0))]
+    return min(offsets), max(offsets)
 
 
 def _merge_alt_assembly(a, b, a_id, b_id):
@@ -137,24 +155,27 @@ def _build_combined(a, b, a_id, b_id):
     """Construct the combined ``StructuralVariant`` for a paired BND.
 
     A is the lex-earlier source row by VCF ID. The combined variant's
-    primary endpoint is A's; the mate hint resolves to B's contig/start
-    when A doesn't already carry it (which is the common case — A's
-    ``mate_contig`` already points at B's contig).
+    primary endpoint and remote ALT anchor follow A. The latter may
+    differ from B's POS within microhomology.
     """
     from ..structural_variant import typed_event_details_from_breakends
-    mate_contig = a.mate_contig if a.mate_contig is not None else b.contig
-    mate_start = a.mate_start if a.mate_start is not None else b.start
+    mate_contig, mate_start = a.mate_contig, a.mate_start
     # When both halves carry the same DEL / DUP / INV label from their
     # caller and their kept sides fit it, the pair describes that event
     # and the combined row spans it. Otherwise it stays a breakend at
     # A's position.
     typed = typed_event_details_from_breakends(a, b)
+    ci_start = endpoint_confidence(a, b, a.start)
+    ci_end = endpoint_confidence(b, a, mate_start)
     if typed:
         sv_type, start, end, affected_start, affected_end = typed
+        # Typed spans are genomic low to high, independent of VCF ID order.
+        if a.start > b.start:
+            ci_start, ci_end = ci_end, ci_start
     else:
         sv_type, start, end = "BND", a.start, a.start
         affected_start, affected_end = start, end
-    combined = StructuralVariant(
+    return StructuralVariant(
         contig=a.contig,
         start=start,
         end=end,
@@ -166,16 +187,15 @@ def _build_combined(a, b, a_id, b_id):
         mate_contig=mate_contig,
         mate_start=mate_start,
         mate_orientation=a.mate_orientation,
-        ci_start=a.ci_start,
-        ci_end=a.ci_end,
+        ci_start=ci_start,
+        ci_end=ci_end,
+        source_variants=(a, b),
         alt_assembly=_merge_alt_assembly(a, b, a_id, b_id),
         info=_merge_info(a, b, a_id, b_id),
         genome=a.genome,
         normalize_contig_names=False,
         chrm_is_rcrs=a.chrm_is_rcrs,
     )
-    combined.source_variants = (a, b)
-    return combined
 
 
 def _merge_sample_info(a_sample, b_sample, a_id, b_id):
@@ -299,8 +319,9 @@ def pair_breakends(vc):
 
     * Primary key: ``MATEID`` field on each variant's ``info`` dict
       against the VCF row ID stored in the collection's source
-      metadata.
-    * Alias: ``PARID`` (used by older GRIDSS) is treated as ``MATEID``.
+      metadata within one source file. Both records must describe
+      reciprocal ends and orientations within their confidence intervals.
+    * A legacy PARID pair requires exact reciprocal coordinates and sides.
     * Symmetric: row A's ``MATEID`` must equal row B's ID and row B's
       ``MATEID`` must equal row A's ID. Asymmetric references are
       warned and left unpaired.
@@ -340,7 +361,27 @@ def pair_breakends(vc):
         are replaced by combined rows; everything else (including
         SNVs/indels/MNVs and unpaired SVs) passes through.
     """
-    variant_to_id, id_to_variants = _build_id_indices(vc)
+    # VCF IDs are file-local. A union can also collapse an equal row
+    # across files, losing the one-to-one association with a mate pointer.
+    variant_to_id = {}
+    ambiguous = set()
+    id_to_variants = {}
+    for path, by_variant in vc.source_to_metadata_dict.items():
+        for variant in vc:
+            row_id = (by_variant.get(variant) or {}).get("id")
+            if row_id in (None, ".", ""):
+                continue
+            key = (path, str(row_id))
+            if id(variant) in variant_to_id:
+                if _is_breakend(variant) and _mate_reference(variant):
+                    warnings.warn("pair_breakends: BND in multiple sources left unpaired. "
+                                  "Pair each file before taking the union.", stacklevel=2)
+                ambiguous.add(id(variant))
+            else:
+                variant_to_id[id(variant)] = key
+            id_to_variants.setdefault(key, []).append(variant)
+    for identity in ambiguous:
+        del variant_to_id[identity]
 
     # Equal alleles can have different IDs and mate pointers. Index by
     # instance throughout, including when two pairs produce equal events.
@@ -352,14 +393,15 @@ def pair_breakends(vc):
         if getattr(variant, "source_variants", ()):
             continue
         mate_id = _mate_reference(variant)
-        if mate_id is None:
+        own = variant_to_id.get(id(variant))
+        if mate_id is None or own is None:
             continue
-        bnd_to_mateid[id(variant)] = mate_id
+        bnd_to_mateid[id(variant)] = (own[0], mate_id)
 
     # How many rows reference each ID as their mate? An ID with
     # in-degree > 1 indicates ambiguity — a clean pair requires the
     # MATEID pointer to be 1:1.
-    mate_in_degree: dict[str, int] = {}
+    mate_in_degree = {}
     for mate_id in bnd_to_mateid.values():
         mate_in_degree[mate_id] = mate_in_degree.get(mate_id, 0) + 1
 
@@ -466,10 +508,16 @@ def pair_breakends(vc):
             processed.add(id(variant))
             processed.add(id(mate))
             continue
+        if not compatible_breakends(variant, mate):
+            warnings.warn(
+                f"pair_breakends: incompatible breakend loci or orientations "
+                f"for {own_id!r} and {mate_id!r}, left unpaired.", stacklevel=2)
+            processed.update((id(variant), id(mate)))
+            continue
         # Clean pair.
         a, b = sorted([variant, mate], key=lambda v: variant_to_id[id(v)])
-        a_id = variant_to_id[id(a)]
-        b_id = variant_to_id[id(b)]
+        a_id = variant_to_id[id(a)][1]
+        b_id = variant_to_id[id(b)][1]
         combined = _build_combined(a, b, a_id, b_id)
         replacement[id(a)] = combined
         replacement[id(b)] = combined
@@ -505,11 +553,18 @@ def pair_breakends(vc):
         for variant in out_variants:
             if id(variant) in emitted_combined:
                 a, b = variant.source_variants
-                if a not in by_variant and b not in by_variant:
+                if variant_to_id[id(a)][0] != path:
                     continue
                 meta = _merge_metadata(
                     by_variant.get(a), by_variant.get(b),
-                    variant_to_id[id(a)], variant_to_id[id(b)])
+                    variant_to_id[id(a)][1], variant_to_id[id(b)][1])
+                # Raw INFO offsets cannot be copied from one end to the other.
+                if meta and meta["info"] is not None:
+                    for key, ci in (("CIPOS", variant.ci_start), ("CIEND", variant.ci_end)):
+                        if ci is None:
+                            meta["info"].pop(key, None)
+                        else:
+                            meta["info"][key] = list(ci)
                 records.append((variant, meta))
             elif variant in by_variant:
                 records.append((variant, by_variant[variant]))
