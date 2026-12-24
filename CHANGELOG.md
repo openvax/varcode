@@ -1,5 +1,13 @@
 # Change Log
 
+## v15.16.0
+
+- Share DNA annotation and save complete, replayable effect graphs before selection with `annotate_variants` and `--output-effects-json` (#952). Explicit `to_dataframe(include_archive=True)` includes ordinary predictions too.
+- Filter by Picard capture intervals and choose protein-change ranking for representative effects (#59, #54). Both features are opt-in.
+- Import validated Ensembl VEP JSON for exonic SNVs as separate external candidates (#258).
+- Preserve exonic CIRCexplorer2 back-splice hypotheses, transcript alternatives and junction evidence without assuming translation (#259).
+- Key CI reference caches by PyEnsembl version and reference panel. Document recoverable fixture recipes and gaps in the historical record (#944, #571).
+
 ## v15.15.0
 
 - Expose shared VCF, germline and collection annotation defaults through the public API. The Python loaders and CLI argument groups use the same values.
