@@ -974,6 +974,8 @@ class VariantCollection(Collection[Variant]):
         if not self:
             return self.clone_with_new_elements(())
         targets = CaptureIntervals.from_interval_list(os.fspath(path), self[0].reference_name)
+        for genome in {id(v.genome): v.genome for v in self}.values():
+            targets.validate_fasta(getattr(genome, "fasta", None))
         return self.filter(lambda variant: targets.matches(variant, mode))
 
     def on_annotated_contigs(self) -> Self:

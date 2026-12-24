@@ -8,9 +8,11 @@ import json
 from pathlib import Path
 from typing import Any, Literal, Self
 
+from serializable.helpers import to_serializable_repr
+
 from .defaults import DEFAULT_RAISE_ON_ERROR
 from .effects import EffectCollection, Failure
-from .effects.structural_serialization import effect_collection_from_serializable_repr, effect_collection_to_json
+from .effects.structural_serialization import effect_collection_from_serializable_repr
 from .extra_orfs import GenomeExtraORFs, prepare_extra_orfs
 from .reference_metadata import reference_metadata
 from .variant_collection import VariantCollection
@@ -93,7 +95,7 @@ class DNAAnnotation:
     def to_json(self) -> str:
         """Return the complete graph and settings in a versioned JSON envelope."""
         return json.dumps({"schema": "varcode.dna.v1", "settings": self.settings,
-                           "effects": json.loads(effect_collection_to_json(self.effects))}, allow_nan=False)
+                           "effects": to_serializable_repr(self.effects)}, allow_nan=False)
 
     @classmethod
     def from_json(cls, data: str | bytes) -> Self:

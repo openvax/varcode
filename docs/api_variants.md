@@ -440,6 +440,9 @@ and five tab-separated fields for contig, start, end, strand and name. Coordinat
 are one-based and closed. Declare the assembly with `AS` or supply a dictionary
 from the same assembly. Names within the file must match its dictionary.
 Varcode resolves variant contig aliases, checks bounds and rejects missing contigs.
+Known contig lengths must agree with any pinned assembly and with shared
+contigs in an attached indexed FASTA. Without either source, the supplied
+dictionary defines the lengths.
 
 Coverage is the union of targets on either strand. Overlap requires at least one
 affected base. Use `mode="contained"` or `--interval-mode contained` to require

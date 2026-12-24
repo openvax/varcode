@@ -760,7 +760,7 @@ def protein_change_priority(effect: MutationEffect) -> int:
     if isinstance(effect, Failure):
         return -1
     flags = {
-        terminal.modifies_protein_sequence
+        terminal.local_modifies_protein_sequence
         if terminal is not None and not isinstance(terminal, Failure) else None
         for terminal, path in iter_candidate_paths(effect)
         if terminal is effect or not any(is_speculative_splice_candidate(c) for c in path)

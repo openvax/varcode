@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Literal
 
 from .contigs import ContigResolver
+from .pinned_references import is_pinned_assembly, pinned_contig_lengths, pinned_contig_name
 from .reference import infer_genome_for_reference_name
 from .structural_variant import StructuralVariant
 from .variant import Variant
@@ -43,6 +44,7 @@ class CaptureIntervals:
         ValueError
             Invalid dictionary, incompatible reference or invalid interval.
         """
+        pinned = pinned_contig_lengths(reference_name) if is_pinned_assembly(reference_name) else {}
         lengths: dict[str, int] = {}
         intervals: dict[str, list[tuple[int, int]]] = defaultdict(list)
         with Path(path).open() as stream:
@@ -69,6 +71,10 @@ class CaptureIntervals:
                     if (assembly != reference_name and
                             infer_genome_for_reference_name(assembly)[0].reference_name != reference_name):
                         raise ValueError(f"{where}: assembly {assembly} disagrees with {reference_name}")
+                    if pinned:
+                        expected = pinned.get(pinned_contig_name(name, reference_name))
+                        if expected is not None and int(size) != expected:
+                            raise ValueError(f"{where}: @SQ length for {name} disagrees with {reference_name}")
                     lengths[name] = int(size)
                     continue
                 if len(fields) != 5 or fields[3] not in ("+", "-") or not fields[4]:
@@ -91,6 +97,16 @@ class CaptureIntervals:
                     merged.append((lo, hi))
             runs[chrom] = tuple(merged)
         return cls(reference_name, resolver, lengths, runs)
+
+    def validate_fasta(self, fasta) -> None:
+        """Check dictionary lengths where an indexed FASTA supplies the same contig."""
+        if not callable(getattr(fasta, "keys", None)):
+            return
+        resolver = ContigResolver(fasta.keys(), reference_name=self.reference_name)
+        for name, size in self.lengths.items():
+            match = resolver.resolve(name)
+            if match.resolved_name is not None and len(fasta[match.resolved_name]) != size:
+                raise ValueError(f"@SQ length for {name} disagrees with the reference FASTA")
 
     def matches(self, variant: Variant, mode: Literal["overlap", "contained"] = "overlap") -> bool:
         """Test affected bases, both insertion flanks or both known breakend anchors.
@@ -128,7 +144,8 @@ class CaptureIntervals:
             return self.covers(contig, start, variant.end, mode)
         return self.covers(contig, start, start + 1, mode, insertion=True)
 
-    def covers(self, contig, start, end, mode, *, insertion=False):
+    def covers(self, contig: str, start: int, end: int, mode: Literal["overlap", "contained"], *,
+               insertion: bool = False) -> bool:
         """Query one closed span in logarithmic time."""
         name = self.resolver.resolve(contig).resolved_name
         if name is None:

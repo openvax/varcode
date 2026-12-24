@@ -59,3 +59,22 @@ def test_capture_cli_and_incompatible_dictionaries(targets):
         targets.write_text("@SQ\tSN:chr1\tLN:10\n" + bad + "\n")
         with pytest.raises(ValueError):
             CaptureIntervals.from_interval_list(targets, "GRCh38")
+
+
+def test_dictionary_lengths_checked_against_local_fasta_and_pinned_reference(tmp_path):
+    from varcode import Genome
+
+    panel = tmp_path / "bad.interval_list"
+    panel.write_text("@SQ\tSN:chr1\tLN:9\nchr1\t1\t8\t+\tA\n")
+    genome = Genome(81, fasta={"1": "ACGTACGT"}, verify=False)
+    with pytest.raises(ValueError, match="FASTA"):
+        VariantCollection([Variant("1", 1, "A", "T", genome=genome)]).filter_by_interval_list(panel)
+    with pytest.raises(ValueError, match="length"):
+        CaptureIntervals.from_interval_list(panel, "T2T-CHM13v2.0")
+
+
+def test_open_breakend_requires_a_mate_for_containment(targets):
+    panel = CaptureIntervals.from_interval_list(targets, "GRCh38")
+    single = StructuralVariant("1", 100, "BND", alt="N.", genome=81)
+    assert panel.matches(single)
+    assert not panel.matches(single, "contained")
