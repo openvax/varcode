@@ -381,6 +381,8 @@ See [comparing haplotypes](structural_variants.md#compare-the-dna) for examples.
 
 ::: varcode.compare_variant_sequences
 
+::: varcode.compare_junction_sequences
+
 ::: varcode.SequenceComparison
 
 ## Genotypes

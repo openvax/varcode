@@ -330,7 +330,7 @@ def test_composes_with_pair_breakends():
         "1\t1000\tsnv\tA\tT\t100\tPASS\t.\n"
         "1\t1100\tindel\tAA\tA\t100\tPASS\t.\n"
         "19\t15250000\tbnd1\tG\tG]15:34350000]\t100\tPASS\tMATEID=bnd2\n"
-        "15\t34350000\tbnd2\tA\tA[19:15250000[\t100\tPASS\tMATEID=bnd1\n"
+        "15\t34350000\tbnd2\tA\tA]19:15250000]\t100\tPASS\tMATEID=bnd1\n"
     )
     with tempfile.NamedTemporaryFile(
             mode="w", suffix=".vcf", delete=False) as f:
@@ -452,18 +452,9 @@ def test_partial_shift_flag_NOT_set_when_natural_stop():
     whole purpose is to distinguish "stopped at canonical position"
     from "stopped at a coverage boundary."
     """
-    # Reference: AAAA at pos 5-8 then C at pos 9. Deletion 'A' at pos
-    # 8 (so original start=9, ref='A', alt=''). Shifts left through
-    # the A-run and stops naturally when reference[4] is 'C' (not 'A')
-    # — wait, we need a setup where the run hits a different base.
-    #
-    # Layout: pos 5='C', pos 6..9='A', pos 10='T'. Deletion at
-    # original start=10 (varcode normalizes 'AA'->'A' at pos 9 to
-    # ref='A', alt='', start=10) shifts left through positions
-    # 10,9,8,7 (all checks succeed against the A-run), then check at
-    # pos 5 finds 'C' — natural stop, not coverage stop.
-    g = _genome_with_fasta(
-        {"1": "C" + "A" * 4 + "T" * 50}, offset=5)
+    # The deleted A at position 10 can shift left to 6. The C at
+    # position 5 stops the shift while reference coverage is available.
+    g = _genome_with_fasta({"1": "CAAAAAT"}, offset=5)
     v = Variant("1", 9, "AA", "A", genome=g)
     assert (v.ref, v.alt, v.start) == ("A", "", 10)
     metadata = {"synth": {v: {"id": "v1", "info": {}}}}
@@ -522,3 +513,22 @@ def test_left_align_preserves_record_ids_when_deletions_converge(tmp_path):
     assert result[2].source_variants[0] is vc[2]
     assert result[3].source_variants[0] is vc[3]
     assert "original_start" not in vc.metadata[vc[2]]["info"]
+
+
+@pytest.mark.parametrize("pos,ref,alt", [(7, "A", ""), (5, "C", "CA"), (4, "CA", "C")])
+def test_left_shift_rejects_incorrect_ref_including_padding(pos, ref, alt):
+    from varcode.errors import ReferenceMismatchError
+
+    genome = Genome(81, fasta={"1": "CAAAAAG"}, verify=False)
+    bad = Variant("1", pos, ref, alt, genome)
+    with pytest.raises(ReferenceMismatchError, match=f"mismatch at 1:{pos}"):
+        left_align_indels(VariantCollection([bad]))
+
+
+def test_left_shift_requires_coverage_of_the_original_deletion():
+    genome = Genome(81, fasta={"1": "CAAAAAN"}, verify=False)
+    vc = VariantCollection([Variant("1", pos, "A", "", genome) for pos in (3, 5, 7)],
+                           distinct=False)
+    normalized = left_align_indels(vc)
+    assert [v.start for v in normalized] == [2, 2, 7]
+    assert normalized[2] is vc[2]

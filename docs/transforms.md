@@ -31,7 +31,7 @@ A VCF can represent the same translocation event two ways:
 | Caller pattern | Input rows | After `pair_breakends` |
 |---|---|---|
 | Manta / DELLY / SVABA / newer GRIDSS | Two BND rows linked by `MATEID` | One combined row, `source_variants=(a, b)` |
-| Older GRIDSS | Two BND rows linked by `PARID` | One combined row (PARID treated as MATEID alias) |
+| Legacy `PARID` pair | Reciprocal IDs and exact reciprocal ALT positions and sides | One combined row |
 | BreakDancer / CREST / older DELLY | One row, `SVTYPE=TRA`, `CHR2`/`END` in INFO | Pass-through, `source_variants=()` |
 | GRIDSS unresolved single-end | One BND row, no `MATEID` | Pass-through |
 
@@ -61,17 +61,22 @@ effects = vc.effects()
 
 ### Pairing rules
 
-1. **Primary key**: `MATEID` on the variant's `info` dict matched
-   against VCF row IDs captured at load time.
-2. **Alias**: `PARID` (older GRIDSS) is treated as `MATEID`.
-3. **Symmetric**: A.mateid must equal B.id **and** B.mateid must equal
-   A.id. Asymmetric references log a warning and pass through.
-4. **In-degree 1**: each ID must be referenced by exactly one other
-   row's MATEID. If any ID has incoming degree > 1, the whole
-   connected component is left unpaired with a warning.
-5. **Mate present**: if a MATEID points to an ID not in this
-   collection (filtered out, chunked load), the half passes through
-   with a warning.
+Match reciprocal `MATEID` pointers within each file. Each ID must identify
+one record and have one incoming pointer. Both records must describe the
+same retained sides and compatible coordinates on the same assembly.
+A missing mate, conflicting orientation or ambiguous match produces a
+warning and leaves the calls separate. Pair each file before taking a
+union that could discard duplicate records.
+
+[VCF 4.5](https://samtools.github.io/hts-specs/VCFv4.5.pdf) uses `PARID`
+for the partner across the original cut. Varcode preserves that label
+separately. Legacy pairs using only `PARID` must have reciprocal IDs and
+match both ends exactly.
+
+When microhomology permits offset anchors, the reported confidence
+intervals must support the offset. The combined `ci_start` and `ci_end`
+span the reported offsets at their respective anchors. Inspect
+`source_variants` for the input coordinates and intervals.
 
 ### Metadata merge
 
@@ -96,39 +101,24 @@ row IDs and both GT values so the problem surfaces.
 
 ### Which partner gets annotated
 
-A breakend pair describes a single novel junction. Pre-pair, each half
-is annotated against the transcripts at its own position, so a fusion
-shows up on both partner genes, and `GeneFusion.five_prime_transcript`
-/ `three_prime_transcript` say which partner is which. Post-pair, a
-combined BND is anchored at the lex-earlier endpoint, so its effects
-cover only that endpoint's transcripts. (Pairs typed as DEL / DUP / INV
-span both ends, so their effects already cover both partners.)
+A VCF half-record owns its local locus. A paired BND uses the first
+record in VCF ID order as its primary locus and includes gene and
+transcript annotations at both ends. The combined variant keeps both
+original records in `source_variants`, including after a collection JSON
+round trip. A second derivative junction requires its own pair.
 
-The other partner is reachable: `combined.source_variants` returns
-both originals, and you can annotate the other half directly:
-
-```python
-combined = next(v for v in vc if v.source_variants)
-other_partner = combined.source_variants[1].effects()
-```
-
-If you want both partners in the same effect collection, don't run
-`pair_breakends`; the parser already emits both halves. A reciprocal
-translocation's second derivative chromosome (`der(19)t(15;19)` as
-well as `der(15)t(15;19)` for BRD4-NUTM1) is a separate breakend pair
-in the VCF.
+See [comparing DNA junctions](structural_variants.md#compare-dna-junctions)
+for matching across caller IDs and shifted breakpoints.
 
 ## `left_align_indels`
 
-Shifts indels to their canonical leftmost equivalent position.
-The number of records stays the same; their coordinates may change.
+On reference `CAAAAAG`, deleting an A at position 3 or 5 leaves the
+same DNA. Both representations shift to position 2. To keep each
+caller's metadata when they converge, load with `distinct=False`.
 
-Two pipelines that exchange variants need a canonical representation
-per indel. `CTT→T` at position 10 inside a `CT`-repeat means the
-same biological event as `CT→_` at position 8, but tools that
-compare variants by `(contig, start, ref, alt)` see those
-representations as distinct. Left-alignment normalizes to the
-leftmost equivalent position.
+The transform checks the original REF, including VCF padding. A known
+mismatch raises `ReferenceMismatchError`. Missing or ambiguous reference
+coverage over the reported allele leaves the record in place.
 
 ### Usage
 

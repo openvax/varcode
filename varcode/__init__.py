@@ -184,6 +184,7 @@ if _TYPE_CHECKING:
         allele_key as allele_key,
         LocalEdit as LocalEdit,
         local_edit as local_edit,
+        compare_junction_sequences as compare_junction_sequences,
         compare_variant_sequences as compare_variant_sequences,
     )
     from .structural_variant import (
@@ -276,6 +277,7 @@ _PUBLIC_MODULES = {
     "allele_key": ".sequence_equivalence",
     "LocalEdit": ".sequence_equivalence",
     "local_edit": ".sequence_equivalence",
+    "compare_junction_sequences": ".sequence_equivalence",
     "compare_variant_sequences": ".sequence_equivalence",
     "MolecularPhaseResolver": ".phasing",
     "MutantTranscriptSource": ".phasing",

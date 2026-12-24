@@ -364,6 +364,39 @@ result as a comparison with reference isoforms.
 See the [product comparison API](api_effects.md#transcript-product-comparison).
 
 
+## Compare DNA junctions
+
+A translocation describes a genomic rearrangement. A fusion describes a
+possible transcript product. Several splice paths can arise from a DNA
+junction. A junction reported only in RNA can have an unknown genomic origin.
+
+Use `allele_key` to group precise BNDs across caller IDs and traversal
+directions. Varcode orders the two retained ends and reverse-complements
+inserted DNA when it reverses the traversal. This also applies to exact
+matched-normal overlap. A symbolic translocation with unknown intervening
+DNA stays distinct from a known direct join.
+
+For two precise placements within a repeat, compare the DNA between
+common anchors. In this example, an A can come from either arm.
+
+```python
+from varcode import Genome, allele_key, compare_junction_sequences, parse_symbolic_alt
+
+genome = Genome(81, fasta={"1": "GCAT", "2": "GATC"}, verify=False)
+a = parse_symbolic_alt("1", 2, "C", "C[2:2[", genome=genome)
+b = parse_symbolic_alt("1", 3, "A", "A[2:3[", genome=genome)
+assert allele_key(a) != allele_key(b)
+match = compare_junction_sequences(a, b, max_shift_bp=1)
+assert match.status == "equivalent"
+assert match.left_sequence == match.right_sequence == "CAT"
+```
+
+The bound limits reference reads on each arm. Matching needs identical
+oriented DNA. An imprecise call, missing sequence, incompatible sides
+or a shift beyond the bound yields `unresolved`. Compare all relevant
+junctions separately for complex events. RNA and protein identity
+require separate evidence.
+
 ## Compare the DNA
 
 Use [`compare_variant_sequences`](api_variants.md#dna-sequence-equivalence)
@@ -586,7 +619,7 @@ variant. What "overlapping" means depends on the SV:
 
 | Variant | Transcripts annotated |
 |---|---|
-| Breakend record (`BND`) | Those at its own breakpoint. The mate's transcripts are annotated from the mate's record. |
+| Breakend record (`BND`) | The local breakpoint for a half-record, both loci for a paired breakend or a single symbolic translocation. |
 | Deletion, duplication, inversion, insertion, copy number change or complex variant | Every transcript overlapping `start`..`end`. |
 
 Two outcomes apply before any SV logic:
@@ -601,10 +634,10 @@ Two outcomes apply before any SV logic:
 - If both carry the same `SVTYPE` of `DEL`, `DUP` or `INV` and their kept
   sides fit it, the result is that typed event, annotated over its whole
   span. See [pairing rules and examples](transforms.md#pair_breakends).
-- Otherwise the result is one `BND` anchored at the record whose VCF ID
-  sorts first, and only that end's transcripts are annotated. If that end
-  is intergenic the combined variant reports just `Intergenic`; the other
-  end is still reachable through `combined.source_variants`.
+- Other compatible pairs yield a `BND` anchored at the record whose
+  VCF ID sorts first. Both loci contribute genes and transcripts, even
+  when one anchor is intergenic. `combined.source_variants` keeps the
+  original records.
 
 ## Effect classes
 
