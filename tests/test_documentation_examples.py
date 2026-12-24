@@ -273,3 +273,10 @@ def test_documentation_experimental_result_access(kind):
         assert candidates and all(isinstance(c, EffectCandidate) for c in candidates)
     else:
         assert namespace["effect"].modifies_protein_sequence is None
+
+
+def test_documented_effect_replay(input_directory):
+    namespace = _run(_blocks("docs/effect_annotation.md", "## Save all input effects"))
+    original, restored = namespace["original"], namespace["effects"]
+    assert original.annotation_settings == restored.annotation_settings
+    assert {e.orf.orf_id for e in restored if e.orf} == {"c17norep133", "c17riboseqorf123"}

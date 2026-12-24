@@ -26,58 +26,6 @@ collection. See [how to read results](getting_started.md#how-to-read-results).
 The same interface handles structural variants. To include them when loading
 a VCF, pass `parse_structural_variants=True`; see [SV loading](structural_variants.md#basic-usage).
 
-## Save all input effects
-
-Use the JSON archive to compare analyses before RNA phasing or transcript
-selection. For example, save every annotation for this DYNLL2 variant and
-write the highest priority effect to a separate CSV.
-
-```sh
-varcode effects --genome GRCh38:81 --variant 17 58089866 G A \
-    --extra-orfs all --extra-orf-catalog bundled \
-    --output-effects-json input.json --one-per-variant --output-csv selected.csv
-```
-
-```python
-from pathlib import Path
-from varcode import EffectCollection
-
-effects = EffectCollection.from_json(Path("input.json").read_bytes())
-print(effects.annotator, effects.annotator_version, effects.annotation_settings)
-```
-
-JSON restores the original effects without reannotation. Keep the matching
-reference installed for lazy transcript properties. The CLI CSV reflects
-`--only-coding` and `--one-per-variant`. Failed annotations retained by
-`--skip-errors` carry an `annotation_error` even in a filtered table.
-For row-level graphs in Python use `effects.to_dataframe(include_archive=True)`.
-
-Consumers can add the same argument group to their own parser.
-
-```python
-from argparse import ArgumentParser
-from varcode.cli import (
-    add_effect_annotation_args, add_variant_args,
-    effect_request_from_args, variant_collection_from_args,
-)
-
-parser = ArgumentParser()
-add_variant_args(parser, include_germline=True)
-add_effect_annotation_args(parser)
-args = parser.parse_args(["--genome", "GRCh38:81", "--variant", "17", "58089866", "G", "A"])
-variants = variant_collection_from_args(args)
-effects = effect_request_from_args(args, variants).annotate()
-```
-
-Extra ORFs are disabled by default. With `--extra-orfs` alone, installed
-catalogs can vary. Compare the recorded source releases, evidence rule and
-placement exclusions, or repeat `--extra-orf-catalog` to require specific
-catalogs. An unavailable catalog set leaves the assessment unknown.
-Use `--effect-phase-sample` for VCF phasing. To save a later read-phased
-collection separately, record its own settings in `refined.annotation_settings`,
-including `stage="phase_refined"` and its phase source, and call
-`refined.write_json("refined.json")`. Keep the original `input_dna` file.
-
 ## Choose transcripts
 
 By default, `effects()` includes every overlapping transcript. Use
@@ -263,3 +211,61 @@ columns unchanged.
 - <a id="annotator-selection"></a><a id="advanced-annotators-and-implementation-limits"></a><a id="what-the-optional-implementations-change"></a><a id="reading-sequences-and-alternatives"></a><a id="current-boundaries-and-legacy-names"></a>[Annotation pipeline and compatibility](experimental_annotators.md): default results, migration, and implementation limits.
 - <a id="writing-an-annotator"></a><a id="downstream-consumers"></a>[Writing an annotator](annotator_contract.md): custom implementations and unsupported inputs.
 - [Effect types](effect_types.md) and [API reference](api.md): class definitions and parameters.
+
+## Save all input effects
+
+Use the JSON archive to compare analyses before RNA phasing or transcript
+selection. For example, save every annotation for this DYNLL2 variant and
+write the highest priority effect to a separate CSV.
+
+```sh
+varcode effects --genome GRCh38:81 --variant 17 58089866 G A \
+    --extra-orfs all --extra-orf-catalog bundled \
+    --output-effects-json input.json --one-per-variant --output-csv selected.csv
+```
+
+JSON restores the original effects without reannotation. Keep the matching
+reference installed for lazy transcript properties. The CLI CSV reflects
+`--only-coding` and `--one-per-variant`. Failed annotations retained by
+`--skip-errors` carry an `annotation_error` even in a filtered table.
+For row-level graphs in Python use `effects.to_dataframe(include_archive=True)`.
+
+Consumers can add the same argument group to their own parser.
+
+```python
+from argparse import ArgumentParser
+from varcode.cli import (
+    add_effect_annotation_args, add_variant_args,
+    effect_request_from_args, variant_collection_from_args,
+)
+
+parser = ArgumentParser()
+add_variant_args(parser, include_germline=True)
+add_effect_annotation_args(parser)
+args = parser.parse_args([
+    "--genome", "GRCh38:81", "--variant", "17", "58089866", "G", "A",
+    "--extra-orfs", "all", "--extra-orf-catalog", "bundled",
+    "--output-effects-json", "input.json",
+])
+variants = variant_collection_from_args(args)
+original = effect_request_from_args(args, variants).annotate()
+```
+
+Reload the archive produced by either command.
+
+```python
+from pathlib import Path
+from varcode import EffectCollection
+
+effects = EffectCollection.from_json(Path("input.json").read_bytes())
+print(effects.annotator, effects.annotator_version, effects.annotation_settings)
+```
+
+Extra ORFs are disabled by default. With `--extra-orfs` alone, installed
+catalogs can vary. Compare the recorded source releases, evidence rule and
+placement exclusions, or repeat `--extra-orf-catalog` to require specific
+catalogs. An unavailable catalog set leaves the assessment unknown.
+Use `--effect-phase-sample` for VCF phasing. To save a later read-phased
+collection separately, record its own settings in `refined.annotation_settings`,
+including `stage="phase_refined"` and its phase source, and call
+`refined.write_json("refined.json")`. Keep the original `input_dna` file.
