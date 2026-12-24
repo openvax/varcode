@@ -1439,5 +1439,19 @@ class VariantCollection(Collection[Variant]):
             New collection whose variants drop UCSC-specific origin tracking
             while preserving normalized Ensembl coordinates and alleles.
         """
-        variants = [v.clone_without_ucsc_data() for v in self]
-        return self.clone_with_new_elements(variants)
+        clones = [v.clone_without_ucsc_data() for v in self]
+        # Bind rows before construction sorts the clones. Equal alleles
+        # can have different sample calls when distinct=False.
+        positions = {id(v): i for i, v in enumerate(self)}
+        metadata = {
+            path: records.indexed_records(positions)
+            if isinstance(records, RecordMetadataDict) else {
+                clones[positions[id(v)]] if id(v) in positions else v: fields
+                for v, fields in records.items()
+            }
+            for path, records in self.source_to_metadata_dict.items()
+        }
+        return type(self)(
+            clones, distinct=self.distinct, sort_key=self.sort_key, sources=self.sources,
+            source_to_metadata_dict=metadata, declared_samples=self.declared_samples,
+            spanning_deletion_records=self.spanning_deletion_records)

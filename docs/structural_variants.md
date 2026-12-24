@@ -376,6 +376,13 @@ inserted DNA when it reverses the traversal. This also applies to exact
 matched-normal overlap. A symbolic translocation with unknown intervening
 DNA stays distinct from a known direct join.
 
+Pairing can label a junction as a deletion, duplication or inversion.
+The key still uses the original breakends. A direct deletion can also
+match a literal deletion. A junction with inserted bases remains distinct
+from a simple deletion, and one inversion junction describes only one
+edge. Removing UCSC labels with `clone_without_ucsc_data()` keeps the
+structural type, both endpoints, confidence intervals and sample calls.
+
 For two precise placements within a repeat, compare the DNA between
 common anchors. In this example, an A can come from either arm.
 

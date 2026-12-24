@@ -282,15 +282,14 @@ def as_literal_variant(variant: Variant, *, max_ref_bases: int) -> Variant | Non
             return None
     elif start < 1:
         return None
-    result = Variant(
+    return Variant(
         variant.original_contig, start, ref, edit.alt, genome=variant.genome,
+        source_variants=(variant,),
         normalize_contig_names=variant.normalize_contig_names,
         convert_ucsc_contig_names=variant.convert_ucsc_contig_names,
         original_reference_name=variant.original_reference_name,
         original_genome_was_ucsc=variant.original_genome_was_ucsc,
         original_genome=variant.original_genome, chrm_is_rcrs=variant.chrm_is_rcrs)
-    result.source_variants = (variant,)
-    return result
 
 
 def resolved_breakend(variant: StructuralVariant) -> AlleleJunction | None:
@@ -298,7 +297,7 @@ def resolved_breakend(variant: StructuralVariant) -> AlleleJunction | None:
     if variant.sv_type != "BND" and not (
             variant.is_breakend_pair and variant.sv_type in ("DEL", "DUP", "INV")):
         return None
-    if variant.alt_assembly:
+    if variant.alt_assembly or any(row.alt_assembly for row in variant.source_variants):
         return None
     joins = allele_junctions(variant)
     if len(joins) != 1:
@@ -371,9 +370,9 @@ def allele_key(variant: Variant) -> tuple[object, ...]:
             alt = breakend_local_allele(alt)
     # Unresolved pairs can have identical primary rows but different
     # remote alleles. Preserve both observations in the fallback identity.
-    sources = variant.source_variants if variant.is_breakend_pair else ()
-    return (*locus, variant.start, variant.end, variant.ref, alt, mate,
-            variant.structural_fields(), sources)
+    key = (*locus, variant.start, variant.end, variant.ref, alt, mate,
+           variant.structural_fields())
+    return (*key, variant.source_variants) if variant.is_breakend_pair else key
 
 
 def realize_haplotype(

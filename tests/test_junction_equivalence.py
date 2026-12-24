@@ -252,3 +252,35 @@ def test_typed_pairs_match_when_the_opposite_record_sorts_first(tmp_path, kind, 
         # A single edge cannot stand in for an entire inversion or generic DUP.
         assert allele_key(first) != allele_key(symbolic)
         assert allele_key(first) != allele_key(literal)
+
+
+@pytest.mark.parametrize("alt", ["AC", "<INS>"])
+def test_clone_retains_structural_edit_and_duplicate_sample_rows(tmp_path, alt):
+    from varcode import StructuralVariant, local_edit
+
+    path = tmp_path / "insertion.vcf"
+    path.write_text(
+        "##fileformat=VCFv4.2\n"
+        "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tNORMAL\n"
+        + "".join(f"chr1\t100\tx\tN\t{alt}\t.\tPASS\tSVTYPE=INS;SVLEN=2;INSSEQ=AC\tGT\t{gt}\n"
+                  for gt in ("0/1", "1/1")))
+    originals = load_vcf(path, genome=81, parse_structural_variants=True, distinct=False)
+    clones = originals.clone_without_ucsc_data()
+    assert len(clones) == 2
+    for original, clone in zip(originals, clones):
+        assert isinstance(clone, StructuralVariant)
+        assert clone.original_contig == original.contig == "1"
+        assert allele_key(clone) == allele_key(original)
+        edit = local_edit(clone)
+        assert (edit.start0, edit.end0, edit.alt) == (100, 100, "AC")
+    assert [clones.genotype(v, "NORMAL").alleles for v in clones] == [(0, 1), (1, 1)]
+
+
+def test_clone_keeps_both_breakend_records_and_confidence(tmp_path):
+    pair = pair_breakends(calls(tmp_path / "pair.vcf", A + ";CIPOS=-2,2", B + ";CIPOS=-3,3"))
+    copy, = pair.clone_without_ucsc_data()
+    assert copy.source_variants == pair[0].source_variants
+    assert (copy.ci_start, copy.ci_end) == ((-2, 2), (-3, 3))
+    assert (copy.mate_contig, copy.mate_start, copy.mate_orientation) == (
+        pair[0].mate_contig, pair[0].mate_start, pair[0].mate_orientation)
+    assert allele_key(copy) == allele_key(pair[0])

@@ -307,8 +307,7 @@ class GermlineContext:
             Defaults to SPARSE for bounded windows, COMPLETE for full files.
         metadata : mapping, optional
             Additional patient or caller metadata. The explicit sample must
-            agree with ``metadata["sample"]``
-            when supplied.
+            agree with ``metadata["sample"]`` when supplied.
         **load_vcf_kwargs
             Additional options for :func:`varcode.load_vcf`. Genotype
             selection requires ``include_info=True`` (the default).
@@ -323,6 +322,8 @@ class GermlineContext:
         ValueError
             If sample selection is ambiguous, metadata was disabled or
             the input assemblies differ.
+        GenotypeConflictError
+            If repeated calls disagree about the number of copies of a carried ALT.
         SampleNotFoundError
             If a genotyped input lacks the requested sample.
         """
@@ -358,7 +359,7 @@ class GermlineContext:
             warnings.warn(
                 "Loaded germline VCF %r contains zero variants. Check the file "
                 "and filters before interpreting reference-relative results." % (path,))
-        groups = [vc.samples for vc in collections]
+        groups = [vc.declared_samples for vc in collections]
         names = sorted({name for group in groups for name in group})
         if sample is None and len(names) > 1:
             raise ValueError(f"Multiple germline samples {names}. Select sample= or use from_multi_sample_vcf.")

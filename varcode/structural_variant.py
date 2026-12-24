@@ -375,12 +375,11 @@ class StructuralVariant(Variant):
             allow_extended_nucleotides=True,
             normalize_contig_names=normalize_contig_names,
             convert_ucsc_contig_names=convert_ucsc_contig_names,
+            source_variants=source_variants,
             original_reference_name=original_reference_name,
             original_genome_was_ucsc=original_genome_was_ucsc,
             original_genome=original_genome,
             chrm_is_rcrs=chrm_is_rcrs)
-
-        self.source_variants = tuple(source_variants)
 
         # Override end position — base Variant ignores end for SNVs
         # but we need it as an explicit SV endpoint.

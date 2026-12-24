@@ -68,7 +68,16 @@ genotype. Use `load_vcf` to inspect all source records.
 
 Sites-only files have no sample columns. Supply one only when every listed
 allele belongs in the baseline. For multiple samples, select the normal
-with `from_multi_sample_vcf` as above. The CLI rejects ambiguous inputs.
+with `GermlineContext.from_germline_vcf(path, sample="NORMAL")` or
+`from_multi_sample_vcf` as above. Sample selection uses the header, even
+in empty windows. The name must agree with `metadata["sample"]` when set.
+The CLI rejects ambiguous inputs.
+
+Duplicate sample names, duplicate FORMAT keys and GT indices outside
+the source ALT list raise errors. If repeated records disagree about a
+carried ALT's copy count, ploidy or missing copies, matched-normal loading
+raises `GenotypeConflictError` before filtering. Use `distinct=False` to
+retain compatible records with different depths or phase information.
 
 `completeness=` controls how annotation interprets positions where the
 baseline has no retained allele. Use `SPARSE` when missing genotypes or

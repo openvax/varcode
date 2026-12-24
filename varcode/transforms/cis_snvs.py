@@ -287,7 +287,8 @@ def _build_combined_mnv(members):
             )
             return None
         alt_chars[offset] = v.alt.upper()
-    combined = Variant(
+    return Variant(
+        source_variants=tuple(members),
         contig=contig,
         start=min_pos,
         ref=ref_upper,
@@ -298,8 +299,6 @@ def _build_combined_mnv(members):
         normalize_contig_names=False,
         chrm_is_rcrs=any(getattr(v, "chrm_is_rcrs", False) for v in members),
     )
-    combined.source_variants = tuple(members)
-    return combined
 
 
 def _resolve_phase_scope(vc: VariantCollection, phase_resolver, sample: str | None):
