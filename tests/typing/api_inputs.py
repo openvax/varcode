@@ -36,7 +36,7 @@ from varcode import (
     get_annotator, get_default_annotator, register_annotator, registered_annotators,
     resolve_annotator, set_default_annotator, use_annotator,
     load_maf, load_maf_dataframe, load_vcf, make_fusion_outcome,
-    normalize_contig_name, resolve_contig_name,
+    normalize_contig_name, resolve_contig_name, variants_to_vcf, vcf_alleles,
 )
 from varcode.effect_summary import summarize_effect
 from varcode.effects import (
@@ -145,12 +145,14 @@ def check_inputs(variant: Variant, other: object, path: Path) -> None:
     assert_type(match, SequenceComparison)
     assert_type(match.left_sequence, str | None)
     compare_variant_sequences(variant, other)  # ty: ignore[invalid-argument-type]
+    assert_type(vcf_alleles(variant), tuple[int, str, str])
+    assert_type(variants_to_vcf([variant], {variant: {}}), None)
     assert_type(load_vcf(path), VariantCollection)
     sites = load_vcf(path).on_annotated_contigs()
     assert_type(sites, VariantCollection)
-    assert_type(sites.excluding_records([variant]), VariantCollection)
+    assert_type(sites.excluding_records([variant], key=allele_key), VariantCollection)
     assert_type(load_vcf(path, near_variants=sites, window_bp=10), VariantCollection)
-    normal = GermlineContext.from_germline_vcf(path, somatic_variants=sites, overlap_policy="drop")
+    normal = GermlineContext.from_germline_vcf(path, sample="normal", somatic_variants=sites, overlap_policy="drop")
     assert_type(normal.resolve_overlaps(sites, "error"), GermlineContext)
     normal.resolve_overlaps(sites, "ignore")  # ty: ignore[invalid-argument-type]
     assert_type(load_maf(path), VariantCollection)

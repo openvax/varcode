@@ -52,7 +52,6 @@ import numbers
 import os
 import re
 import warnings
-from collections import Counter
 from dataclasses import dataclass, field, replace
 from functools import cached_property
 from typing import (
@@ -273,6 +272,7 @@ class GermlineContext:
             cls,
             path: str | os.PathLike[str] | Iterable[str | os.PathLike[str]],
             *,
+            sample: str | None = None,
             somatic_variants: Iterable[Variant] | None = None,
             window_bp: int | None = DEFAULT_GERMLINE_WINDOW_BP,
             overlap_policy: Literal["keep", "drop", "error"] = DEFAULT_GERMLINE_OVERLAP,
@@ -290,6 +290,10 @@ class GermlineContext:
         ----------
         path : path-like or iterable of paths
             One or more VCFs from the same reference assembly.
+        sample : str, optional
+            Normal sample declared in each genotyped input, even for empty
+            windows. Defaults to the sole sample. Sites-only inputs keep
+            their listed alleles.
         somatic_variants : iterable of Variant, optional
             Restrict loading to these spans and breakend mates. Omit for
             the full file. An empty iterable selects no records.
@@ -302,9 +306,8 @@ class GermlineContext:
         completeness : Completeness, optional
             Defaults to SPARSE for bounded windows, COMPLETE for full files.
         metadata : mapping, optional
-            Additional patient or caller metadata. The sample defaults to
-            the sole sample across input files. Use ``metadata["sample"]``
-            to identify the normal when several samples are present.
+            Additional patient or caller metadata. The explicit sample must
+            agree with ``metadata["sample"]`` when supplied.
         **load_vcf_kwargs
             Additional options for :func:`varcode.load_vcf`. Genotype
             selection requires ``include_info=True`` (the default).
@@ -319,10 +322,12 @@ class GermlineContext:
         ValueError
             If sample selection is ambiguous, metadata was disabled or
             the input assemblies differ.
+        GenotypeConflictError
+            If repeated calls disagree about the number of copies of a carried ALT.
         SampleNotFoundError
             If a genotyped input lacks the requested sample.
         """
-        from .errors import GenotypeConflictError
+        from .errors import SampleNotFoundError
         from .variant_collection import RecordMetadataDict, VariantCollection
         from .vcf import load_vcf
         paths = [path] if isinstance(path, (str, os.PathLike)) else list(path)
@@ -340,7 +345,12 @@ class GermlineContext:
         if scoped:
             load_vcf_kwargs.update(near_variants=somatic, window_bp=window_bp)
             meta["window_bp"] = window_bp
-        collections = [load_vcf(p, **load_vcf_kwargs) for p in paths]
+        if sample is not None and meta.get("sample") not in (None, sample):
+            raise ValueError("Normal sample disagrees with metadata['sample']")
+        sample = sample if sample is not None else meta.get("sample")
+        # Validate repeated calls before either deduplication or carrier selection.
+        distinct = load_vcf_kwargs.pop("distinct", True)
+        collections = [load_vcf(p, distinct=False, **load_vcf_kwargs) for p in paths]
         assemblies = {ref for vc in collections for ref in vc.reference_names()}
         if len(assemblies) > 1:
             raise ValueError("Germline VCF inputs span multiple reference assemblies: "
@@ -349,29 +359,33 @@ class GermlineContext:
             warnings.warn(
                 "Loaded germline VCF %r contains zero variants. Check the file "
                 "and filters before interpreting reference-relative results." % (path,))
-        # Filter before union so sites-only files keep their explicit alleles.
-        samples = [vc.samples for vc in collections]
-        names = sorted({name for group in samples for name in group})
-        if meta.get("sample") is None and len(names) > 1:
-            raise ValueError(
-                f"Multiple germline samples {names}. Select the normal with "
-                "GermlineContext.from_multi_sample_vcf(sample=..., completeness=...).")
-        for i, group in enumerate(samples):
-            if not group:
-                continue
-            sample = meta.get("sample")
-            if sample is None:
-                meta["sample"] = sample = group[0]
-            vc = collections[i]
-            carried = vc.for_sample(sample)
-            if isinstance(vc.metadata, RecordMetadataDict) and len(carried) != len(vc):
-                # Reject contradictory repeats before filtering hides the
-                # disagreement from germline_transcript_products.
-                counts = Counter(vc)
-                for variant, count in Counter(carried).items():
-                    if count != counts[variant]:
-                        raise GenotypeConflictError(f"Incompatible repeated calls for {variant}")
-            collections[i] = carried
+        groups = [vc.declared_samples for vc in collections]
+        names = sorted({name for group in groups for name in group})
+        if sample is None and len(names) > 1:
+            raise ValueError(f"Multiple germline samples {names}. Select sample= or use from_multi_sample_vcf.")
+        if sample is None and names:
+            sample = names[0]
+        if sample is not None:
+            if not names:
+                raise SampleNotFoundError(f"No sample columns for {sample!r} in {paths}")
+            meta["sample"] = sample
+        for i, (vc, group) in enumerate(zip(collections, groups)):
+            if group and sample not in group:
+                raise SampleNotFoundError(
+                    f"Sample {sample!r} not present in {paths[i]}. Available samples: {group}")
+            records = vc.metadata
+            if group and sample is not None:
+                if isinstance(records, RecordMetadataDict):
+                    records.validate_carrier_counts(sample)
+                vc = vc.for_sample(sample)
+            if distinct:
+                if isinstance(records, RecordMetadataDict):
+                    records = RecordMetadataDict.from_records(list(records.record_items()), distinct=True)
+                vc = VariantCollection(
+                    vc, sort_key=vc.sort_key, declared_samples=vc.declared_samples,
+                    source_to_metadata_dict={vc.source: records},
+                    spanning_deletion_records=vc.spanning_deletion_records)
+            collections[i] = vc
         vc = collections[0] if len(collections) == 1 else VariantCollection.union(*collections)
         if completeness is None:
             completeness = Completeness.SPARSE if scoped else Completeness.COMPLETE
@@ -402,24 +416,10 @@ class GermlineContext:
         After loading, select only ALTs carried by the requested sample.
         The collection retains source genotypes and phase sets.
         """
-        from .vcf import load_vcf
-        vc = load_vcf(path, **load_vcf_kwargs)
-        samples = vc.samples
-        if sample not in samples:
-            from .errors import SampleNotFoundError
-            raise SampleNotFoundError(
-                "Sample %r not present in %s. Available samples: %s" % (
-                    sample, path, samples))
-        filtered = vc.for_sample(sample)
         meta = dict(metadata or {})
         meta.setdefault("source_path", path)
-        meta.setdefault("sample", sample)
-        return cls(
-            variants=filtered,
-            completeness=completeness,
-            reference_name=cls._reference_name_of(vc),
-            metadata=meta,
-        )
+        return cls.from_germline_vcf(
+            path, sample=sample, completeness=completeness, metadata=meta, **load_vcf_kwargs)
 
     @classmethod
     def from_variants(
@@ -493,11 +493,11 @@ class GermlineContext:
             The original context or a subset retaining source metadata.
             Different alleles at the same site remain in the baseline.
         """
+        from .sequence_equivalence import allele_key
         from .structural_variant import StructuralVariant
-
         if policy not in ("keep", "drop", "error"):
             raise ValueError("overlap_policy must be keep, drop or error")
-        shared = set()
+        shared = {}
         for v in somatic_variants:
             if self.reference_name and v.reference_name != self.reference_name:
                 raise GenomeBuildMismatchError(v.reference_name, self.reference_name)
@@ -509,14 +509,15 @@ class GermlineContext:
             for chrom, pos in loci:
                 contig = allele_contig(chrom, v.reference_name, v.chrm_is_rcrs)
                 candidates = self.variants_in_window(contig, pos, pos)
-                shared.update(g for g in candidates if detect_germline_overlap(v, (g,)))
+                if candidates and detect_germline_overlap(v, candidates):
+                    shared[allele_key(v)] = v
         if not shared:
             return self
         message = f"{len(shared)} exact somatic/germline overlap(s)"
         if policy == "error":
             raise ValueError(message)
         warnings.warn(f"Dropping {message} from the germline baseline", stacklevel=2)
-        return replace(self, variants=self.variants.excluding_records(shared))
+        return replace(self, variants=self.variants.excluding_records(shared.values(), key=allele_key))
 
     @cached_property
     def sample(self) -> str | None:

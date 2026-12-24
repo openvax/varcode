@@ -153,3 +153,37 @@ def test_cli_rejects_hard_link_between_output_files(tmp_path, capsys):
               "-o", str(first), "--output-effects-json", str(second)])
     assert "separate path" in capsys.readouterr().err
     assert first.read_text() == second.read_text() == "previous results"
+
+
+@pytest.mark.parametrize("normal", [True, False])
+@pytest.mark.parametrize("alias", ["direct", "symlink", "hardlink"])
+def test_archive_protects_relative_input_after_chdir(tmp_path, monkeypatch, normal, alias):
+    from varcode import GermlineContext, VariantCollection, load_vcf
+
+    source = tmp_path / "input.vcf"
+    source.write_text(
+        "##fileformat=VCFv4.3\n"
+        "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tNORMAL\n"
+        "7\t117531101\tx\tT\tC\t.\tPASS\t.\tGT\t0/0\n")
+    original = source.read_bytes()
+    monkeypatch.chdir(tmp_path)
+    if normal:
+        baseline = GermlineContext.from_germline_vcf(source.name, genome=81)
+        assert len(baseline) == 0
+        variants = VariantCollection([])
+    else:
+        baseline = None
+        variants = load_vcf(source.name, genome=81)
+    work = tmp_path / "work"
+    work.mkdir()
+    monkeypatch.chdir(work)
+    destination = work / "archive.json"
+    if alias == "direct":
+        destination = source
+    elif alias == "symlink":
+        destination.symlink_to(source)
+    else:
+        destination.hardlink_to(source)
+    with pytest.raises(ValueError, match="separate path"):
+        annotate_variants(variants, germline=baseline, output_effects_json=destination)
+    assert source.read_bytes() == original

@@ -14,7 +14,7 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any, Self
 
 from serializable import Serializable
 
@@ -106,6 +106,7 @@ class Variant(Serializable):
             normalize_contig_names=True,
             convert_ucsc_contig_names=None,
             *,
+            source_variants=(),
             original_reference_name=None,
             original_genome_was_ucsc=None,
             original_genome=None,
@@ -165,6 +166,8 @@ class Variant(Serializable):
             set when ``genome`` names such a file. No effect under other
             builds, whose chrM is the rCRS.
 
+        source_variants : tuple of Variant, optional
+            Original records from a representation change, such as left alignment.
         original_reference_name, original_genome_was_ucsc, original_genome : optional
             Saved input provenance when reconstructing a pinned genome. These
             labels do not resolve another annotation or convert coordinates.
@@ -184,7 +187,7 @@ class Variant(Serializable):
         # Empty tuple for variants loaded directly from a VCF/MAF.
         # Not part of hash/equality — identity is still
         # (contig, start, ref, alt, reference_name).
-        self.source_variants: tuple = ()
+        self.source_variants: tuple = tuple(source_variants)
 
         # store the options which affect how properties of this variant
         # may be changed/transformed
@@ -340,7 +343,7 @@ class Variant(Serializable):
         We want the original values (un-normalized) field values while
         serializing since normalization will happen in __init__.
         """
-        state = dict(
+        state: dict[str, Any] = dict(
             contig=self.original_contig,
             start=self.original_start,
             ref=self.original_ref,
@@ -354,6 +357,8 @@ class Variant(Serializable):
             convert_ucsc_contig_names=self.convert_ucsc_contig_names)
         if self.chrm_is_rcrs:
             state["chrm_is_rcrs"] = True
+        if self.source_variants:
+            state["source_variants"] = self.source_variants
         return state
 
     @property
@@ -856,24 +861,21 @@ class Variant(Serializable):
         return convert_ucsc_contig_name(
             contig, getattr(self.genome, "assembly", self.reference_name))
 
-    def clone_without_ucsc_data(self):
-        """
-        Clone this variant but discarding the original format of its genome
-        and contig: useful if we want to mix hg19 and GRCh37 variants.
+    def clone_without_ucsc_data(self) -> Self:
+        """Rebuild this record with its normalized contig and assembly labels.
 
         Returns
         -------
-        Variant
+        Variant or StructuralVariant
+            The same type, allele and source records. Original VCF alleles,
+            including bracket notation on breakends, keep their spelling.
         """
-        return Variant(
-            contig=self.contig,
-            start=self.original_start,
-            ref=self.original_ref,
-            alt=self.original_alt,
-            genome=self.genome,
-            allow_extended_nucleotides=self.allow_extended_nucleotides,
-            normalize_contig_names=self.normalize_contig_names,
-            convert_ucsc_contig_names=False)
+        state = self.to_dict()
+        state.update(contig=self.contig, original_reference_name=self.reference_name,
+                     original_genome_was_ucsc=False, original_genome=None,
+                     convert_ucsc_contig_names=False)
+        return type(self)(**state)
+
 
 def variant_ascending_position_sort_key(variant):
     """

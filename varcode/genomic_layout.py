@@ -816,7 +816,8 @@ def _merge_consistent_component(component, by_pos, span_start, span_end):
     from .variant import Variant
 
     if isinstance(exemplar, Variant):
-        combined = Variant(
+        return Variant(
+            source_variants=tuple(component),
             contig=exemplar.contig,
             start=span_start,
             ref=merged_ref,
@@ -828,8 +829,6 @@ def _merge_consistent_component(component, by_pos, span_start, span_end):
             normalize_contig_names=False,
             chrm_is_rcrs=any(getattr(v, "chrm_is_rcrs", False) for v in component),
         )
-        combined.source_variants = tuple(component)
-        return combined
     from types import SimpleNamespace
 
     return SimpleNamespace(

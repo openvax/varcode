@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import logging
 import os
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pandas
@@ -243,6 +244,8 @@ def load_maf(
         Limit to number of rows loaded
     """
     path = os.fspath(path)
+    if "://" not in path:
+        path = str(Path(path).absolute())
     if optional_cols is None:
         optional_cols = ()
     maf_df = load_maf_dataframe(

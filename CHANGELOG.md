@@ -1,5 +1,13 @@
 # Change Log
 
+## v15.18.0
+
+- Keep local input paths stable across working directory changes so annotation archives cannot overwrite a loaded VCF or MAF (#968).
+- Validate sample names, FORMAT fields and genotype indices against the source VCF. Matched-normal loading checks sample identity even in empty windows and detects conflicting carrier counts before filtering (#971–974).
+- Use the same DNA identity for finding and removing germline matches. Compare typed breakend pairs independently of caller IDs and recognize direct paired deletions across representations (#969, #970).
+- Preserve structural alleles, mate information and each row's genotype when removing UCSC labels (#975).
+- Retain original records through left alignment and JSON. Export normalized biallelic indels with reference padding through `vcf_alleles` and `variants_to_vcf`, rejecting unavailable anchors before writing (#976, #977).
+
 ## v15.17.0
 
 - Match precise breakend junctions in either traversal direction, including inserted DNA and matched-normal lookup. Compare shifted placements explicitly with `compare_junction_sequences` (#964).

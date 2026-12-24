@@ -201,6 +201,7 @@ if _TYPE_CHECKING:
         SpanningDeletionRecord as SpanningDeletionRecord,
         VariantCollection as VariantCollection,
     )
+    from .vcf_output import variants_to_vcf as variants_to_vcf, vcf_alleles as vcf_alleles
     from .vcf import (
         load_vcf as load_vcf,
     )
@@ -326,6 +327,8 @@ _PUBLIC_MODULES = {
     "load_maf": ".maf",
     "load_maf_dataframe": ".maf",
     "load_vcf": ".vcf",
+    "vcf_alleles": ".vcf_output",
+    "variants_to_vcf": ".vcf_output",
     "DiscoveredORF": ".orf_discovery",
     "ORFDiscovery": ".orf_discovery",
     "ORFDiscoveryAssessment": ".orf_discovery",

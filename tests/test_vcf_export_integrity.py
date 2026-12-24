@@ -1,4 +1,4 @@
-"""Generated regression data for #502; no source files or reference downloads."""
+"""VCF output integrity for caller records and normalized alleles."""
 
 from io import StringIO
 import os
@@ -6,10 +6,11 @@ from pathlib import Path
 import subprocess
 import sys
 
+import pysam
 import pytest
 
-from varcode import Variant, load_vcf
-from varcode.vcf_output import variants_to_vcf
+from varcode import Genome, Variant, VariantCollection, load_vcf, variants_to_vcf, vcf_alleles
+from varcode.transforms import left_align_indels
 from varcode.vcf_parsing import VCFHeader
 
 
@@ -171,8 +172,6 @@ def test_likelihoods_must_agree_with_allele_count_and_ploidy():
 @pytest.mark.parametrize("alts", ["C", "G,C"])
 @pytest.mark.parametrize("second_gt", ["0/1", "1/1"])
 def test_vcf_export_preserves_repeated_source_rows(tmp_path, alts, second_gt):
-    from varcode import VariantCollection
-
     path = tmp_path / "repeat.vcf"
     path.write_text(
         '##fileformat=VCFv4.3\n'
@@ -205,3 +204,70 @@ def test_escaped_header_descriptions_cannot_change_declared_types():
         for field in (h.info_fields["X"], h.format_fields["DP"]):
             assert field.type == "Integer"
             assert field.description == r'From "source", Type=String, path C:\data'
+
+
+@pytest.mark.parametrize("start,ref,alt,expected", [
+    (2, "A", "", (1, "CA", "C")),
+    (1, "", "A", (1, "C", "CA")),
+    (1, "C", "", (1, "CA", "A")),
+])
+def test_unpadded_indels_have_a_reference_anchor(tmp_path, start, ref, alt, expected):
+    genome = Genome(81, fasta={"1": "CAAAAAG"}, verify=False)
+    variant = Variant("1", start, ref, alt, genome)
+    assert vcf_alleles(variant) == expected
+    path = tmp_path / "padded.vcf"
+    path.write_text(_export([variant], {variant: {}}))
+    with pysam.VariantFile(str(path)) as records:
+        row, = records
+        assert (row.pos, row.ref, row.alts[0]) == expected
+
+
+@pytest.mark.parametrize("ref,alt", [("", ""), ("", "A"), ("A", "")])
+def test_missing_allele_or_ambiguous_anchor_fails_before_writing(ref, alt):
+    genome = Genome(81, fasta={"1": "NN"}, verify=False)
+    bad = Variant("1", 2, ref, alt, genome)
+    good = Variant("1", 1, "C", "T", genome)
+    out = StringIO()
+    with pytest.raises(ValueError, match="empty|padding"):
+        variants_to_vcf([good, bad], {good: {}, bad: {}}, out)
+    assert out.getvalue() == ""
+
+
+@pytest.mark.parametrize("ref,alt", [("TT", "T"), ("T", "TT")])
+def test_aligned_cftr_call_retains_row_and_exports_new_placement(tmp_path, ref, alt):
+    path = tmp_path / "cftr.vcf"
+    end = 117559600 + len(ref) - 1
+    path.write_text(
+        "##fileformat=VCFv4.2\n"
+        '##INFO=<ID=END,Number=1,Type=Integer,Description="End position">\n'
+        "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tNORMAL\n"
+        f"7\t117559600\trsAudit\t{ref}\t{alt}\t.\tPASS\tEND={end}\tGT\t0/1\n")
+    calls = load_vcf(path, genome=81)
+    restored = VariantCollection.from_json(left_align_indels(calls).to_json())
+    aligned, = restored
+    original, = aligned.source_variants
+    assert original == calls[0]
+    assert (original.original_start, original.original_ref, original.original_alt) == (117559600, ref, alt)
+    text = _export(restored, restored.metadata)
+    fields = text.splitlines()[-1].split("\t")
+    assert fields[1:3] == ["117559599", "rsAudit"]
+    assert fields[3:5] == ["G" + ref[1:], "G" + alt[1:]]
+    assert set(fields[7].split(";")) == {f"END={end - 1}", f"original_start={calls[0].start}"}
+    assert fields[8:] == ["GT", "0/1"]
+    assert restored.metadata[aligned]["info"]["END"] == end
+    reloaded = _reload(tmp_path, text)
+    assert reloaded[0] == aligned
+    assert reloaded.genotype(reloaded[0], "NORMAL").alleles == (0, 1)
+
+
+def test_shifted_multiallelic_record_requires_joint_alt_remapping(tmp_path):
+    path = tmp_path / "multi.vcf"
+    path.write_text(
+        "##fileformat=VCFv4.2\n"
+        "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tNORMAL\n"
+        "7\t117559600\t.\tTT\tT,TC\t.\tPASS\t.\tGT\t1/2\n")
+    aligned = left_align_indels(load_vcf(path, genome=81))
+    out = StringIO()
+    with pytest.raises(ValueError, match="incomplete source ALT list"):
+        variants_to_vcf(aligned, aligned.metadata, out)
+    assert out.getvalue() == ""

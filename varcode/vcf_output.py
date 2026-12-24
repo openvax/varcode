@@ -5,14 +5,23 @@
 
 """VCF export with explicit sample, field and source-allele ordering."""
 
+from __future__ import annotations
+
 from collections import defaultdict
+from collections.abc import Iterable, Mapping
+from typing import TYPE_CHECKING, Any, TextIO
 from numbers import Integral, Real
 from math import comb
 import sys
 
 from .contigs import RCRS_LENGTH
+from .genome_sequence import reference_base
 from .genotype import parse_gt_string
-from .vcf_parsing import FieldDef, RESERVED_FORMAT, RESERVED_INFO
+from .vcf_parsing import FieldDef, RESERVED_FORMAT, RESERVED_INFO, VCFHeader
+
+
+if TYPE_CHECKING:
+    from .variant import Variant
 
 
 _FORMAT_NUMBERS = {
@@ -66,6 +75,45 @@ def _field_def(name, values, kind):
     return FieldDef(name, number, field_type, "Exported by Varcode; inferred from metadata")
 
 
+def vcf_alleles(variant: Variant) -> tuple[int, str, str]:
+    """Encode one allele at its current placement with VCF padding.
+
+    Parameters
+    ----------
+    variant : Variant
+        One record. An already padded REF and ALT keep their input spelling.
+
+    Returns
+    -------
+    tuple of int, str, str
+        One-based POS, REF and ALT. An insertion uses its preceding base.
+        A deletion uses the preceding base unless it starts at position one,
+        where the following base provides the anchor (VCF 4.5 section 1.6.1).
+
+    Raises
+    ------
+    ValueError
+        There is no allele or no unambiguous reference base for padding.
+    """
+    pos, ref, alt = variant.original_start, variant.original_ref, variant.original_alt
+    if ref and alt:
+        return pos, ref, alt
+    if not ref and not alt:
+        raise ValueError("Cannot write empty REF and ALT to VCF")
+    right_pad = bool(ref) and pos == 1
+    anchor = pos
+    if ref:
+        anchor = pos + len(ref) if right_pad else pos - 1
+    if anchor < 1:
+        raise ValueError("VCF indel needs a positive anchor position")
+    base = reference_base(variant.genome, variant.contig, anchor).upper()
+    if base not in {"A", "C", "G", "T"}:
+        raise ValueError(f"Missing or ambiguous VCF padding base at {variant.contig}:{anchor}")
+    if right_pad:
+        return pos, ref + base, base
+    return anchor, base + ref, base + alt
+
+
 def _records(variants, metadata):
     """Restore complete source ALT lists without merging unrelated record IDs."""
     groups = defaultdict(list)
@@ -80,13 +128,20 @@ def _records(variants, metadata):
     records = []
     for key, entries in groups.items():
         first, meta = entries[0]
+        pos, ref, alt = vcf_alleles(first)
+        needs_padding = not first.original_ref or not first.original_alt
         source_alts = tuple(meta.get("vcf_alt_alleles") or ())
         if source_alts:
             indexes = set()
             for variant, item in entries:
                 index = item.get("alt_allele_index")
+                # Validate the caller's ALT against the input record, then
+                # write the current allele at its new placement.
+                original = variant
+                if needs_padding and len(variant.source_variants) == 1:
+                    original = variant.source_variants[0]
                 if (not isinstance(index, int) or not 0 <= index < len(source_alts)
-                        or source_alts[index] != variant.original_alt):
+                        or source_alts[index] != original.original_alt):
                     raise ValueError("VCF ALT provenance is inconsistent at %s" % (key,))
                 indexes.add(index)
                 for field in ("id", "qual", "filter", "info", "sample_info"):
@@ -96,23 +151,26 @@ def _records(variants, metadata):
                 raise ValueError(
                     "Cannot export an incomplete source ALT list at %s; "
                     "retain all alleles or explicitly remap GT and allele-indexed fields" % (key,))
-            alts = source_alts
+            if needs_padding and len(source_alts) > 1:
+                raise ValueError("Cannot independently pad a multiallelic VCF record")
+            alts = (alt,) if needs_padding else source_alts
         else:
             # Old/manually constructed biallelic records remain supported.
             # An index alone cannot prove that the other source ALTs were
             # retained, even if GT only happens to refer to ALT 1.
             if "alt_allele_index" in meta:
                 raise ValueError("Missing source ALT list; reload the VCF before exporting indexed alleles")
-            alts = (first.original_alt,)
+            alts = (alt,)
         for sample, fields in (meta.get("sample_info") or {}).items():
             gt = fields.get("GT")
             ploidy = None
             if gt is not None:
-                alleles, _ = parse_gt_string(gt)
+                try:
+                    alleles, _ = parse_gt_string(gt, n_alts=len(alts))
+                except ValueError as exc:
+                    raise ValueError(f"Sample {sample} FORMAT/GT: {exc}") from exc
                 if any(a is not None for a in alleles):
                     ploidy = len(alleles)
-                if any(a is not None and (a < 0 or a > len(alts)) for a in alleles):
-                    raise ValueError("GT for sample %s refers to an unavailable ALT allele" % sample)
             for field in ("AD", "ADF", "ADR", "AF"):
                 value = fields.get(field)
                 if value is not None and value != ".":
@@ -127,12 +185,18 @@ def _records(variants, metadata):
                         n = len(value) if isinstance(value, (tuple, list)) else 1
                         if n != comb(len(alts) + ploidy, ploidy):
                             raise ValueError("%s for sample %s does not match ALT/ploidy" % (field, sample))
-        records.append((first, alts, meta))
-    return sorted(records, key=lambda row: (
-        str(row[0].original_contig), int(row[0].original_start), row[0].original_ref, row[1]))
+        if needs_padding and "END" in (meta.get("info") or {}):
+            meta = dict(meta, info=dict(meta["info"], END=pos + len(ref) - 1))
+        records.append(((str(first.original_contig), pos, ref, alts), meta))
+    return sorted(records, key=lambda row: row[0])
 
 
-def variants_to_vcf(variants, variant_to_metadata, out=None, header=None):
+def variants_to_vcf(
+        variants: Iterable[Variant],
+        variant_to_metadata: Mapping[Variant, dict[str, Any]],
+        out: TextIO | None = None,
+        header: VCFHeader | None = None,
+) -> None:
     """Write small variants with stable sample identities and FORMAT fields.
 
     Parameters
@@ -153,18 +217,29 @@ def variants_to_vcf(variants, variant_to_metadata, out=None, header=None):
         archive of the source VCF. A chrM that a variant declares to be the rCRS
         (``chrm_is_rcrs``) is declared at the rCRS length, so ``load_vcf``
         reads it back as MT.
+
+    Returns
+    -------
+    None
+        Writes a header even for an empty iterable.
+
+    Raises
+    ------
+    ValueError
+        Inconsistent genotypes, incomplete ALT groups or unavailable
+        padding for an unanchored indel. Nothing is written on validation failure.
     """
     variants = list(variants)
     records = _records(variants, variant_to_metadata)
     references = {v.original_reference_name for v in variants}
     if len(references) > 1:
         raise ValueError("Cannot create VCF for variants with multiple reference genomes: %s" % references)
-    samples = sorted({sample for _, _, meta in records
+    samples = sorted({sample for _, meta in records
                       for sample in (meta.get("sample_info") or {})})
     declarations = {"INFO": {}, "FORMAT": {}}
     for kind in declarations:
         values = defaultdict(list)
-        for _, _, meta in records:
+        for _, meta in records:
             dictionaries = ([meta.get("info") or {}] if kind == "INFO"
                             else (meta.get("sample_info") or {}).values())
             for fields in dictionaries:
@@ -190,7 +265,7 @@ def variants_to_vcf(variants, variant_to_metadata, out=None, header=None):
     if samples:
         columns += ["FORMAT"] + samples
     lines.append("\t".join(columns))
-    for variant, alts, meta in records:
+    for (chrom, pos, ref, alts), meta in records:
         info = []
         for key, value in sorted((meta.get("info") or {}).items()):
             if declarations["INFO"][key].type == "Flag":
@@ -198,8 +273,7 @@ def variants_to_vcf(variants, variant_to_metadata, out=None, header=None):
                     info.append(key)
             else:
                 info.append("%s=%s" % (key, _value(value)))
-        row = [str(variant.original_contig), str(variant.original_start),
-               _value(meta.get("id")), variant.original_ref, ",".join(alts),
+        row = [chrom, str(pos), _value(meta.get("id")), ref, ",".join(alts),
                _value(meta.get("qual")), _filter(meta.get("filter")), ";".join(info) or "."]
         if samples:
             sample_info = meta.get("sample_info") or {}

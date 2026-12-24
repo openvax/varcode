@@ -132,6 +132,7 @@ def left_align_indels(vc):
         distinct=vc.distinct,
         sort_key=vc.sort_key,
         sources=vc.sources,
+        declared_samples=vc.declared_samples,
         source_to_metadata_dict=out_metadata,
         spanning_deletion_records=vc.spanning_deletion_records,
     )
@@ -218,17 +219,20 @@ def _left_align_one(variant, reference_range_fn):
     new_ref = new_payload if not is_insertion else ""
     new_alt = new_payload if is_insertion else ""
     shifted = Variant(
-        contig=variant.contig,
+        contig=variant.original_contig,
         start=new_start,
         ref=new_ref,
         alt=new_alt,
         genome=variant.genome,
-        allow_extended_nucleotides=getattr(
-            variant, "allow_extended_nucleotides", False),
-        normalize_contig_names=False,
-        chrm_is_rcrs=getattr(variant, "chrm_is_rcrs", False),
+        source_variants=(variant,),
+        original_reference_name=variant.original_reference_name,
+        original_genome_was_ucsc=variant.original_genome_was_ucsc,
+        original_genome=variant.original_genome,
+        allow_extended_nucleotides=variant.allow_extended_nucleotides,
+        normalize_contig_names=variant.normalize_contig_names,
+        convert_ucsc_contig_names=variant.convert_ucsc_contig_names,
+        chrm_is_rcrs=variant.chrm_is_rcrs,
     )
-    shifted.source_variants = (variant,)
     return shifted, partial
 
 

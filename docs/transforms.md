@@ -171,6 +171,28 @@ Shifted variants carry:
   Tells downstream tools that a chromosome FASTA might have shifted
   the variant further.
 
+### Exporting shifted calls
+
+JSON preserves the original record in `source_variants`, including its
+input padding. To write the current placement of biallelic calls, use
+`vcf_alleles(variant)` for a one-based `(POS, REF, ALT)` tuple or write a
+complete VCF with the collection's metadata.
+
+```python
+from varcode import load_vcf, variants_to_vcf
+from varcode.transforms import left_align_indels
+
+calls = load_vcf("tumor.vcf", genome=g, distinct=False)
+aligned = left_align_indels(calls)
+with open("aligned.vcf", "w") as out:
+    variants_to_vcf(aligned, aligned.metadata, out)
+```
+
+Keep `distinct=False` to preserve repeated rows. If a deletion starts at
+base one, the writer pads with the following reference base. An unavailable
+or ambiguous anchor, an incomplete ALT list or a multiallelic row requiring
+independent shifts raises `ValueError` before any lines are written.
+
 ### Idempotence
 
 Running `left_align_indels` twice produces the same result on the

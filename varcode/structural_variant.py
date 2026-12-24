@@ -375,12 +375,11 @@ class StructuralVariant(Variant):
             allow_extended_nucleotides=True,
             normalize_contig_names=normalize_contig_names,
             convert_ucsc_contig_names=convert_ucsc_contig_names,
+            source_variants=source_variants,
             original_reference_name=original_reference_name,
             original_genome_was_ucsc=original_genome_was_ucsc,
             original_genome=original_genome,
             chrm_is_rcrs=chrm_is_rcrs)
-
-        self.source_variants = tuple(source_variants)
 
         # Override end position — base Variant ignores end for SNVs
         # but we need it as an explicit SV endpoint.
@@ -595,6 +594,12 @@ class StructuralVariant(Variant):
                 if locus not in loci:
                     loci.append(locus)
         return tuple(loci) or ((self.contig, self.start),)
+
+    @property
+    def is_breakend_pair(self) -> bool:
+        """Whether two original BND records support this event, including typed pairs."""
+        return len(self.source_variants) == 2 and all(
+            getattr(row, "sv_type", None) == "BND" for row in self.source_variants)
 
     @property
     def includes_mate_locus(self) -> bool:

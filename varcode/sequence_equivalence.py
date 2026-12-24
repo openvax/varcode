@@ -72,7 +72,12 @@ def edit_span(variant: Variant) -> tuple[int, int]:
         raise UnsupportedLayoutEdit(f"{kind} does not specify a single local path")
     if variant.imprecise:
         raise UnsupportedLayoutEdit(f"Imprecise {kind} breakpoint")
-    if variant.mate_contig is not None or variant.mate_start is not None:
+    if variant.is_breakend_pair:
+        # Only a direct DEL join specifies a complete local deletion.
+        junction = resolved_breakend(variant)
+        if kind != "DEL" or junction is None or junction.inserted_sequence != "":
+            raise UnsupportedLayoutEdit("Paired breakends do not specify a pure deletion")
+    elif variant.mate_contig is not None or variant.mate_start is not None or variant.mate_orientation:
         raise UnsupportedLayoutEdit("Breakend junctions require an explicit local path")
     if kind == "INS":
         from .sv_allele_parser import insertion_evidence
@@ -164,8 +169,7 @@ def local_edit(variant: Variant) -> LocalEdit | None:
             bases = None
         return LocalEdit(build, contig, left, left + len(ref), bases)
 
-    if (variant.sv_type not in ("INS", "DEL") or variant.mate_orientation is not None
-            or any(getattr(v, "sv_type", None) == "BND" for v in variant.source_variants)):
+    if variant.sv_type not in ("INS", "DEL"):
         return None
     try:
         low, high = edit_span(variant)
@@ -278,20 +282,22 @@ def as_literal_variant(variant: Variant, *, max_ref_bases: int) -> Variant | Non
             return None
     elif start < 1:
         return None
-    result = Variant(
+    return Variant(
         variant.original_contig, start, ref, edit.alt, genome=variant.genome,
+        source_variants=(variant,),
         normalize_contig_names=variant.normalize_contig_names,
         convert_ucsc_contig_names=variant.convert_ucsc_contig_names,
         original_reference_name=variant.original_reference_name,
         original_genome_was_ucsc=variant.original_genome_was_ucsc,
         original_genome=variant.original_genome, chrm_is_rcrs=variant.chrm_is_rcrs)
-    result.source_variants = (variant,)
-    return result
 
 
 def resolved_breakend(variant: StructuralVariant) -> AlleleJunction | None:
-    """Return a single precise BND in canonical traversal order, or None."""
-    if variant.sv_type != "BND" or variant.alt_assembly:
+    """Order one precise breakend junction independently of caller IDs."""
+    if variant.sv_type != "BND" and not (
+            variant.is_breakend_pair and variant.sv_type in ("DEL", "DUP", "INV")):
+        return None
+    if variant.alt_assembly or any(row.alt_assembly for row in variant.source_variants):
         return None
     joins = allele_junctions(variant)
     if len(joins) != 1:
@@ -323,8 +329,9 @@ def allele_key(variant: Variant) -> tuple[object, ...]:
         Hashable comparison key scoped to the reference and contig. A resolved
         insertion uses the preceding one-based position and inserted bases.
         A deletion uses the interval removed from that reference.
-        A fully specified BND uses both retained ends and inserted DNA,
-        independent of which end is reported first.
+        A direct paired DEL shares that key. Other fully specified breakend
+        pairs use both retained ends and oriented inserted DNA, independent
+        of which end is reported first. One INV edge remains a single edge.
         Other literal replacements retain both alleles. Unresolved structural
         calls retain their structural fields, including breakpoint uncertainty.
 
@@ -361,8 +368,11 @@ def allele_key(variant: Variant) -> tuple[object, ...]:
         if variant.sv_type == "BND":
             from .sv_allele_parser import breakend_local_allele
             alt = breakend_local_allele(alt)
-    return (*locus, variant.start, variant.end, variant.ref, alt, mate,
-            variant.structural_fields())
+    # Unresolved pairs can have identical primary rows but different
+    # remote alleles. Preserve both observations in the fallback identity.
+    key = (*locus, variant.start, variant.end, variant.ref, alt, mate,
+           variant.structural_fields())
+    return (*key, variant.source_variants) if variant.is_breakend_pair else key
 
 
 def realize_haplotype(
@@ -374,6 +384,13 @@ def realize_haplotype(
     for low, high, variant in sorted(edits, key=lambda edit: edit[0]):
         offset, ref = variant.original_start, variant.original_ref
         if isinstance(variant, StructuralVariant):
+            if variant.is_breakend_pair:
+                # The combined span may start at the opposite anchor from
+                # the record whose REF was kept. Validate the source loci.
+                for row in variant.source_variants:
+                    if row.ref != "N" and reference[row.start - start] != row.ref.upper():
+                        raise UnsupportedLayoutEdit(f"REF mismatch at {row.contig}:{row.start}")
+                ref = ""
             offset = variant.info.get("ref_start", offset)
             # N is a placeholder. Sniffles 1 DEL can supply read bases in
             # REF opposite N, while pbsv 2.0.1 supplies the deleted interval.
@@ -463,6 +480,9 @@ def compare_variant_sequences(
     start = min(min(low, v.original_start) for low, _, v in edits)
     end = max(max(high, v.info.get("ref_start", high)) if isinstance(v, StructuralVariant)
               else max(high, v.original_start + len(v.original_ref) - 1) for _, high, v in edits)
+    for _, _, v in edits:
+        if isinstance(v, StructuralVariant) and v.is_breakend_pair:
+            end = max(end, *(row.start for row in v.source_variants))
     if start < 1 or any(high < low for low, high, _ in edits):
         return SequenceComparison("unresolved", "Invalid linear reference interval")
 
@@ -506,7 +526,8 @@ def compare_junction_sequences(
     Parameters
     ----------
     left, right : StructuralVariant
-        BND records or paired BND events on the same assembly. Both retained
+        BND records or paired events (including typed DEL, DUP and INV
+        junctions) on the same assembly. Both retained
         sides and the intervening DNA must be known.
     max_shift_bp : int
         Maximum difference in one-based retained positions at each end.
@@ -541,7 +562,7 @@ def compare_junction_sequences(
         return SequenceComparison("unresolved", "Different reference assemblies")
     a, b = resolved_breakend(left), resolved_breakend(right)
     if a is None or b is None or a.inserted_sequence is None or b.inserted_sequence is None:
-        return SequenceComparison("unresolved", "Expected two fully specified BND junctions")
+        return SequenceComparison("unresolved", "Expected two fully specified breakend junctions")
 
     # Both paths start and finish on the same retained reference bases.
     # Only the short interval between placements on each arm is needed.

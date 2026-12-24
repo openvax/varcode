@@ -48,7 +48,7 @@ class Zygosity(Enum):
     MISSING = "missing"
 
 
-def parse_gt_string(gt_str):
+def parse_gt_string(gt_str, *, n_alts: int | None = None):
     """Parse a VCF ``GT`` string into ``(alleles, phased)``.
 
     Handles:
@@ -58,6 +58,9 @@ def parse_gt_string(gt_str):
     * Polyploid: ``"0/1/1"`` → alleles = (0, 1, 1)
     * Missing: ``"./."``, ``"."``, ``""``, ``None``
     * Partial missing: ``"./1"`` → alleles = (None, 1)
+
+    When supplied, n_alts counts the complete source ALT list, including
+    spanning deletion placeholders. Invalid allele indices raise ValueError.
 
     Returns a tuple ``(alleles, phased)`` where ``alleles`` is a tuple
     of ``Optional[int]`` (``None`` for missing) and ``phased`` is
@@ -75,6 +78,8 @@ def parse_gt_string(gt_str):
         None if p == "." else int(p)
         for p in parts
     )
+    if n_alts is not None and any(a is not None and not 0 <= a <= n_alts for a in alleles):
+        raise ValueError(f"GT {gt_str!r} refers to an unavailable ALT allele (expected 0..{n_alts})")
     return alleles, phased
 
 

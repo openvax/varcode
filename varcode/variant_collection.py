@@ -37,7 +37,7 @@ from .csv_helpers import (
     warn_on_version_drift,
     write_csv_with_metadata,
 )
-from .errors import InvalidContigError, SampleNotFoundError
+from .errors import GenotypeConflictError, InvalidContigError, SampleNotFoundError
 from .reference_metadata import (
     REFERENCE_COLUMNS, reference_metadata, common_reference_metadata, csv_genomes,
 )
@@ -251,6 +251,27 @@ class RecordMetadataDict(dict):
             return self[key]
         return default
 
+    def validate_carrier_counts(self, sample: str) -> None:
+        """Reject inconsistent dosage before filtering repeated records.
+
+        Count this ALT in its own row. Depth and the order of unphased
+        copies do not determine carriage. Phase remains on individual calls.
+        """
+        for variant, records in self._by_value.items():
+            if len(records) < 2:
+                continue
+            counts = set()
+            for record in records:
+                gt = Genotype.from_sample_info(record["sample_info"][sample])
+                index = 1 + record["alt_allele_index"]
+                counts.add((gt.copies_of_alt(index), gt.ploidy, gt.alleles.count(None)))
+            if len(counts) > 1 and any(copies for copies, _, _ in counts):
+                raise GenotypeConflictError(f"Incompatible repeated calls for {variant} in {sample}")
+
+    def record_items(self) -> Iterable[tuple[Any, dict[str, Any]]]:
+        """Yield each original instance and its fields, including equal alleles."""
+        return self._by_id.values()
+
     def all_metadata(self) -> list[dict[str, Any]]:
         return [meta for _, meta in self._by_id.values()]
 
@@ -277,7 +298,9 @@ class VariantCollection(Collection[Variant]):
             sort_key=variant_ascending_position_sort_key,
             sources=None,
             source_to_metadata_dict=None,
-            spanning_deletion_records: Sequence[SpanningDeletionRecord] = ()):
+            spanning_deletion_records: Sequence[SpanningDeletionRecord] = (),
+            *,
+            declared_samples: Sequence[str] = ()):
         """
         Construct a VariantCollection from a list of Variant records.
 
@@ -299,6 +322,9 @@ class VariantCollection(Collection[Variant]):
             Dictionary mapping each source name (e.g. VCF path) to a dictionary
             from variants to their metadata dictionaries.
 
+        declared_samples : sequence of str, optional
+            Sample columns in the input headers, including for empty windows.
+
         spanning_deletion_records : sequence of SpanningDeletionRecord, optional
             Optional provenance records for VCF ``*`` spanning-deletion
             placeholders observed during loading. These are never treated as
@@ -315,6 +341,7 @@ class VariantCollection(Collection[Variant]):
                 if isinstance(m, list) else m
                 for source, m in source_to_metadata_dict.items()
             }
+        self.declared_samples = tuple(declared_samples)
         self.source_to_metadata_dict = source_to_metadata_dict
         self.spanning_deletion_records: tuple[SpanningDeletionRecord, ...] = tuple(
             spanning_deletion_records or ())
@@ -365,6 +392,8 @@ class VariantCollection(Collection[Variant]):
             sort_key=self.sort_key,
             sources=self.sources,
             source_to_metadata_dict=metadata)
+        if self.declared_samples:
+            result["declared_samples"] = self.declared_samples
         if self.spanning_deletion_records:
             result["spanning_deletion_records"] = self.spanning_deletion_records
         return result
@@ -385,6 +414,7 @@ class VariantCollection(Collection[Variant]):
             sort_key=self.sort_key,
             sources=self.sources,
             source_to_metadata_dict=self.source_to_metadata_dict,
+            declared_samples=self.declared_samples,
             spanning_deletion_records=self.spanning_deletion_records)
 
     def liftover(self, target_genome: Genome, *, chain: ChainFile | None = None) -> LiftoverBatch:
@@ -773,6 +803,7 @@ class VariantCollection(Collection[Variant]):
             isinstance(other, VariantCollection) and
             self == other and
             self.sources == other.sources and
+            self.samples == other.samples and
             self.source_to_metadata_dict == other.source_to_metadata_dict and
             self.spanning_deletion_records == other.spanning_deletion_records and
             all(getattr(x, "info", None) == getattr(y, "info", None)
@@ -795,12 +826,12 @@ class VariantCollection(Collection[Variant]):
                 if isinstance(variant_to_metadata_dict, RecordMetadataDict):
                     existing = combined_dictionary.get(source_name)
                     if isinstance(existing, RecordMetadataDict):
-                        for variant, meta in variant_to_metadata_dict._by_id.values():
+                        for variant, meta in variant_to_metadata_dict.record_items():
                             existing.add_record(variant, dict(meta))
                     else:
                         records = [
                             (variant, dict(meta))
-                            for variant, meta in variant_to_metadata_dict._by_id.values()
+                            for variant, meta in variant_to_metadata_dict.record_items()
                         ]
                         if existing:
                             for variant, meta in existing.items():
@@ -842,6 +873,8 @@ class VariantCollection(Collection[Variant]):
         kwargs["source_to_metadata_dict"] = cls._merge_metadata_dictionaries(
             [vc.source_to_metadata_dict for vc in variant_collections])
         kwargs["sources"] = set.union(*([vc.sources for vc in variant_collections]))
+        kwargs.setdefault("declared_samples", sorted({
+            sample for vc in variant_collections for sample in vc.declared_samples}))
         if "spanning_deletion_records" not in kwargs:
             kwargs["spanning_deletion_records"] = _combine_spanning_deletion_records(
                 combine_fn, variant_collections)
@@ -917,13 +950,18 @@ class VariantCollection(Collection[Variant]):
                 UserWarning, stacklevel=stacklevel)
         return missing
 
-    def excluding_records(self, variants: Iterable[Variant]) -> Self:
+    def excluding_records(
+            self, variants: Iterable[Variant], *,
+            key: Callable[[Variant], object] | None = None) -> Self:
         """Remove alleles and their genotype records from every source.
 
         Parameters
         ----------
         variants : iterable of Variant
             Alleles to remove, including all duplicate occurrences.
+        key : callable, optional
+            Compare records by this key. Defaults to record equality.
+            Use allele_key for DNA identity across record formats.
 
         Returns
         -------
@@ -931,13 +969,18 @@ class VariantCollection(Collection[Variant]):
             Subset with the original ALT indices and sample metadata for
             retained alleles. Genotype queries for removed alleles return None.
         """
-        excluded = set(variants)
-        kept = self.filter(lambda v: v not in excluded)
+        identity = key if key is not None else lambda v: v
+        excluded = {identity(v) for v in variants}
+
+        def retain(v):
+            return identity(v) not in excluded
+
+        kept = self.filter(retain)
         kept.source_to_metadata_dict = {
             path: RecordMetadataDict([
-                (v, meta) for v, meta in records._by_id.values() if v not in excluded
+                (v, meta) for v, meta in records.record_items() if retain(v)
             ]) if isinstance(records, RecordMetadataDict) else {
-                v: meta for v, meta in records.items() if v not in excluded
+                v: meta for v, meta in records.items() if retain(v)
             }
             for path, records in self.source_to_metadata_dict.items()
         }
@@ -1268,10 +1311,8 @@ class VariantCollection(Collection[Variant]):
 
     @property
     def samples(self) -> list[str]:
-        """Sorted list of sample names present in the collection's
-        ``sample_info`` metadata (empty if no VCFs with sample columns
-        were loaded)."""
-        sample_set = set()
+        """Sorted sample names from VCF headers and per-record metadata."""
+        sample_set = set(self.declared_samples)
         for variant_map in self.source_to_metadata_dict.values():
             metas = (
                 variant_map.all_metadata()
@@ -1398,5 +1439,19 @@ class VariantCollection(Collection[Variant]):
             New collection whose variants drop UCSC-specific origin tracking
             while preserving normalized Ensembl coordinates and alleles.
         """
-        variants = [v.clone_without_ucsc_data() for v in self]
-        return self.clone_with_new_elements(variants)
+        clones = [v.clone_without_ucsc_data() for v in self]
+        # Bind rows before construction sorts the clones. Equal alleles
+        # can have different sample calls when distinct=False.
+        positions = {id(v): i for i, v in enumerate(self)}
+        metadata = {
+            path: records.indexed_records(positions)
+            if isinstance(records, RecordMetadataDict) else {
+                clones[positions[id(v)]] if id(v) in positions else v: fields
+                for v, fields in records.items()
+            }
+            for path, records in self.source_to_metadata_dict.items()
+        }
+        return type(self)(
+            clones, distinct=self.distinct, sort_key=self.sort_key, sources=self.sources,
+            source_to_metadata_dict=metadata, declared_samples=self.declared_samples,
+            spanning_deletion_records=self.spanning_deletion_records)

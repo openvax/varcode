@@ -35,6 +35,7 @@ from collections import OrderedDict
 from dataclasses import dataclass, field
 from typing import Iterable, Optional, Union
 
+from .genotype import parse_gt_string
 from .contigs import annotation_contig_name
 
 
@@ -264,7 +265,10 @@ class VCFHeader:
     @classmethod
     def from_path(cls, path: str) -> "VCFHeader":
         with open_vcf_text(path) as fh:
-            return cls.from_lines(_iter_header_lines(fh))
+            try:
+                return cls.from_lines(_iter_header_lines(fh))
+            except ValueError as exc:
+                raise ValueError(f"{path}: {exc}") from exc
 
     def get_metadata(self, key: str, default: Optional[str] = None) -> Optional[str]:
         """Return a metadata value as a string, unwrapping single-element lists.
@@ -342,7 +346,11 @@ class VCFHeader:
             if line.startswith("#"):
                 # #CHROM column-header row; tab-split and grab samples.
                 fields = line[1:].split("\t")
-                h.samples = fields[9:] if len(fields) > 9 else []
+                h.samples = fields[9:]
+                if len(h.samples) != len(set(h.samples)):
+                    raise ValueError(f"Duplicate VCF sample names: {h.samples}")
+                if "" in h.samples:
+                    raise ValueError("Empty VCF sample name")
                 break
         return h
 
@@ -422,6 +430,8 @@ class VCFHeader:
                     len(sample_strings), len(self.samples)))
 
         fields = format_string.split(":")
+        if len(fields) != len(set(fields)):
+            raise ValueError(f"Duplicate FORMAT keys in {format_string!r}")
         # Resolve each field's (type, num) from header → reserved → String/None.
         field_specs = []
         for f in fields:
@@ -436,10 +446,18 @@ class VCFHeader:
         result: "OrderedDict[str, OrderedDict[str, object]]" = OrderedDict()
         for sample_name, sample_str in zip(self.samples, sample_strings):
             cells = sample_str.split(":")
+            if len(cells) > len(fields):
+                raise ValueError(
+                    f"Sample {sample_name} has {len(cells)} values for {len(fields)} FORMAT keys")
             row: "OrderedDict[str, object]" = OrderedDict()
             for i, (fname, ftype, fnum) in enumerate(field_specs):
                 cell = cells[i] if i < len(cells) else None
                 if fname == "GT":
+                    if n_alts is not None:
+                        try:
+                            parse_gt_string(cell, n_alts=n_alts)
+                        except ValueError as exc:
+                            raise ValueError(f"Sample {sample_name} FORMAT/GT: {exc}") from exc
                     row[fname] = cell
                     continue
                 if fname == "FT":
