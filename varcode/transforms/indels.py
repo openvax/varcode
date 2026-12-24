@@ -132,6 +132,7 @@ def left_align_indels(vc):
         distinct=vc.distinct,
         sort_key=vc.sort_key,
         sources=vc.sources,
+        declared_samples=vc.declared_samples,
         source_to_metadata_dict=out_metadata,
         spanning_deletion_records=vc.spanning_deletion_records,
     )

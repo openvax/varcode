@@ -556,6 +556,7 @@ def _emit_combined_collection(
     return VariantCollection(
         variants=out_variants,
         sources=vc.sources,
+        declared_samples=vc.declared_samples,
         source_to_metadata_dict=out_metadata,
         spanning_deletion_records=vc.spanning_deletion_records,
     )

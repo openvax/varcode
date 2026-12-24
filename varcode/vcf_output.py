@@ -108,11 +108,12 @@ def _records(variants, metadata):
             gt = fields.get("GT")
             ploidy = None
             if gt is not None:
-                alleles, _ = parse_gt_string(gt)
+                try:
+                    alleles, _ = parse_gt_string(gt, n_alts=len(alts))
+                except ValueError as exc:
+                    raise ValueError(f"Sample {sample} FORMAT/GT: {exc}") from exc
                 if any(a is not None for a in alleles):
                     ploidy = len(alleles)
-                if any(a is not None and (a < 0 or a > len(alts)) for a in alleles):
-                    raise ValueError("GT for sample %s refers to an unavailable ALT allele" % sample)
             for field in ("AD", "ADF", "ADR", "AF"):
                 value = fields.get(field)
                 if value is not None and value != ".":

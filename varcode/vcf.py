@@ -535,6 +535,7 @@ def load_vcf(
         variant_kwargs['chrm_is_rcrs'] = True
 
     variant_collection_kwargs = {
+        'declared_samples': samples or (),
         'sort_key': sort_key,
         'distinct': distinct
     }
