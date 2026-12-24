@@ -407,6 +407,12 @@ See [comparing haplotypes](structural_variants.md#compare-the-dna) for examples.
 
 ::: varcode.load_maf_dataframe
 
+## Writing VCF
+
+::: varcode.vcf_alleles
+
+::: varcode.variants_to_vcf
+
 ## Exceptions
 
 ::: varcode.InvalidContigError
