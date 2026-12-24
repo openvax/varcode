@@ -13,6 +13,7 @@
 """VCF file and URL loader returning `VariantCollection`."""
 
 import os
+from pathlib import Path
 from operator import index
 import tempfile
 import urllib.parse
@@ -500,6 +501,9 @@ def load_vcf(
     # Loading a local file: normalize away any file:// scheme first.
     if parsed_path.scheme and parsed_path.scheme.lower() == "file":
         path = parsed_path.path
+    # Source IDs must still locate the input when a later export runs
+    # from another directory. Keep the original symlink spelling.
+    path = str(Path(path).absolute())
     header = VCFHeader.from_path(path)
     genome, convert_ucsc_contig_names, chrm_is_rcrs = _resolve_vcf_genome_and_header(
         path, header, genome, reference_vcf_key, convert_ucsc_contig_names, genome_fasta)

@@ -1,5 +1,9 @@
 # Change Log
 
+## v15.18.0
+
+- Keep local input paths stable across working directory changes so annotation archives cannot overwrite a loaded VCF or MAF (#968).
+
 ## v15.17.0
 
 - Match precise breakend junctions in either traversal direction, including inserted DNA and matched-normal lookup. Compare shifted placements explicitly with `compare_junction_sequences` (#964).
