@@ -153,6 +153,8 @@ offline provenance, alternatives and reference composition.
 <a id="varcode.effect_priority"></a>
 ::: varcode.effects.effect_priority
 
+::: varcode.protein_change_priority
+
 ::: varcode.classification_priority
 
 ::: varcode.effects.top_priority_effect
@@ -180,3 +182,37 @@ graphs) without importing arbitrary classes or functions from input files.
 ::: varcode.effect_collection_from_json
 
 ::: varcode.effects.effect_collection_from_serializable_repr
+
+Use `effects.top_priority_effect(policy="protein")` to prefer established protein
+changes. The same keyword works for each grouping method. All retained outcomes
+changing protein outrank a mixture, followed by unresolved, unchanged and failed
+calls. Partial products use their reported three-state change flag. Speculative
+splice predictions alone cannot upgrade a call. The default `canonical` order
+breaks ties, including custom `priority_class` values. Neither policy assigns
+probabilities or weights read support. Selection returns the original prediction
+with its alternatives.
+
+## Shared DNA annotation
+
+::: varcode.annotate_variants
+
+::: varcode.DNAAnnotation
+
+::: varcode.cli.add_annotation_args
+
+::: varcode.cli.annotation_kwargs_from_args
+
+## External interpretations
+
+::: varcode.import_vep_json
+
+Pass one line of [Ensembl VEP JSON](https://www.ensembl.org/info/docs/tools/vep/vep_formats.html#json)
+and the producer's Ensembl cache release. Use unversioned transcript IDs,
+forward genomic alleles, the exact reference contig name and one-based
+closed coordinates. The importer checks all transcript rows, including
+reported codons and amino acids. It rejects indels, intronic rows and
+records without assembly, gene or spliced coordinates. Other feature types
+remain in the original JSON only. Read `effect.candidates[0].evidence` for
+the native consequence fields, source line and row index. Compare separately
+to `variant.effects()`. Use `EffectCollection.from_json(imported.to_json())`
+to retain producer order and duplicate interpretations.

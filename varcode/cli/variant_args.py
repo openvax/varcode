@@ -132,6 +132,11 @@ def add_variant_args(arg_parser, *, include_germline=False):
         help="Genomic variants in VCF format, including SVs (repeatable)")
 
     variant_arg_group.add_argument(
+        "--interval-list", metavar="PATH", help="Picard capture targets with a SAM sequence dictionary")
+    variant_arg_group.add_argument(
+        "--interval-mode", choices=("overlap", "contained"),
+        help="Require any (default) or all affected bases, insertion flanks or breakend anchors")
+    variant_arg_group.add_argument(
         "--include-filtered", action="store_true", default=not DEFAULT_ONLY_PASSING,
         help="Include VCF records with FILTER values other than PASS or '.'")
     variant_arg_group.add_argument(
@@ -377,6 +382,11 @@ def variant_collection_from_args(args, required=True):
 
     # pylint: disable=no-value-for-parameter
     combined = VariantCollection.union(*variant_collections)
+    mode = getattr(args, "interval_mode", None)
+    if getattr(args, "interval_list", None):
+        combined = combined.filter_by_interval_list(args.interval_list, mode=mode or "overlap")
+    elif mode:
+        raise ValueError("--interval-mode requires --interval-list")
     if getattr(args, "skip_unannotated_contigs", False):
         return combined.on_annotated_contigs()
     return combined

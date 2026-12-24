@@ -65,3 +65,12 @@ output format:
 
 If a small, public, real VEP-annotated VCF surfaces in a permissively-licensed
 corpus, this fixture should be replaced with a verbatim excerpt at that point.
+
+### VEP JSON on TP53
+
+`vep_tp53.jsonl` is a constructed [VEP JSON](https://www.ensembl.org/info/docs/tools/vep/vep_formats.html#json)
+record for GRCh38 17:7674220 C>T. Use the Ensembl 81 minus-strand transcripts
+ENST00000269305 and ENST00000504290. The affected base is 933 and 625 in
+one-based spliced coordinates, respectively. The CGG to CAG change gives
+R248Q and R116Q. The numeric SIFT field and label are test values for
+preservation only. They have no experimental or predictive significance.

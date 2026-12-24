@@ -20,13 +20,11 @@ import sys
 
 import argcomplete
 
+from .annotation_args import add_annotation_args, annotation_kwargs_from_args
 from .variant_args import (
     add_variant_args,
-    check_output_directory,
     configure_cli_logging,
     exit_on_user_error,
-    collection_raise_on_error_from_args,
-    germline_context_from_args,
     make_variants_parser,
     variant_collection_from_args,
     write_cli_dataframe,
@@ -57,12 +55,10 @@ def add_effects_args(parser):
         "--titer-download", action="store_true",
         help="Allow ORFdata to download missing pinned TITER weights. Implies --titer.",
     )
+    add_annotation_args(parser)
     parser.add_argument(
-        "--extra-orfs", action="append", metavar="EVIDENCE",
-        help="Add ORFdata consequences and predicted changes at AUG start sites. "
-             "Choose all, ribosome, ms, proteomics or immunopeptidomics. "
-             "Repeat to include ORFs with any selected evidence. Uses the ORF catalogues "
-             "installed for the genome; `orfdata setup` installs more.",
+        "--ranking-policy", choices=("canonical", "protein"), default="canonical",
+        help="Choose representatives by canonical severity or protein change with --one-per-variant.",
     )
     parser.add_argument(
         "--one-per-variant",
@@ -150,15 +146,6 @@ def main(args_list=None):
     from ..errors import ReferenceMismatchError
 
     with exit_on_user_error(arg_parser, errors=(ValueError, OSError, ImportError)):
-        if args.output_csv:
-            check_output_directory(args.output_csv)
-        if args.translation_start_sites_csv:
-            check_output_directory(args.translation_start_sites_csv)
-            destination = Path(args.translation_start_sites_csv).resolve()
-            other_files = [args.output_csv, args.genome_fasta, *args.vcf, *args.maf,
-                           *args.germline_vcf, *args.json_variants]
-            if any(destination == Path(f).resolve() for f in other_files if f):
-                raise ValueError("--translation-start-sites-csv requires a separate path from the inputs and --output-csv")
         titer_scorer = None
         if args.titer or args.titer_weights_dir is not None or args.titer_download:
             if not args.translation_start_sites_csv:
@@ -170,46 +157,23 @@ def main(args_list=None):
                 raise ValueError(f"TITER weights directory not found: {directory}")
             titer_scorer = titer_site_scorer(weights_dir=directory, download=args.titer_download)
         variants = variant_collection_from_args(args)
-        germline_context = germline_context_from_args(args, somatic_variants=variants)
-        from ..extra_orfs import prepare_extra_orfs
-        selection = args.extra_orfs
-        if selection and "all" in selection:
-            if len(selection) != 1:
-                raise ValueError("--extra-orfs all cannot be combined with evidence filters")
-            selection = "all"
-        extra_orfs = prepare_extra_orfs(selection)
-        if extra_orfs is not None:
-            for genome in {id(v.genome): v.genome for v in variants}.values():
-                extra_orfs.for_genome(genome)
+        kwargs = annotation_kwargs_from_args(args, variants)
+    from ..annotation import annotate_variants
+
     try:
-        effects_kwargs = dict(
-            raise_on_error=collection_raise_on_error_from_args(args),
-            extra_orfs=extra_orfs,
-        )
-        if germline_context is not None:
-            effects_kwargs["germline"] = germline_context
-        effects = variants.effects(**effects_kwargs)
+        with exit_on_user_error(arg_parser, errors=(OSError,)):
+            annotation = annotate_variants(variants, **kwargs)
     except ReferenceMismatchError as error:
         arg_parser.exit(1, "%s: error: %s Use --skip-errors to retain failed annotations.\n" % (
             arg_parser.prog, error))
-    # Annotation failures are diagnostics, not biological effects to rank or
-    # discard with coding filters. Keep every failed transcript visible.
-    failures = [effect for effect in effects if isinstance(effect, Failure)]
-    effects = effects.filter(lambda effect: not isinstance(effect, Failure))
-    if args.only_coding:
-        effects = effects.drop_silent_and_noncoding()
-    if args.one_per_variant:
-        variant_to_effect_dict = effects.top_priority_effect_per_variant()
-        effects = effects.clone_with_new_elements(list(variant_to_effect_dict.values()))
-
-    effects = effects.clone_with_new_elements(list(effects) + failures)
-
+    effects = annotation.select(only_coding=args.only_coding, one_per_variant=args.one_per_variant,
+                                policy=args.ranking_policy)
     if args.translation_start_sites_csv:
         with exit_on_user_error(arg_parser), open(args.translation_start_sites_csv, "w", newline="") as stream:
             write_translation_start_sites_csv(stream, effects, titer_scorer)
 
-    effects_dataframe = effects.to_dataframe(include_archive=True)
-    if args.skip_errors or failures:
+    effects_dataframe = effects.to_dataframe(include_archive=None)
+    if args.skip_errors or any(isinstance(e, Failure) for e in effects):
         effects_dataframe["annotation_error"] = [getattr(e, "error", None) for e in effects]
     if args.output_csv:
         with exit_on_user_error(arg_parser, errors=(OSError,)):

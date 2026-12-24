@@ -498,3 +498,33 @@ def check_bind_orf_reference(record: ORFRecord, transcript: Transcript) -> None:
     )
     bind_orf_reference(record, transcript, 123)  # ty: ignore[invalid-argument-type]
     bind_orf_reference(record, transcript, allow_annotation_release_mismatch="yes")  # ty: ignore[invalid-argument-type]
+
+
+def check_capture_and_ranking(calls: VariantCollection, effects: EffectCollection, path: Path) -> None:
+    from varcode import CaptureIntervals, protein_change_priority
+
+    targets = CaptureIntervals.from_interval_list(path, "GRCh38")
+    assert_type(targets.matches(calls[0]), bool)
+    assert_type(calls.filter_by_interval_list(path, mode="contained"), VariantCollection)
+    assert_type(protein_change_priority(effects[0]), int)
+    assert_type(effects.top_priority_effect(policy="protein"), MutationEffect)
+
+
+def check_dna_archive(calls: VariantCollection) -> None:
+    from varcode import DNAAnnotation, annotate_variants
+
+    result = assert_type(annotate_variants(calls), DNAAnnotation)
+    assert_type(result.select(one_per_variant=True), EffectCollection)
+    assert_type(DNAAnnotation.from_json(result.to_json()), DNAAnnotation)
+
+
+def check_external_annotation(variant: Variant, line: str) -> None:
+    from varcode import import_vep_json
+
+    assert_type(import_vep_json(variant, line, release=81), EffectCollection)
+
+
+def check_backsplice(row: str) -> None:
+    from varcode import import_circexplorer
+
+    assert_type(import_circexplorer(row, genome=81), tuple[MutantTranscript, ...])

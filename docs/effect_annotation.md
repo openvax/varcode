@@ -211,3 +211,46 @@ columns unchanged.
 - <a id="annotator-selection"></a><a id="advanced-annotators-and-implementation-limits"></a><a id="what-the-optional-implementations-change"></a><a id="reading-sequences-and-alternatives"></a><a id="current-boundaries-and-legacy-names"></a>[Annotation pipeline and compatibility](experimental_annotators.md): default results, migration, and implementation limits.
 - <a id="writing-an-annotator"></a><a id="downstream-consumers"></a>[Writing an annotator](annotator_contract.md): custom implementations and unsupported inputs.
 - [Effect types](effect_types.md) and [API reference](api.md): class definitions and parameters.
+
+## Save DNA effects before selection
+
+Use `varcode effects --vcf tumor.vcf --output-effects-json input.json --one-per-variant -o selected.csv`
+to keep every effect alongside a representative table. Add `--ranking-policy protein`
+to choose by protein change. Downstream commands can run exactly the same pass.
+
+```python
+from pathlib import Path
+from varcode import DNAAnnotation, annotate_variants
+from varcode.cli import (
+    add_annotation_args, annotation_kwargs_from_args,
+    make_variants_parser, variant_collection_from_args,
+)
+
+parser = add_annotation_args(make_variants_parser(include_germline=True))
+args = parser.parse_args(["--vcf", "tumor.vcf", "--output-effects-json", "input.json"])
+calls = variant_collection_from_args(args)
+result = annotate_variants(calls, **annotation_kwargs_from_args(args, calls))
+selected = result.select(one_per_variant=True)
+restored = DNAAnnotation.from_json(Path("input.json").read_bytes())
+```
+
+The `varcode.dna.v1` archive restores the complete effect graph, including
+candidate sets and failures, without reannotation. Ordinary transcript
+references still require the corresponding installed annotation. CSV is a
+summary and may require reannotation. Use `effects.to_dataframe(include_archive=True)`
+for per-row graphs. Presentation filters never change the complete archive.
+
+Compare calls by allele, transcript, ORF, consequence and candidate provenance.
+Compare `result.settings` before comparing results. The reference entries
+identify assembly, annotation release and local FASTA SHA256 when available.
+An in-memory reader without a path has no file digest. A missing digest alone
+cannot establish identity. Extra ORFs are disabled unless requested. With
+`--extra-orfs all` or an evidence filter, check each reference for an unavailable
+catalogue, a partial installation reported in `missing`, and excluded placements.
+An assessed catalogue may have no matches. Sample identifiers and local paths
+are part of the archive.
+
+The default failure policy retains missing contigs and raises on reference
+mismatches. `--skip-errors` retains both. Diagnostics survive coding and ranking
+filters. Use a distinct file and `stage="phase_refined"` with a phase resolver
+for a later pass. A stage label does not supply phase evidence.

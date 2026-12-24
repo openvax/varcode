@@ -497,8 +497,13 @@ class EffectCollection(Collection["MutationEffect"]):
                 lines.append("  Highest Priority Effect: %s" % best)
         return "\n".join(lines)
 
-    def top_priority_effect(self) -> MutationEffect:
+    def top_priority_effect(self, *, policy: Literal["canonical", "protein"] = "canonical") -> MutationEffect:
         """Select one effect using Varcode's severity and transcript heuristics.
+
+        Parameters
+        ----------
+        policy : {"canonical", "protein"}
+            Optionally rank by protein change before canonical tie breaking.
 
         Returns
         -------
@@ -513,40 +518,47 @@ class EffectCollection(Collection["MutationEffect"]):
             The collection is empty. This method does not synthesize an
             Intergenic effect for an empty or filtered collection.
         """
-        return top_priority_effect(self.elements)
+        return top_priority_effect(self.elements, policy=policy)
 
     def top_priority_effect_per_variant(
             self,
             *,
+            policy: Literal["canonical", "protein"] = "canonical",
             include_haplotype_members: bool = False,
     ) -> OrderedDict[Variant, MutationEffect]:
         """Highest priority effect for each unique variant.
 
         Parameters
         ----------
+        policy : {"canonical", "protein"}
+            Optionally rank by protein change before canonical tie breaking.
         include_haplotype_members : bool, default False
             Forwarded to :meth:`groupby_variant`. When ``True``, every
             constituent member in ``effect.variants`` on a joint cis-haplotype
             effect receives an entry in the returned mapping.
         """
         return OrderedDict(
-            (variant, top_priority_effect(variant_effects))
+            (variant, top_priority_effect(variant_effects, policy=policy))
             for (variant, variant_effects)
             in self.groupby_variant(
                 include_haplotype_members=include_haplotype_members
             ).items())
 
-    def top_priority_effect_per_transcript_id(self) -> OrderedDict[str | None, MutationEffect]:
+    def top_priority_effect_per_transcript_id(
+            self, *, policy: Literal["canonical", "protein"] = "canonical",
+    ) -> OrderedDict[str | None, MutationEffect]:
         """Highest priority effect for each unique transcript ID"""
         return OrderedDict(
-            (transcript_id, top_priority_effect(variant_effects))
+            (transcript_id, top_priority_effect(variant_effects, policy=policy))
             for (transcript_id, variant_effects)
             in self.groupby_transcript_id().items())
 
-    def top_priority_effect_per_gene_id(self) -> OrderedDict[str | None, MutationEffect]:
+    def top_priority_effect_per_gene_id(
+            self, *, policy: Literal["canonical", "protein"] = "canonical",
+    ) -> OrderedDict[str | None, MutationEffect]:
         """Highest priority effect for each unique gene ID"""
         return OrderedDict(
-            (gene_id, top_priority_effect(variant_effects))
+            (gene_id, top_priority_effect(variant_effects, policy=policy))
             for (gene_id, variant_effects)
             in self.groupby_gene_id().items())
 
@@ -608,12 +620,15 @@ class EffectCollection(Collection["MutationEffect"]):
 
     def to_dataframe(
             self,
-            include_archive: bool = False,
+            include_archive: bool | None = False,
             *,
             deletion_notation: Literal["sequence", "range"] = "sequence",
             include_summary: bool = False,
     ) -> pd.DataFrame:
         """Build a summary; optionally retain full graphs in ``effect_json``.
+
+        True archives every effect. None retains the automatic CSV policy
+        for extra ORFs, start losses and discovery. False omits the graph.
 
         With extra ORFs, ``orf_initiation_deltas`` holds the predicted changes
         in relative mammalian reporter units as a JSON array in outcome order.
@@ -708,7 +723,8 @@ class EffectCollection(Collection["MutationEffect"]):
                      + start_loss_columns + discovery_columns
                      + summary_columns),
         )
-        if include_archive and (self.orf_annotations or start_loss_columns or discovery_columns):
+        if include_archive or (include_archive is None and (
+                self.orf_annotations or start_loss_columns or discovery_columns)):
             frame["effect_json"] = [effect.to_json() for effect in self]
         return frame
 
@@ -765,7 +781,7 @@ class EffectCollection(Collection["MutationEffect"]):
             ``p.R3_P5del``. This does not change the archived effect; loading
             the CSV restores effects with their default display notation.
         """
-        df = self.to_dataframe(include_archive=True, deletion_notation=deletion_notation)
+        df = self.to_dataframe(include_archive=None, deletion_notation=deletion_notation)
         if not include_header:
             write_csv_with_metadata(path, df, include_header=False)
             return

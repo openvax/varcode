@@ -20,21 +20,61 @@ No BAM/CRAM files or shared RNA bundles belong here. See
 | `HBV_X04615.1.fa` | The 3215-base sequence of GenBank [X04615.1](https://www.ncbi.nlm.nih.gov/nuccore/X04615.1) (hepatitis B virus subtype ayw, circular), extracted from the GenBank record bundled with ORFdata (`tests/data/viral/genbank/HBV__X04615.1.gb.gz` at openvax/orfdata 17605b2). Sequence SHA256 `4fb3bb3f3003925deaf69df4f98ac2c8ee83d5a482ae06f8f5a5cfcb99ddc870`. [The circular-origin tests](../test_circular_origin.py) annotate polymerase `join(2307..3215,1..1623)` and S `155..835` on it and translate independently of Varcode. |
 | `real_callers/*.vcf` | [Pinned GATK source and synthetic Strelka2/VEP construction notes](real_callers/README.md). |
 | `spec_examples/*.vcf` | [VCF specification sections and source](spec_examples/README.md). |
-| `documentation/*.vcf` | Small inputs constructed for [executable documentation tests](../test_documentation_examples.py), introduced in [14789b1](https://github.com/openvax/varcode/commit/14789b1) and [8108acd](https://github.com/openvax/varcode/commit/8108acd). |
+| `documentation/b16.vcf` | [Vaxrank B16-F10 VCF](https://github.com/openvax/vaxrank/blob/81aa94307303d3457bbe5aea2df4169879a9ba86/tests/data/b16.f10/b16.vcf) copied unchanged for the GRCm38 release 102 DNA archive comparison. |
+| Other `documentation/*.vcf` | Small inputs constructed for [executable documentation tests](../test_documentation_examples.py), introduced in [14789b1](https://github.com/openvax/varcode/commit/14789b1) and [8108acd](https://github.com/openvax/varcode/commit/8108acd). |
 | `dbnsfp_validation_set.csv`, `somatic_hg19_14muts*.vcf*` | Legacy validation inputs introduced in [5d0d268](https://github.com/openvax/varcode/commit/5d0d268); the compressed VCF was added in [85f232c](https://github.com/openvax/varcode/commit/85f232c). The dbNSFP comparisons use Ensembl 75. |
 | `tcga_ov.head*.maf`, `ov.wustle.subset5.maf` | Legacy MAF subsets introduced in [679167a](https://github.com/openvax/varcode/commit/679167a) and [30c9082](https://github.com/openvax/varcode/commit/30c9082); record headers retain their source centers and assemblies. |
 | `mouse_vcf_dbsnp_chr1_partial.vcf` | Legacy mouse dbSNP subset introduced in [863167b](https://github.com/openvax/varcode/commit/863167b). |
 | `mutect-example*.vcf`, `strelka-example.vcf` | Legacy caller outputs introduced in [302ef49](https://github.com/openvax/varcode/commit/302ef49), retaining available caller/reference header metadata. |
 | `simple.*.vcf`, `duplicate-id.*.vcf`, `different-samples.*.vcf`, `same-samples.*.vcf`, `multiallelic.vcf`, `duplicates.vcf`, `duplicates.maf` | Parser/collection regression inputs introduced in [f82edd5](https://github.com/openvax/varcode/commit/f82edd5), [6b53cc7](https://github.com/openvax/varcode/commit/6b53cc7), and [22dcb0f](https://github.com/openvax/varcode/commit/22dcb0f). |
 
-The original external acquisition recipes for the legacy inputs were not
-recorded. Their repository history is the available provenance; no new upstream
-identity or scientific validation is inferred here. The legacy fixture payloads
-are byte-for-byte those in
-[commit 6f29cf8](https://github.com/openvax/varcode/tree/6f29cf8c5201189ae2803ad319aacca8053f7ddf/tests/data).
-To recover those exact payloads, use the raw files under that commit's
-`tests/data/` tree and verify them against `SHA256SUMS`. The new inventory notes
-and checksums are part of the source distribution itself.
+## Legacy acquisition audit (2026-12-23)
+
+The recipes below use **one-based physical lines including headers** from the
+named Git revisions. They recover the checked-in subsets. A commit identifies
+the earliest recoverable input, which may itself be a subset. The records
+and their SHA256 digests are unchanged.
+
+* **dbNSFP**. Start with `5d0d268:test/dbnsfp_validation_set.csv` (121 data
+  rows). Delete lines 27, 30, 35, 36, 40, 56, 76, 81, 89, 108 and 121.
+  [30be45b](https://github.com/openvax/varcode/commit/30be45b) removed ten
+  incomplete-CDS examples. [7133e43](https://github.com/openvax/varcode/commit/7133e43)
+  removed the ENST00000356994 example. The 110 remaining rows retain order.
+  The tests use GRCh37, Ensembl 75. The seven source columns give neither
+  a dbNSFP version nor the initial query or sampled population.
+* **TCGA ovarian MAFs**. `tcga_ov.head.maf` started with three calls in
+  679167a. Commit 30c9082 added VSIG2, then
+  [84733b0](https://github.com/openvax/varcode/commit/84733b0) corrected the
+  header. The four build 37 calls share tumor barcode
+  `TCGA-04-1337-01A-01W-0484-10` and center `-`. The X/Y parser control
+  changes only column 5 of lines 2 and 3 to X and Y respectively.
+  For the Washington University file use lines 1–6 and 10 of
+  `30c9082:test/data/ov.wustle.subset.maf` as in
+  [ea45834](https://github.com/openvax/varcode/commit/ea45834).
+  Its five calls declare genome.wustl.edu, build 37 and MAF 2.4.
+  Barcodes and the [TCGA-OV project](https://portal.gdc.cancer.gov/projects/TCGA-OV)
+  identify the cohort. The archive revisions, upstream file IDs and original
+  sampling rules are absent.
+* **Mouse chromosome 1**. The header declares dbSNP build 142 and RefSeq
+  [GCF_000001635.22](https://www.ncbi.nlm.nih.gov/datasets/genome/GCF_000001635.22/)
+  (GRCm38.p2). Commit 863167b contains 216 records from rs580370473
+  at 3000126 through rs259142656 at 3010666. The accompanying test used
+  Ensembl 81. The bounds alone do not establish a contiguous region query.
+* **Human caller VCFs**. Commit 302ef49 added files for parser equivalence.
+  Both headers name hg19 FASTA. Strelka records version
+  `2.0.17.strelka1`, date 20150427 and 20 calls. The MuTect example
+  contains 4,889 rows on chr1 (10033–2765863), including rejected calls.
+  Removing every line starting with `#` reproduces its headerless twin.
+  The MuTect binary version, upstream read accessions and selection commands
+  are absent. For the separate 14-call VCF, the header names UCSC hg19.
+  Gunzip the compressed copy to reproduce the plain file. Replacing column
+  10 of line 15 from `metastasis` to `metastasis foo` yields the sample-name
+  control from [b965d71](https://github.com/openvax/varcode/commit/b965d71).
+
+No original download URL was recoverable for these subsets. For exact files
+use [the pinned tree](https://github.com/openvax/varcode/tree/6f29cf8c5201189ae2803ad319aacca8053f7ddf/tests/data)
+and verify against the current inventory. Parser controls with altered
+chromosomes should never be used as independent biological truth.
 
 ## Verify and update
 

@@ -6,13 +6,13 @@ Unified mutant-transcript modeling, polyploid and germline phasing, structural-v
 
 *¹ Personalized Immunotherapy Research Lab (PIRL), Lineberger Comprehensive Cancer Center, University of North Carolina at Chapel Hill, Chapel Hill, NC, USA · ² Hammer Lab, Department of Genetics and Genomic Sciences, Icahn School of Medicine at Mount Sinai, New York, NY, USA · \*Correspondence: alex.rubinsteyn@unc.edu*
 
-**Varcode 15.14.4 · December 23, 2026** · [Download Technical Report PDF](assets/technical-report/varcode-technical-report.pdf) · [Download Word](assets/technical-report/varcode-technical-report.docx) · [Preprint PDF](https://github.com/openvax/varcode/blob/main/preprint/varcode-preprint-main.pdf) · [Benchmark suite](https://github.com/openvax/varcode/blob/main/benchmarks/technical_report/run_benchmarks.py)
+**Varcode 15.16.0 · December 23, 2026** · [Download Technical Report PDF](assets/technical-report/varcode-technical-report.pdf) · [Download Word](assets/technical-report/varcode-technical-report.docx) · [Preprint PDF](https://github.com/openvax/varcode/blob/main/preprint/varcode-preprint-main.pdf) · [Benchmark suite](https://github.com/openvax/varcode/blob/main/benchmarks/technical_report/run_benchmarks.py)
 
 ### Abstract
 
 Variant effect predictors sit at the base of cancer genomics and personalized immunotherapy pipelines, yet most annotators evaluate each somatic call as an isolated single-site edit against a haploid reference genome. In tumors, candidate targets depend on the exact protein translated from a patient’s chromosome copy: nearby germline polymorphisms and cis-linked somatic mutations modify major histocompatibility complex (MHC) epitope windows, canonical splice-site disruptions cause exon skipping or intron retention, structural rearrangements generate chimeric reading frames, and translated noncanonical open reading frames (ncORFs) extend the coding proteome beyond canonical annotations.
 
-We present **Varcode** (`v15.14.4`), an open-source Python library for haplotype- and isoform-aware variant effect prediction and mutant protein realization. Varcode models single-nucleotide variants (SNVs), indels, cis haplotypes, splice disruptions, structural variants (SVs), ncORFs, and variant-created start codons on a shared coordinate-preserving layout engine (`GenomicLayout` and `MutantTranscript`). It composes somatic calls against explicit patient germline baselines (`GermlineContext`), partitions phased diploid and polyploid blocks directly by chromosome copy slot without inventing absent chimeras, and surfaces incomplete coding sequence (CDS) boundaries and hypothesis-budget limits explicitly rather than guessing.
+We present **Varcode** (`v15.16.0`), an open-source Python library for haplotype- and isoform-aware variant effect prediction and mutant protein realization. Varcode models single-nucleotide variants (SNVs), indels, cis haplotypes, splice disruptions, structural variants (SVs), ncORFs, and variant-created start codons on a shared coordinate-preserving layout engine (`GenomicLayout` and `MutantTranscript`). It composes somatic calls against explicit patient germline baselines (`GermlineContext`), partitions phased diploid and polyploid blocks directly by chromosome copy slot without inventing absent chimeras, and surfaces incomplete coding sequence (CDS) boundaries and hypothesis-budget limits explicitly rather than guessing.
 
 Across six public human and canine somatic cohorts (201,490 variant records; 525,970 transcript effects), Varcode’s default `dna` annotator matches its full `transcript_model` engine across 18,077/18,077 (100.00%) paired benchmark effects. Against Ensembl VEP v113 on HCC1395 (Ensembl 105 GRCh38), Varcode achieves 4,304/4,304 (100.00%) non-splice `protein_coding` concordance, 980/980 (100.00%) exact full mutant protein identity, and 33/33 (100.00%) byte-for-byte frameshift tail agreement with VEP `--plugin Frameshift`, while realizing mutant protein sequences on 66 canonical splice-site effects that VEP leaves untranslated. Against VEP 99 on canine osteosarcoma (2,141 records), Varcode matches 1,956/1,957 (99.95%) complete-CDS records and flags all 184 partial-CDS or `IG_V_gene` boundaries. Composing HCC1395 somatic calls with matched HCC1395BL germline variants and phased haplotypes alters 89/398 (22.36%) full mutant proteins, changes MHC-I 9-mer (7/398, 1.76%) and MHC-II 15-mer (8/398, 2.01%) windows, and reclassifies `VCX` p.P194L to a 3′ untranslated region (UTR) variant. Adding `ORFdata` (67,529 ncORFs) and de novo start discovery expands HCC1395 (+12 ncORF, 30 created-ORF) and COLO829 (+7 ncORF, 17 created-ORF) coding candidates. Native validation reaches 100.0% across `dbNSFP` (110/110), native canine `ROS_Cfam_1.0` alleles (10/10), and circular `HBV X04615.1` (120/120).
 
@@ -208,6 +208,25 @@ On complete canonical `protein_coding` non-splice sites, Varcode agrees 100.00% 
 Three practical trade-offs bound how Varcode should be applied. First, on whole-genome cohorts dominated by >95% intronic and intergenic calls, `dna` runs at 74–124 var/s on a single core (vs. 230–271 var/s for legacy `fast`) because `PyEnsembl` coordinate queries and `GenomicLayout` initialization carry fixed Python overhead. Pipelines filtering millions of non-coding calls should pre-filter by genomic interval or shard across chromosomes before running full haplotype and splice realization. Second, `dna` and `transcript_model` treat DNA-only splice and structural candidates as **uncalibrated structural hypotheses**, not expression probabilities: `effect_priority` ranks by coding severity rather than biological likelihood, and RNA confirmation remains the responsibility of `Isovar` [3] and downstream ranking tools (`Vaxrank` [4]). Third, although `v14.7.0` added phased cis fusions across 2-partner and multi-segment SV paths, joint composition of arbitrary structural rearrangements with unphased splice-altering germline backgrounds remains bounded by explicit hypothesis caps (`max_phase_hypotheses=8`, `max_hypotheses=64`) and surfaces `Unresolved(mechanism="hypothesis_limit")` rather than returning a silently truncated subset.
 
 ## Methods
+
+### Reproducible input-level annotation
+
+We archive DNA consequences before transcript selection, with the annotation
+release, reference DNA identity when available, failure policy, normal sample,
+phase source and extra ORF catalogue scope. In a replay of the five
+[B16-F10 calls](https://github.com/openvax/vaxrank/blob/81aa94307303d3457bbe5aea2df4169879a9ba86/tests/data/b16.f10/b16.vcf)
+on GRCm38, Ensembl 102, the complete archive retained 18 effects. Selecting
+one per variant yielded five. On GRCh38, Ensembl 87, the DYNLL2 3′ UTR
+variant 17:58089866 G>A yielded one effect by default. Enabling the locally
+installed catalogue added a substitution in c17norep133 and a synonymous
+change in c17riboseqorf123. These are checks of annotation scope.
+
+We preserve [VEP JSON](https://www.ensembl.org/info/docs/tools/vep/vep_formats.html#json)
+exonic SNV interpretations and native scores separately from Varcode calls.
+For [CIRCexplorer2](https://circexplorer2.readthedocs.io/en/latest/modules/annotate/)
+exonic junctions, each compatible exon path is a reference-based hypothesis.
+We tested both orientations and the distinction between junction support
+and an established reading frame using TP53 and CFTR exon boundaries.
 
 *Methods*
 

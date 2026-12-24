@@ -419,6 +419,10 @@ See [comparing haplotypes](structural_variants.md#compare-the-dna) for examples.
 
 ::: varcode.HypothesisLimitError
 
+## Capture targets
+
+::: varcode.CaptureIntervals
+
 ## Shared variant defaults
 
 Consumers can import `DEFAULT_ONLY_PASSING`, `DEFAULT_GERMLINE_WINDOW_BP`,
@@ -428,3 +432,21 @@ and `varcode.cli.germline_context_from_args` to inherit CLI handling.
 An omitted window is resolved when somatic loci are known. An explicit
 `--germline-window-bp all` loads the entire normal. The error default
 applies to `VariantCollection.effects`. Single-variant annotation remains strict.
+
+Use `calls.filter_by_interval_list(path)` or `--interval-list panel.interval_list`
+to filter primary calls. Supply a [Picard interval list](https://gatk.broadinstitute.org/hc/en-us/articles/360035531652-Intervals-and-interval-lists)
+with a [SAM sequence dictionary](https://samtools.github.io/hts-specs/SAMv1.pdf)
+and five tab-separated fields for contig, start, end, strand and name. Coordinates
+are one-based and closed. Declare the assembly with `AS` or supply a dictionary
+from the same assembly. Names within the file must match its dictionary.
+Varcode resolves variant contig aliases, checks bounds and rejects missing contigs.
+Known contig lengths must agree with any pinned assembly and with shared
+contigs in an attached indexed FASTA. Without either source, the supplied
+dictionary defines the lengths.
+
+Coverage is the union of targets on either strand. Overlap requires at least one
+affected base. Use `mode="contained"` or `--interval-mode contained` to require
+all affected bases, including deletions and structural spans. Insertions test
+both flanking bases. Breakends test each known anchor. A missing flank at a
+contig edge or a missing mate prevents full containment. Confidence intervals
+do not expand the called span. Filtering preserves source metadata.
