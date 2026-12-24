@@ -1,5 +1,9 @@
 # Change Log
 
+## v15.16.1
+
+- Protect known variant, matched-normal and FASTA inputs from accidental overwrite by the Python DNA archive writer. Python and CLI exports check for symlink and hard-link aliases before annotation (#959).
+
 ## v15.16.0
 
 - Share DNA annotation and save complete, replayable effect graphs before selection with `annotate_variants` and `--output-effects-json` (#952). Explicit `to_dataframe(include_archive=True)` includes ordinary predictions too.

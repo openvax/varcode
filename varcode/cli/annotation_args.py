@@ -1,7 +1,6 @@
 """Shared options for the complete preselection DNA annotation pass."""
 
 from argparse import ArgumentParser, Namespace
-from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from .variant_args import check_output_directory, collection_raise_on_error_from_args, germline_context_from_args
@@ -50,21 +49,19 @@ def annotation_kwargs_from_args(args: Namespace, variants: "VariantCollection") 
     dict
         Keywords for varcode.annotate_variants. Invalid options raise ValueError.
     """
+    from ..annotation import validate_annotation_outputs
     from ..extra_orfs import GenomeExtraORFs, prepare_extra_orfs
 
     inputs = [getattr(args, key, None) for key in ("genome_fasta", "interval_list")]
     for name in ("vcf", "maf", "germline_vcf", "json_variants"):
         inputs.extend(getattr(args, name, ()))
-    paths = [Path(p).resolve() for p in inputs if p]
+    outputs = {}
     for name in ("output_csv", "translation_start_sites_csv", "output_effects_json"):
         path = getattr(args, name, None)
         if path:
             check_output_directory(path)
-            destination = Path(path).resolve()
-            if any(destination == p or (destination.exists() and p.exists() and destination.samefile(p))
-                   for p in paths):
-                raise ValueError("--%s requires a separate path from inputs and other outputs" % name.replace("_", "-"))
-            paths.append(destination)
+            outputs["--" + name.replace("_", "-")] = path
+    validate_annotation_outputs(variants, outputs, inputs=inputs)
 
     selection = args.extra_orfs
     if selection and "all" in selection:
