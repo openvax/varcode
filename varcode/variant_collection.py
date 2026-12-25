@@ -257,16 +257,7 @@ class RecordMetadataDict(dict):
         Count this ALT in its own row. Depth and the order of unphased
         copies do not determine carriage. Phase remains on individual calls.
         """
-        for variant, records in self._by_value.items():
-            if len(records) < 2:
-                continue
-            counts = set()
-            for record in records:
-                gt = Genotype.from_sample_info(record["sample_info"][sample])
-                index = 1 + record["alt_allele_index"]
-                counts.add((gt.copies_of_alt(index), gt.ploidy, gt.alleles.count(None)))
-            if len(counts) > 1 and any(copies for copies, _, _ in counts):
-                raise GenotypeConflictError(f"Incompatible repeated calls for {variant} in {sample}")
+        validate_carrier_counts_across_records(self._by_value, sample)
 
     def record_items(self) -> Iterable[tuple[Any, dict[str, Any]]]:
         """Yield each original instance and its fields, including equal alleles."""
@@ -279,6 +270,51 @@ class RecordMetadataDict(dict):
         if isinstance(other, RecordMetadataDict):
             return self._by_value == other._by_value
         return super().__eq__(other)
+
+
+def validate_carrier_counts_across_records(
+    records_by_variant: Mapping[Any, Sequence[dict[str, Any]]],
+    sample: str,
+) -> None:
+    """Reject contradictory carrier counts for *sample* across repeated or multi-VCF records (#983).
+
+    Counts copies of each ALT using its own record's ``alt_allele_index``,
+    ploidy, and missing-copy count. Compatible unphased calls (e.g. ``0/1`` vs
+    ``1/0``) and depth differences pass; contradictory carrier vs non-carrier
+    or dosage/missing disagreements raise :class:`GenotypeConflictError`.
+    """
+    for variant, records in records_by_variant.items():
+        if len(records) < 2:
+            continue
+        counts = set()
+        for record in records:
+            sample_info = record.get("sample_info")
+            if not sample_info or sample not in sample_info:
+                continue
+            gt = Genotype.from_sample_info(sample_info[sample])
+            alt_index = 1 + (record.get("alt_allele_index") or 0)
+            counts.add((gt.copies_of_alt(alt_index), gt.ploidy, gt.alleles.count(None)))
+        if len(counts) > 1 and any(copies for copies, _, _ in counts):
+            raise GenotypeConflictError(
+                f"Incompatible repeated calls for {variant} in {sample}"
+            )
+
+
+def validate_collections_carrier_counts(
+    collections: Sequence[Any],
+    sample_groups: Sequence[Sequence[str]],
+    sample: str,
+) -> None:
+    """Validate carrier-count concordance for *sample* across genotyped collections (#983)."""
+    combined: dict[Any, list[dict[str, Any]]] = {}
+    for vc, group in zip(collections, sample_groups):
+        if not group:
+            continue
+        records = vc.metadata
+        items = records.record_items() if isinstance(records, RecordMetadataDict) else records.items()
+        for variant, record in items:
+            combined.setdefault(variant, []).append(record)
+    validate_carrier_counts_across_records(combined, sample)
 
 
 class VariantCollection(Collection[Variant]):

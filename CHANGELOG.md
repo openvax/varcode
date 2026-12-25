@@ -1,5 +1,12 @@
 # Change Log
 
+## v15.19.0
+
+- Support VCF 4.5 explicit leading genotype phase indicators (`/0/1`, `|0|1`, `|1`) and lossless parsing of partially phased calls (`|0/1/2`, `0|0/1`, `/0|1`) via `parse_gt` and `Genotype.allele_phased` / `copy_phased` / `is_partially_phased`, raising `NotImplementedError` in whole-genotype phase operations that cannot represent partial phasing (#986).
+- Reject empty VCF sample columns and empty `FORMAT/GT` subfields before projecting away genotypes, while keeping omitted trailing `FORMAT` subfields valid (#984).
+- Validate contradictory matched-normal carrier counts across multiple genotyped VCFs before carrier filtering and overlap removal (#983).
+- Compare unphased genotypes by ALT allele count, ploidy, and missing copies (accounting for each row's ALT index) in `pair_breakends` while preserving true dosage conflicts and phased distinctions (#985).
+
 ## v15.18.0
 
 - Keep local input paths stable across working directory changes so annotation archives cannot overwrite a loaded VCF or MAF (#968).

@@ -445,6 +445,11 @@ class VCFHeader:
 
         result: "OrderedDict[str, OrderedDict[str, object]]" = OrderedDict()
         for sample_name, sample_str in zip(self.samples, sample_strings):
+            if sample_str == "":
+                raise ValueError(
+                    f"Empty sample column for sample {sample_name!r}; "
+                    "use '.' or './.' for a missing call"
+                )
             cells = sample_str.split(":")
             if len(cells) > len(fields):
                 raise ValueError(
@@ -453,6 +458,11 @@ class VCFHeader:
             for i, (fname, ftype, fnum) in enumerate(field_specs):
                 cell = cells[i] if i < len(cells) else None
                 if fname == "GT":
+                    if cell == "":
+                        raise ValueError(
+                            f"Sample {sample_name} FORMAT/GT: empty GT value; "
+                            "use '.' or './.' for a missing call"
+                        )
                     if n_alts is not None:
                         try:
                             parse_gt_string(cell, n_alts=n_alts)

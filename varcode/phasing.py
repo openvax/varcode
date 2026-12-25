@@ -52,7 +52,7 @@ def query_in_cis(phase_resolver, v1, v2, transcript=None) -> Optional[bool]:
     try:
         answer = (in_cis(v1, v2) if transcript is None
                   else in_cis(v1, v2, transcript=transcript))
-    except GenotypeConflictError:
+    except (GenotypeConflictError, NotImplementedError):
         raise
     except Exception as error:
         logger.warning(
@@ -88,7 +88,7 @@ def query_cis_groups(
                 groups = cis_groups_fn(variants, transcript=transcript)
         else:
             groups = cis_groups_fn(variants, transcript=transcript)
-    except GenotypeConflictError:
+    except (GenotypeConflictError, NotImplementedError):
         raise
     except Exception as error:
         logger.warning(
@@ -442,6 +442,11 @@ class VCFPhaseResolver:
         for source in left.keys() & right.keys():
             a, alt_a = left[source]
             b, alt_b = right[source]
+            if a.is_partially_phased or b.is_partially_phased:
+                raise NotImplementedError(
+                    f"VCFPhaseResolver does not support partially phased VCF 4.5 genotypes "
+                    f"for sample {self._sample!r} ({a.raw_gt!r}, {b.raw_gt!r})"
+                )
             if (a.phased and b.phased and a.phase_set == b.phase_set and a.ploidy == b.ploidy):
                 answer = shared_copy(copy_slots(a, alt_a), copy_slots(b, alt_b))
                 if answer is not None:
@@ -512,6 +517,11 @@ class VCFPhaseResolver:
 
             phased = []
             for source, (gt, alt_idx) in calls.items():
+                if gt.is_partially_phased:
+                    raise NotImplementedError(
+                        f"VCFPhaseResolver does not support partially phased VCF 4.5 genotype "
+                        f"{gt.raw_gt!r} for sample {self._sample!r} at {variant}"
+                    )
                 if not gt.phased:
                     continue
                 block = (source, gt.phase_set, gt.ploidy)
