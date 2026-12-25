@@ -264,6 +264,32 @@ def test_mixed_length_multiallelic_svlen_uses_each_alts_own_span(tmp_path, with_
         assert list(plain_w) == list(tabix_w) == list(full)
 
 
+@pytest.mark.parametrize(
+    "contig,pos,alt,svtype,end,svlen",
+    [
+        ("chr9", 28031837, "<INV>", "INV", 28031837, 27305),
+        ("chr1", 157982548, "<INV>", "INV", 157982548, 11174710),
+        ("7", 117559599, "<DEL>", "DEL", 117559599, -2),
+        ("7", 117559599, "<DUP>", "DUP", 117559598, 2),
+        ("7", 117559599, "<CNV>", "CNV", 117559599, 5),
+    ],
+)
+def test_contradictory_end_le_pos_still_rejected_when_svlen_present(
+    contig, pos, alt, svtype, end, svlen
+):
+    with pytest.raises(ValueError, match=f"A symbolic {svtype} requires END greater than POS"):
+        parse_symbolic_alt(
+            contig,
+            pos,
+            "N",
+            alt,
+            {"END": str(end), "SVLEN": str(svlen), "SVTYPE": svtype},
+            genome="GRCh38",
+            normalize_contig_names=False,
+            convert_ucsc_contig_names=False,
+        )
+
+
 # ------------------------------------------------------------------
 # #981: CILEN and VCF 4.5 mixed-record IMPRECISE precision rules
 # ------------------------------------------------------------------

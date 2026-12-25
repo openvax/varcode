@@ -1,5 +1,9 @@
 # Change Log
 
+## v15.21.1
+
+- Reject explicitly contradictory `INFO/END <= POS` on symbolic `DEL`/`DUP`/`INV`/`CNV` records even when `SVLEN` is also present, restoring validation of corrupted VCF 4.2 rows while keeping VCF 4.5 `SVLEN`-only and mixed-length multiallelic spans intact (#989).
+
 ## v15.21.0
 
 - Resolve multi-gene (>2 partner) RNA fusions on all participating partner transcripts in `RNAEvidence.observed_outcomes` via `mutant_transcript.reference_segments` (#259).
