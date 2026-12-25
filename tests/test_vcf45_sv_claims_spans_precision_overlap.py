@@ -422,3 +422,54 @@ def test_exact_junction_overlap_is_symmetric_between_typed_pair_and_either_bnd_h
             overlap_policy="drop",
         )
     assert len(ctx) == 0
+
+
+# ------------------------------------------------------------------
+# #989: Explicit contradictory END <= POS must still be rejected
+# ------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("sv_type,svlen", [
+    ("DEL", -500),
+    ("DEL", 500),
+    ("DUP", 500),
+    ("INV", 27305),
+    ("CNV", 500),
+])
+@pytest.mark.parametrize("end_delta", [0, -10])
+def test_explicit_end_not_greater_than_pos_rejected_even_with_svlen(sv_type, svlen, end_delta):
+    pos = 28031837
+    with pytest.raises(ValueError, match="END greater than POS"):
+        parse_symbolic_alt(
+            "chr9",
+            pos,
+            "N",
+            f"<{sv_type}>",
+            {"SVTYPE": sv_type, "SVLEN": str(svlen), "END": str(pos + end_delta)},
+            genome="GRCh38",
+            normalize_contig_names=False,
+            convert_ucsc_contig_names=False,
+        )
+
+
+def test_real_colo829_and_hcc1395_end_eq_pos_rows_rejected_and_not_overexpanded():
+    from varcode.sv_allele_parser import vcf_record_span_end
+
+    # COLO829_SOMATIC_SV25_INV and HCC1395 Minda_192 carry explicit END == POS
+    # alongside caller-averaged SVLEN (Minda_192 POS+SVLEN is 7 bp off).
+    for contig, pos, svlen in (
+        ("chr9", 28031837, 27305),
+        ("chr1", 157982548, 11174710),
+    ):
+        with pytest.raises(ValueError, match="END greater than POS"):
+            parse_symbolic_alt(
+                contig,
+                pos,
+                "N",
+                "<INV>",
+                {"END": str(pos), "SVLEN": str(svlen), "SVTYPE": "INV"},
+                genome="GRCh38",
+                normalize_contig_names=False,
+                convert_ucsc_contig_names=False,
+            )
+        assert vcf_record_span_end(pos, "N", "<INV>", f"END={pos};SVLEN={svlen};SVTYPE=INV") == pos

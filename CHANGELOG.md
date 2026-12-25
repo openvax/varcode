@@ -1,5 +1,9 @@
 # Change Log
 
+## v15.21.1
+
+- Reject explicitly supplied degenerate `INFO/END <= POS` values on symbolic `DEL`/`DUP`/`INV`/`CNV` records in `symbolic_span_end` rather than silently overriding them from `SVLEN`, while preserving VCF 4.5 `SVLEN`-only rows (without `END`) and mixed-length multiallelic rows (`END > POS`) (#989).
+
 ## v15.21.0
 
 - Resolve multi-gene (>2 partner) RNA fusions on all participating partner transcripts in `RNAEvidence.observed_outcomes` via `mutant_transcript.reference_segments` (#259).

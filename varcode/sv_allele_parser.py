@@ -412,13 +412,19 @@ def symbolic_span_end(
         svlen: int | None,
         raw_end: int | None,
 ) -> int | None:
-    """Resolve the 1-based inclusive end of a symbolic DEL/DUP/INV/CNV span (#980).
+    """Resolve the 1-based inclusive end of a symbolic DEL/DUP/INV/CNV span (#980, #989).
 
     Per VCF 4.5 §1.6.1 (p. 17), per-ALT ``SVLEN`` defines the affected
     reference span (``POS + abs(SVLEN)``) and takes precedence over deprecated
     record-level ``END``. Falls back to ``raw_end`` when ``SVLEN`` is absent
     (or ``0`` on a legacy VCF 4.2/4.3 ``INV``).
+
+    When ``INFO/END`` is explicitly provided, it must exceed ``POS``;
+    degenerate ``END <= POS`` values are rejected rather than silently
+    overridden from ``SVLEN`` (#989).
     """
+    if raw_end is not None and int(raw_end) <= int(start):
+        raise ValueError("A symbolic %s requires END greater than POS" % sv_type)
     if svlen is not None:
         if sv_type in ("DEL", "CNV"):
             if svlen == 0:
