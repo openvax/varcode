@@ -319,6 +319,7 @@ class StructuralVariant(Variant):
         "mate_orientation",
         "ci_start",
         "ci_end",
+        "ci_len",
         "alt_assembly",
         "info",
         "affected_start",
@@ -341,6 +342,7 @@ class StructuralVariant(Variant):
             mate_orientation: Optional[str] = None,
             ci_start: Optional[Tuple[int, int]] = None,
             ci_end: Optional[Tuple[int, int]] = None,
+            ci_len: Optional[Tuple[int, int]] = None,
             alt_assembly: Optional[str] = None,
             info: Optional[Mapping[str, Any]] = None,
             genome=None,
@@ -400,6 +402,7 @@ class StructuralVariant(Variant):
             self._take_mate_from_alt(alt)
         self.ci_start = tuple(ci_start) if ci_start is not None else None
         self.ci_end = tuple(ci_end) if ci_end is not None else None
+        self.ci_len = tuple(ci_len) if ci_len is not None else None
         self.alt_assembly = alt_assembly
         self.info = dict(info) if info is not None else {}
 
@@ -516,10 +519,14 @@ class StructuralVariant(Variant):
                 Breakend(contig, start, this_side),
                 Breakend(self.mate_contig, self.mate_start, mate_side)),)
         if self.sv_type == "DEL":
+            if self.is_copy_number_only:
+                return ()
             return ((
                 Breakend(contig, start, "left"),
                 Breakend(contig, end + 1, "right")),)
         if self.sv_type == "DUP":
+            if self.is_copy_number_only:
+                return ()
             return ((
                 Breakend(contig, start + 1, "right"),
                 Breakend(contig, end, "left")),)
@@ -748,10 +755,27 @@ class StructuralVariant(Variant):
             self.sv_type, self._sv_alt, self.reference_name)
 
     @property
+    def svclaim(self) -> Optional[str]:
+        """VCF 4.5 evidence claim (``'D'``, ``'J'``, or ``'DJ'``), or ``None`` when absent."""
+        value = self.info.get("svclaim")
+        if value is None:
+            value = self.info.get("SVCLAIM")
+        return str(value).upper() if value not in (None, "") else None
+
+    @property
+    def is_copy_number_only(self) -> bool:
+        """True when the record only claims copy-number abundance, without an exact junction (#979)."""
+        return self.sv_type == "CNV" or (
+            self.sv_type in ("DEL", "DUP") and self.svclaim == "D"
+        )
+
+    @property
     def imprecise(self) -> bool:
-        """Whether an explicit flag or a breakpoint interval indicates uncertainty."""
+        """Whether an explicit flag or a breakpoint/length interval indicates uncertainty."""
         return bool(self.info.get("imprecise") or self.info.get("IMPRECISE")
-                    or self.ci_start not in (None, (0, 0)) or self.ci_end not in (None, (0, 0)))
+                    or self.ci_start not in (None, (0, 0))
+                    or self.ci_end not in (None, (0, 0))
+                    or self.ci_len not in (None, (0, 0)))
 
     def structural_fields(self) -> tuple[object, ...]:
         """Allele-defining fields beyond the locus, REF, ALT and mate contig.
@@ -766,7 +790,7 @@ class StructuralVariant(Variant):
         return (
             self.sv_type, self.affected_start, self.affected_end,
             self.mate_start, self.mate_orientation, sides, self.alt_assembly,
-            self.ci_start, self.ci_end, self.imprecise,
+            self.ci_start, self.ci_end, self.ci_len, self.imprecise, self.svclaim,
             insertion_evidence(self.info) if self.sv_type == "INS" else None,
         )
 
@@ -799,6 +823,7 @@ class StructuralVariant(Variant):
             mate_orientation=self.mate_orientation,
             ci_start=self.ci_start,
             ci_end=self.ci_end,
+            ci_len=self.ci_len,
             alt_assembly=self.alt_assembly,
             info=self.info,
             genome=self.genome,

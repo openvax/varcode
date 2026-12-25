@@ -54,6 +54,7 @@ RESERVED_INFO = {
     "MEINFO": "String", "METRANS": "String", "DGVID": "String",
     "DBVARID": "String", "DBRIPID": "String", "MATEID": "String",
     "PARID": "String", "EVENT": "String", "CILEN": "Integer",
+    "SVCLAIM": "String",
     "DPADJ": "Integer", "CN": "Integer", "CNADJ": "Integer",
     "CICN": "Integer", "CICNADJ": "Integer",
 }
@@ -202,6 +203,8 @@ def iter_windowed_records(path, windows, reference_name, chrm_is_rcrs):
     if not windows:
         return
 
+    from .sv_allele_parser import vcf_record_span_end
+
     @cache
     def intervals(chrom):
         name = annotation_contig_name(chrom, reference_name, True, chrm_is_rcrs)
@@ -218,9 +221,19 @@ def iter_windowed_records(path, windows, reference_name, chrm_is_rcrs):
                 for chrom in reader.contigs:
                     previous_end = 0
                     for start, end in intervals(chrom):
-                        for row in reader.fetch(chrom, start - 1, end):
-                            if int(row.split("\t", 2)[1]) > previous_end:
-                                yield row
+                        # Pad 1 bp left so htslib's tabix SVLEN end (POS+SVLEN-1)
+                        # never misses VCF 4.5 records ending at POS+SVLEN == start (#980).
+                        for row in reader.fetch(chrom, max(0, start - 2), end):
+                            parts = row.split("\t", 8)
+                            pos = int(parts[1])
+                            if pos <= previous_end or pos > end:
+                                continue
+                            if (
+                                pos + len(parts[3]) - 1 < start
+                                and vcf_record_span_end(pos, parts[3], parts[4], parts[7]) < start
+                            ):
+                                continue
+                            yield row
                         previous_end = end
             return
 
@@ -237,13 +250,13 @@ def iter_windowed_records(path, windows, reference_name, chrm_is_rcrs):
             if i == len(spans):
                 continue
             # Include anchored indels starting before the window and symbolic
-            # records spanning it. Never parse off-window FORMAT/sample data.
+            # records spanning it (via shared per-ALT SVLEN / legacy END logic).
+            # Never parse off-window FORMAT/sample data.
             if pos + len(ref) - 1 < spans[i][0]:
-                if "END=" not in rest:
+                if "END=" not in rest and "SVLEN=" not in rest:
                     continue
-                info = rest.split("\t", 4)[3]
-                match = re.search(r"(?:^|;)END=(\d+)(?:;|$)", info.rstrip())
-                if match is None or int(match[1]) < spans[i][0]:
+                alt, _, _, info = rest.split("\t", 4)[:4]
+                if vcf_record_span_end(pos, ref, alt, info) < spans[i][0]:
                     continue
             yield line.rstrip("\r\n")
 

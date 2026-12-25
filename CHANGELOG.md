@@ -1,5 +1,12 @@
 # Change Log
 
+## v15.20.0
+
+- Preserve per-ALT VCF 4.5 `SVCLAIM` (`D`, `J`, `DJ`) through parsing, `StructuralVariant` identity, and serialization, keeping depth-only (`SVCLAIM=D`) `DEL`/`DUP` copy-number calls out of exact sequence matching, deterministic excision, and matched-normal overlap removal while retaining `DJ` and legacy VCF behavior (#979).
+- Share VCF 4.5 per-ALT `SVLEN` span derivation (with legacy `END` fallback) across symbolic SV parsing, streaming window selection, and tabix-indexed regional queries, including `SVLEN`-only rows and mixed-length multiallelic records (#980).
+- Preserve per-ALT `CILEN` confidence intervals on `StructuralVariant` (`ci_len`) and implement VCF 4.5 mixed-record `IMPRECISE` precision rules so non-zero `CILEN` prevents exact matching while explicitly `(0, 0)` sibling alleles on an `IMPRECISE` multiallelic row stay precise (#981).
+- Resolve matched-normal overlap candidates using the same local-edit and breakend-junction identity (`overlap_lookup_loci`) as `allele_key`, fixing asymmetric overlap detection between paired typed `INV`/`DUP`/`DEL+INS` events and single `BND` rows while preserving the distinction between a single junction and a complete inversion (#982).
+
 ## v15.19.0
 
 - Support VCF 4.5 explicit leading genotype phase indicators (`/0/1`, `|0|1`, `|1`) and lossless parsing of partially phased calls (`|0/1/2`, `0|0/1`, `/0|1`) via `parse_gt` and `Genotype.allele_phased` / `copy_phased` / `is_partially_phased`, raising `NotImplementedError` in whole-genotype phase operations that cannot represent partial phasing (#986).

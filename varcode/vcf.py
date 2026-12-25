@@ -277,6 +277,8 @@ def variant_windows(variants: Iterable[Variant], reference_name: str, window_bp:
         mate_start = getattr(v, "mate_start", None)
         if mate_contig and mate_start:
             loci.append((mate_contig, mate_start, mate_start))
+        for bp_contig, bp_pos in getattr(v, "breakpoints", ()):
+            loci.append((bp_contig, bp_pos, bp_pos))
         for contig, start, end in loci:
             name = annotation_contig_name(contig, reference_name, True, v.chrm_is_rcrs)
             windows.setdefault(name, []).append((max(1, start - window_bp), end + window_bp))

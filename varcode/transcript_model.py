@@ -302,6 +302,7 @@ def predict_transcript_model_effect(
             v_symbolic_intronic_ins = not overlapping_exons(v, transcript)
         return (
             v_sv_type in ("BND", "CNV", "CPX")
+            or getattr(v, "is_copy_number_only", False)
             or (v_sv_type == "INV" and not is_internal_exon_inversion(v, transcript))
             or v_assembled
             or v_nonlocal
