@@ -316,6 +316,7 @@ def _effect_identity(effect):
         getattr(effect, "aa_alt", None),
         getattr(effect, "splice_signal", None),
         getattr(effect, "mechanism", None),
+        getattr(getattr(effect, "partner_transcript", None), "id", None),
     )
 
 
@@ -362,6 +363,13 @@ class ClassifiedOutcome:
         if type(self.effect).__name__ == "Unresolved":
             # Unknown products cannot prove equivalence across phase.
             key += (_phase_identity(self.hypothesis.phase),)
+        obs = self.hypothesis.evidence.get("rna_observation")
+        if isinstance(obs, Mapping):
+            key += (
+                obs.get("source"),
+                obs.get("transcript_model_id"),
+                obs.get("backsplice"),
+            )
         return key
 
 

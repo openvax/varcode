@@ -190,6 +190,17 @@ def novel_junctions_for_signature(
     return novel
 
 
+def back_junctions_for_signature(
+    junction_signature: Tuple[Tuple[Any, ...], ...],
+    transcript: Any,
+) -> Tuple[JunctionTuple, ...]:
+    """Return 1-based inclusive ascending back-splice junctions for ``junction_signature``."""
+    strand = "-" if getattr(transcript, "on_backward_strand", False) else "+"
+    ref_joins = _reference_exon_joins(transcript)
+    _, back = _extract_novel_and_back_junctions(junction_signature, strand, ref_joins)
+    return back
+
+
 def _cds_bounds(transcript: Any) -> Optional[Tuple[int, int]]:
     """Return inclusive spliced ``(cds_start, cds_end)``, tolerating poly-A stops."""
     if not getattr(transcript, "is_protein_coding", False):
@@ -506,11 +517,37 @@ def _flatten_to_candidates(effect: Any, transcript: Any) -> Tuple[EffectCandidat
             if rna_support:
                 evidence_dict["rna_support"] = tuple(rna_support)
 
+            rna_only = bool(cand.outcomes) and all(
+                outcome.hypothesis.evidence.get("rna_observation") is not None
+                for outcome in cand.outcomes
+            )
+            source = "varcode.dna"
+            if rna_only:
+                obs_sources = {
+                    obs.get("source")
+                    for obs in rna_observations
+                    if isinstance(obs, dict) and obs.get("source")
+                }
+                source = next(iter(obs_sources)) if len(obs_sources) == 1 else "rna"
+            if mechs:
+                cand_mechanisms: Tuple[str, ...] = tuple(mechs)
+            elif rna_only:
+                eff_mech = getattr(cand.effect, "mechanism", None)
+                cand_mechanisms = (
+                    (eff_mech,)
+                    if isinstance(cand.effect, Unresolved)
+                    and eff_mech
+                    and eff_mech != "rna_transcript_comparison"
+                    else ()
+                )
+            else:
+                cand_mechanisms = ("normal",)
+
             ec = EffectCandidate(
                 effect=cand.effect,
-                source="varcode.dna",
+                source=source,
                 evidence=evidence_dict,
-                mechanisms=tuple(mechs) if mechs else ("normal",),
+                mechanisms=cand_mechanisms,
                 phase=tuple(phase_items),
                 uncertainty=axes,
                 outcomes=cand.outcomes,

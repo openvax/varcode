@@ -1,5 +1,11 @@
 # Change Log
 
+## v15.21.0
+
+- Resolve multi-gene (>2 partner) RNA fusions on all participating partner transcripts in `RNAEvidence.observed_outcomes` via `mutant_transcript.reference_segments` (#259).
+- Preserve typed observed structural effects (`GeneFusion`, `TranslocationToIntergenic`), specialized mechanisms (such as `backsplice`), and producer `source` attribution when reconciling RNA observations onto germline-phased or paired DNA effects, while keeping distinct observed models separate (#259).
+- Reconcile observed `back_junctions` against predicted DNA back-splice junctions (`back_junctions_for_signature`) without conflating forward and back-spliced junctions or promoting reference-completed circRNA hypotheses to full RNA support (#259).
+
 ## v15.20.0
 
 - Preserve per-ALT VCF 4.5 `SVCLAIM` (`D`, `J`, `DJ`) through parsing, `StructuralVariant` identity, and serialization, keeping depth-only (`SVCLAIM=D`) `DEL`/`DUP` copy-number calls out of exact sequence matching, deterministic excision, and matched-normal overlap removal while retaining `DJ` and legacy VCF behavior (#979).
