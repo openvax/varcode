@@ -328,7 +328,7 @@ class GermlineContext:
             If a genotyped input lacks the requested sample.
         """
         from .errors import SampleNotFoundError
-        from .variant_collection import RecordMetadataDict, VariantCollection
+        from .variant_collection import RecordMetadataDict, VariantCollection, validate_collections_carrier_counts
         from .vcf import load_vcf
         paths = [path] if isinstance(path, (str, os.PathLike)) else list(path)
         if not paths:
@@ -373,10 +373,11 @@ class GermlineContext:
             if group and sample not in group:
                 raise SampleNotFoundError(
                     f"Sample {sample!r} not present in {paths[i]}. Available samples: {group}")
+        if sample is not None:
+            validate_collections_carrier_counts(collections, groups, sample)
+        for i, (vc, group) in enumerate(zip(collections, groups)):
             records = vc.metadata
             if group and sample is not None:
-                if isinstance(records, RecordMetadataDict):
-                    records.validate_carrier_counts(sample)
                 vc = vc.for_sample(sample)
             if distinct:
                 if isinstance(records, RecordMetadataDict):
@@ -807,8 +808,6 @@ def check_max_hypotheses(value, name="max_hypotheses"):
             and value >= 1):
         return int(value)
     raise ValueError("%s must be a positive integer, got %r" % (name, value))
-
-
 
 
 # Resolve the historical import paths on demand: germline_phasing imports

@@ -82,6 +82,8 @@ def _classify_sample_member_genotype(vc, variant, sample_name):
         return ("absent", None, (), gt)
     if len(alt_slots) == len(called):
         return ("hom_alt", None, alt_slots, gt)
+    if gt.is_partially_phased:
+        raise NotImplementedError(f"combine_cis_snvs does not support partially phased GT {gt.raw_gt!r}")
     if gt.phased and gt.phase_set is not None:
         return ("phased", gt.phase_set, alt_slots, gt)
     return ("unphased_het", None, alt_slots, gt)

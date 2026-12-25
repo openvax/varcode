@@ -300,8 +300,13 @@ def vcf_frames(records, header, chunk_size, path, include_info):
     rows = []
     warned = False
     for number, record in enumerate(records, 1):
-        # Avoid allocating a string per sample when projecting a valid row.
-        if not include_info and record.count("\t") + 1 == expected:
+        # Avoid allocating a string per sample when projecting a valid row,
+        # while still rejecting empty sample columns before projection (#984).
+        if (
+            not include_info
+            and record.count("\t") + 1 == expected
+            and (not header.samples or (not record.endswith("\t") and "\t\t" not in record))
+        ):
             fields = record.split("\t", 8)[:8]
         else:
             fields = record.split("\t")
@@ -321,6 +326,13 @@ def vcf_frames(records, header, chunk_size, path, include_info):
                     warn(message + ". Ignoring undeclared trailing SURVIVOR columns "
                          "with missing GT.", stacklevel=2)
                     warned = True
+            if header.samples:
+                for sample_name, sample_str in zip(header.samples, fields[9:expected]):
+                    if sample_str == "":
+                        raise ValueError(
+                            f"{path} record {number} ({':'.join(fields[:2])}) has an empty "
+                            f"sample column for {sample_name!r}; use '.' or './.' for a missing call"
+                        )
             del fields[len(columns):]
         rows.append(fields)
         if len(rows) == chunk_size:
@@ -630,15 +642,16 @@ def _deletion_matches_star_evidence(
         if del_gt_idx not in del_gt.alleles:
             return False
         if (
-            star_gt.phased
-            and del_gt.phased
-            and star_gt.phase_set is not None
+            star_gt.phase_set is not None
             and del_gt.phase_set is not None
             and star_gt.phase_set == del_gt.phase_set
         ):
-            for slot, allele in enumerate(star_gt.alleles):
-                if allele == star_gt_idx:
-                    if slot >= len(del_gt.alleles) or del_gt.alleles[slot] != del_gt_idx:
+            for slot, (allele, is_phased) in enumerate(zip(star_gt.alleles, star_gt.copy_phased)):
+                if allele == star_gt_idx and is_phased:
+                    if (
+                        slot >= len(del_gt.alleles)
+                        or (del_gt.copy_phased[slot] and del_gt.alleles[slot] != del_gt_idx)
+                    ):
                         return False
     return True
 

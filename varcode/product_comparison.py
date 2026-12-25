@@ -269,6 +269,11 @@ def germline_transcript_products(
         if call is None:
             raise ValueError(f"Missing genotype for {v}")
         gt, alt = call
+        if gt.is_partially_phased:
+            raise NotImplementedError(
+                f"germline_transcript_products does not support partially phased VCF 4.5 "
+                f"genotype {gt.raw_gt!r} for {v}"
+            )
         slots, missing = copy_slots(gt, alt)
         if missing or gt.ploidy not in (1, 2):
             raise ValueError(f"Expected a fully called haploid or diploid genotype for {v}")

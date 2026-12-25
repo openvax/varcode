@@ -18,6 +18,7 @@ from __future__ import annotations
 import warnings
 
 from ..contigs import allele_contig
+from ..genotype import Genotype, genotypes_compatible_for_alt
 from ..structural_variant import StructuralVariant
 from ..variant_collection import RecordMetadataDict, VariantCollection
 
@@ -198,13 +199,8 @@ def _build_combined(a, b, a_id, b_id):
     )
 
 
-def _merge_sample_info(a_sample, b_sample, a_id, b_id):
-    """Merge per-sample dicts. GT must match across halves; raises on
-    disagreement so caller bugs (asymmetric filter application,
-    half-only re-genotyping) surface instead of being silently coerced.
-
-    All non-GT FORMAT fields are taken from A.
-    """
+def _merge_sample_info(a_sample, b_sample, a_id, b_id, *, a_alt_index=1, b_alt_index=1):
+    """Merge per-sample dicts across paired breakend halves (#985)."""
     if a_sample is None and b_sample is None:
         return None
     if a_sample is None:
@@ -215,18 +211,16 @@ def _merge_sample_info(a_sample, b_sample, a_id, b_id):
     for sample_name in set(a_sample) | set(b_sample):
         a_fields = a_sample.get(sample_name) or {}
         b_fields = b_sample.get(sample_name) or {}
-        a_gt = a_fields.get("GT")
-        b_gt = b_fields.get("GT")
-        if (a_gt is not None and b_gt is not None
-                and a_gt != b_gt):
+        a_raw, b_raw = a_fields.get("GT"), b_fields.get("GT")
+        if a_raw is not None and b_raw is not None and not genotypes_compatible_for_alt(
+            Genotype.from_sample_info(a_fields), a_alt_index,
+            Genotype.from_sample_info(b_fields), b_alt_index,
+        ):
             raise ValueError(
-                "pair_breakends: paired BND rows %r and %r disagree on "
-                "genotype for sample %r (%r vs %r). Both halves of a "
-                "paired breakend describe the same biological event "
-                "and should share the same per-sample GT; the mismatch "
-                "indicates a caller bug or asymmetric filter "
-                "application. Drop one half before pairing if this is "
-                "intentional." % (a_id, b_id, sample_name, a_gt, b_gt))
+                "pair_breakends: paired BND rows %r and %r disagree on genotype for "
+                "sample %r (%r vs %r). Drop one half before pairing if intentional."
+                % (a_id, b_id, sample_name, a_raw, b_raw)
+            )
         out_fields = dict(a_fields)
         for key, value in b_fields.items():
             out_fields.setdefault(key, value)
@@ -267,6 +261,8 @@ def _merge_metadata(a_meta, b_meta, a_id, b_id):
         qual = min(qual_a, qual_b)
     else:
         qual = qual_a if qual_a is not None else qual_b
+    a_alt_index = 1 + (a_meta.get("alt_allele_index") or 0)
+    b_alt_index = 1 + (b_meta.get("alt_allele_index") or 0)
     return {
         "id": a_id,
         "qual": qual,
@@ -276,7 +272,9 @@ def _merge_metadata(a_meta, b_meta, a_id, b_id):
                                           a_id, b_id),
         "sample_info": _merge_sample_info(a_meta.get("sample_info"),
                                           b_meta.get("sample_info"),
-                                          a_id, b_id),
+                                          a_id, b_id,
+                                          a_alt_index=a_alt_index,
+                                          b_alt_index=b_alt_index),
         "alt_allele_index": a_meta.get("alt_allele_index"),
     }
 
@@ -459,10 +457,22 @@ def pair_breakends(vc):
                 stacklevel=2)
             processed.add(id(variant))
             continue
-        # Ambiguity: this variant or its claimed mate has incoming
-        # mate-degree > 1, meaning at least one other row also points
-        # at the same target. Whole connected component is unsafe.
-        if (len(id_to_variants[own_id]) != 1 or len(id_to_variants[mate_id]) != 1
+        # Identify BND rows at own_id and mate_id (a multiallelic VCF row can
+        # share its ID with a non-BND sibling allele such as an SNV).
+        own_bnds = [v for v in id_to_variants[own_id] if _is_breakend(v)]
+        mate_candidates = [v for v in id_to_variants[mate_id] if _is_breakend(v)]
+        if not mate_candidates:
+            warnings.warn(
+                "pair_breakends: BND %r references MATEID %r but that "
+                "ID is held by a non-BND variant; left unpaired."
+                % (own_id, mate_id),
+                stacklevel=2)
+            processed.add(id(variant))
+            continue
+        # Ambiguity: multiple BND alleles share an ID or this variant or its
+        # claimed mate has incoming mate-degree > 1, meaning at least one other
+        # row also points at the same target. Whole connected component is unsafe.
+        if (len(own_bnds) != 1 or len(mate_candidates) != 1
                 or mate_id == own_id or mate_in_degree.get(own_id, 0) > 1
                 or mate_in_degree.get(mate_id, 0) > 1):
             component = _component_ids(own_id)
@@ -482,20 +492,6 @@ def pair_breakends(vc):
             for cid in component:
                 for v in id_to_variants.get(cid, ()):
                     processed.add(id(v))
-            continue
-        # Identify the specific mate variant. With in-degree 1 there's
-        # exactly one BND row at `mate_id`.
-        mate_candidates = [
-            v for v in id_to_variants[mate_id]
-            if _is_breakend(v)
-        ]
-        if not mate_candidates:
-            warnings.warn(
-                "pair_breakends: BND %r references MATEID %r but that "
-                "ID is held by a non-BND variant; left unpaired."
-                % (own_id, mate_id),
-                stacklevel=2)
-            processed.add(id(variant))
             continue
         mate = mate_candidates[0]
         # Symmetric check: mate must point back at us.
