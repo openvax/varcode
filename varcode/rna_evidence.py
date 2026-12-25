@@ -134,12 +134,26 @@ class RNAEvidence:
         self.candidates = tuple(candidates)
 
     def observed_outcomes(self, variant, transcript):
+        def _candidate_transcript_ids(candidate):
+            ids = {
+                getattr(t, "id", None)
+                for t in (
+                    candidate.effect.transcript,
+                    getattr(candidate.effect, "partner_transcript", None),
+                )
+            }
+            model = getattr(candidate.effect, "mutant_transcript", None)
+            if model is not None and model.reference_segments:
+                for seg in model.reference_segments:
+                    ids.add(getattr(seg.source, "id", None))
+            ids.discard(None)
+            return ids
+
         return tuple(
             candidate for candidate in self.candidates
             if candidate.effect.variant == variant
-            and any(getattr(t, "id", None) == transcript.id for t in (
-                candidate.effect.transcript,
-                getattr(candidate.effect, "partner_transcript", None))))
+            and transcript.id in _candidate_transcript_ids(candidate)
+        )
 
 
 def make_fusion_outcome(
@@ -343,6 +357,14 @@ def _junctions(evidence: Mapping[str, Any]) -> set[tuple[str, int, int, str]]:
     return out
 
 
+def _back_junctions(evidence: Mapping[str, Any]) -> set[tuple[str, int, int, str]]:
+    out: set[tuple[str, int, int, str]] = set()
+    for item in evidence.get("back_junctions") or ():
+        if isinstance(item, (tuple, list)) and len(item) == 4:
+            out.add((str(item[0]), int(item[1]), int(item[2]), str(item[3])))
+    return out
+
+
 def _is_partial_or_completed(
     obs: EffectCandidate,
     record: Mapping[str, Any],
@@ -382,6 +404,7 @@ def _matches_paired_outcome(
     observed_junctions: set[tuple[str, int, int, str]],
     partial: bool,
     completed: bool,
+    observed_back_junctions: set[tuple[str, int, int, str]] = set(),
 ) -> bool:
     if completed or outcome.hypothesis.evidence.get("rna_observation"):
         return False
@@ -401,6 +424,17 @@ def _matches_paired_outcome(
                 novel_junctions_for_signature(outcome.mutant.junction_signature, transcript)
             )
         if observed_junctions.intersection(predicted):
+            return True
+
+    if observed_back_junctions:
+        from .dna_annotator import back_junctions_for_signature
+
+        predicted_back = _back_junctions(outcome.mutant.evidence)
+        if outcome.mutant.junction_signature:
+            predicted_back.update(
+                back_junctions_for_signature(outcome.mutant.junction_signature, transcript)
+            )
+        if observed_back_junctions.intersection(predicted_back):
             return True
 
     if partial or (obs_cdna and out_cdna and obs_cdna != out_cdna):
@@ -495,6 +529,7 @@ def reconcile_rna_observations(
         merge_classified_outcomes,
         order_realized_candidates,
     )
+    from .effects.effect_classes import StructuralVariantEffect, Unresolved
     from .effects.effect_ordering import classification_priority
     from .mutant_transcript import MutantTranscript
     from .transcript_layout import classify_products
@@ -547,16 +582,28 @@ def reconcile_rna_observations(
         if obs_variant is not None and "variant" not in record:
             record["variant"] = obs_variant
         observed_junctions = _junctions(record)
+        observed_back_junctions = _back_junctions(record)
         if model is not None:
             observed_junctions.update(_junctions(model.evidence or {}))
-        if record.get("read_count") == 0 and not observed_junctions:
+            observed_back_junctions.update(_back_junctions(model.evidence or {}))
+        if (
+            record.get("read_count") == 0
+            and not observed_junctions
+            and not observed_back_junctions
+        ):
             if not (model and model.cdna_sequence) and not obs.effect.mutant_protein_sequence:
                 continue
         partial, completed = _is_partial_or_completed(obs, record)
         matches = [
             i for i, outcome in enumerate(outcomes)
             if _matches_paired_outcome(
-                outcome, obs, transcript, observed_junctions, partial, completed
+                outcome,
+                obs,
+                transcript,
+                observed_junctions,
+                partial,
+                completed,
+                observed_back_junctions=observed_back_junctions,
             )
         ]
         if matches:
@@ -629,14 +676,26 @@ def reconcile_rna_observations(
 
     refined = []
     for outcome in outcomes:
-        classified = classify_products(
-            effect.variant, transcript, outcome.baseline, outcome.mutant
+        obs_record = outcome.hypothesis.evidence.get("rna_observation")
+        preserve_observed_effect = obs_record is not None and (
+            isinstance(outcome.effect, StructuralVariantEffect)
+            or (
+                isinstance(outcome.effect, Unresolved)
+                and outcome.effect.mechanism
+                not in ("observed_rna", "rna_transcript_comparison")
+            )
         )
+        if preserve_observed_effect:
+            classified = outcome.effect
+        else:
+            classified = classify_products(
+                effect.variant, transcript, outcome.baseline, outcome.mutant
+            )
         classified.variants = getattr(
             outcome.effect, "variants", getattr(effect, "variants", (effect.variant,))
         )
         classified.splice_signal = getattr(outcome.effect, "splice_signal", None)
-        if outcome.hypothesis.evidence.get("rna_observation"):
+        if obs_record and not preserve_observed_effect:
             if outcome.effect.mutant_transcript is not None:
                 classified.mutant_transcript = outcome.effect.mutant_transcript
         refined.append(replace(outcome, effect=classified))
