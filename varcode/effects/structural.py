@@ -95,7 +95,9 @@ from .transcript_helpers import (
 
 def deletes_whole_transcript(variant, transcript):
     """Return whether ``variant`` is an unassembled DEL/CN0 removing all of ``transcript``."""
+    raw = getattr(variant, "variant", variant)
     if (variant.sv_type not in ("DEL", "CN0") or variant.alt_assembly
+            or getattr(raw, "is_copy_number_only", False)
             or str(variant.contig) != str(transcript.contig)):
         return False
     frame = TranscriptFrame(transcript)
@@ -226,6 +228,8 @@ def classify_structural_transcript(event, transcript, model, affected):
     if deletes_whole_transcript(event, transcript):
         return ExonLoss(variant, transcript, exons=tuple(transcript.exons)), model
     if model is None or model.cdna_sequence is None:
+        if getattr(variant, "is_copy_number_only", False) and event.sv_type in ("DEL", "DUP"):
+            return unresolved(f"Copy-number-only {event.sv_type} (SVCLAIM=D) lacks an exact junction")
         return unresolved("No complete spliced sequence is available")
     if not has_complete_coding_sequence(transcript):
         if event.sv_type in ("DEL", "CN0") and not event.alt_assembly:
@@ -387,9 +391,10 @@ def annotate_deletion(event, transcript, assembly=None):
                     for end in junction for exon in transcript.exons)
             for junction in event.junctions):
         return intronic_or_intergenic(event, transcript)
-    return local_consequence(
-        event, transcript, affected,
-        assembly or build_deletion_mutant_transcript(event, transcript))
+    model = assembly
+    if model is None and not getattr(event.variant, "is_copy_number_only", False):
+        model = build_deletion_mutant_transcript(event, transcript)
+    return local_consequence(event, transcript, affected, model)
 
 
 def annotate_duplication(event, transcript, assembly=None):
@@ -397,9 +402,10 @@ def annotate_duplication(event, transcript, assembly=None):
     affected = overlapping_exons(event, transcript)
     if not affected:
         return intronic_or_intergenic(event, transcript)
-    return local_consequence(
-        event, transcript, affected,
-        assembly or build_duplication_mutant_transcript(event, transcript))
+    model = assembly
+    if model is None and not getattr(event.variant, "is_copy_number_only", False):
+        model = build_duplication_mutant_transcript(event, transcript)
+    return local_consequence(event, transcript, affected, model)
 
 
 def annotate_inversion(event, transcript, assembly=None):

@@ -227,7 +227,7 @@ def plain_json_value(value):
                 ("contig", "start", "end", "ref", "alt", "reference_name",
                  "original_start", "original_ref", "original_alt", "sv_type",
                  "affected_start", "affected_end", "mate_contig", "mate_start",
-                 "mate_orientation", "ci_start", "ci_end", "alt_assembly", "info")}
+                 "mate_orientation", "ci_start", "ci_end", "ci_len", "alt_assembly", "info")}
     if is_dataclass(value):
         return {f.name: plain_json_value(getattr(value, f.name)) for f in fields(value)}
     raise TypeError("Unsupported annotation evidence value: %s" % type(value).__name__)

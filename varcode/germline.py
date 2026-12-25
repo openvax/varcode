@@ -494,8 +494,7 @@ class GermlineContext:
             The original context or a subset retaining source metadata.
             Different alleles at the same site remain in the baseline.
         """
-        from .sequence_equivalence import allele_key
-        from .structural_variant import StructuralVariant
+        from .sequence_equivalence import allele_key, overlap_lookup_loci
         if policy not in ("keep", "drop", "error"):
             raise ValueError("overlap_policy must be keep, drop or error")
         shared = {}
@@ -504,11 +503,7 @@ class GermlineContext:
                 raise GenomeBuildMismatchError(v.reference_name, self.reference_name)
             if policy == "keep":
                 continue
-            # BND callers can start at either end. A symbolic DEL starts after POS.
-            loci = (v.breakpoints if isinstance(v, StructuralVariant) and v.sv_type == "BND"
-                    else ((v.contig, getattr(v, "affected_start", v.start)),))
-            for chrom, pos in loci:
-                contig = allele_contig(chrom, v.reference_name, v.chrm_is_rcrs)
+            for contig, pos in overlap_lookup_loci(v):
                 candidates = self.variants_in_window(contig, pos, pos)
                 if candidates and detect_germline_overlap(v, candidates):
                     shared[allele_key(v)] = v

@@ -389,10 +389,159 @@ def _confidence_interval(info: Optional[Mapping[str, Any]], key: str) -> Optiona
     return lower, upper
 
 
+_SVCLAIM_VALUES = frozenset({"D", "J", "DJ"})
+_CI_KEYS = ("CIPOS", "CIEND", "CILEN")
+
+
+def _svclaim_info(info: Optional[Mapping[str, Any]]) -> Optional[str]:
+    """Read and validate optional VCF 4.5 ``INFO/SVCLAIM`` (``D``, ``J``, or ``DJ``)."""
+    raw = _string_info(info, "SVCLAIM")
+    if raw is None:
+        return None
+    claim = raw.upper()
+    if claim not in _SVCLAIM_VALUES:
+        raise ValueError(
+            "INFO/SVCLAIM must be one of D, J, or DJ, got %r" % (raw,)
+        )
+    return claim
+
+
+def symbolic_span_end(
+        sv_type: str,
+        start: int,
+        svlen: int | None,
+        raw_end: int | None,
+) -> int | None:
+    """Resolve the 1-based inclusive end of a symbolic DEL/DUP/INV/CNV span (#980).
+
+    Per VCF 4.5 §1.6.1 (p. 17), per-ALT ``SVLEN`` defines the affected
+    reference span (``POS + abs(SVLEN)``) and takes precedence over deprecated
+    record-level ``END``. Falls back to ``raw_end`` when ``SVLEN`` is absent
+    (or ``0`` on a legacy VCF 4.2/4.3 ``INV``).
+    """
+    if svlen is not None:
+        if sv_type in ("DEL", "CNV"):
+            if svlen == 0:
+                raise ValueError("A symbolic %s requires nonzero SVLEN" % sv_type)
+            return int(start) + abs(int(svlen))
+        if sv_type == "DUP":
+            if svlen <= 0:
+                raise ValueError("A symbolic DUP requires positive SVLEN")
+            return int(start) + int(svlen)
+        if sv_type == "INV":
+            if svlen < 0:
+                raise ValueError("A symbolic INV requires nonnegative SVLEN")
+            if svlen > 0:
+                return int(start) + int(svlen)
+    return int(raw_end) if raw_end is not None else None
+
+
+def vcf_record_span_end(pos: int, ref: str, alt_str: str, info_str: str) -> int:
+    """Compute the 1-based inclusive genomic end of a raw VCF record (#980).
+
+    Shares :func:`symbolic_span_end` with symbolic SV parsing so streaming
+    windows, tabix queries, and full loads agree on VCF 4.5 ``SVLEN``-only
+    and mixed-length multiallelic rows.
+    """
+    span_end = pos + len(ref) - 1
+    if not info_str or info_str == ".":
+        return span_end
+    cleaned_info = info_str.rstrip()
+    end_match = re.search(r"(?:^|;)END=(\d+)(?:;|$)", cleaned_info)
+    raw_end = int(end_match[1]) if end_match is not None else None
+    if raw_end is not None and raw_end > span_end:
+        span_end = raw_end
+
+    svlen_match = re.search(r"(?:^|;)SVLEN=([^;]+)(?:;|$)", cleaned_info)
+    if svlen_match is None:
+        return span_end
+    raw_svlens: list[int | None] = []
+    for token in svlen_match[1].split(","):
+        if token in (".", ""):
+            raw_svlens.append(None)
+        elif re.fullmatch(r"[+-]?\d+", token):
+            raw_svlens.append(int(token))
+        else:
+            raw_svlens.append(None)
+
+    svtype_match = re.search(r"(?:^|;)SVTYPE=([^;]+)(?:;|$)", cleaned_info)
+    svtype_label = svtype_match[1].upper() if svtype_match is not None else ""
+    alts = alt_str.split(",")
+    for idx, alt_token in enumerate(alts):
+        m = _SYMBOLIC_RE.match(alt_token)
+        if m is None:
+            continue
+        top = m.group(1).upper().partition(":")[0]
+        if _CN_TOKEN_RE.match(top):
+            top = "CNV"
+        if top not in SV_TYPES and svtype_label in SV_TYPES:
+            top = svtype_label
+        if top not in {"DEL", "DUP", "INV", "CNV"}:
+            continue
+        if len(raw_svlens) == len(alts):
+            alt_svlen = raw_svlens[idx]
+        elif len(alts) == 1 and len(raw_svlens) == 1:
+            alt_svlen = raw_svlens[0]
+        else:
+            alt_svlen = None
+        try:
+            alt_end = symbolic_span_end(top, pos, alt_svlen, raw_end)
+        except ValueError:
+            alt_end = raw_end
+        if alt_end is not None and alt_end > span_end:
+            span_end = alt_end
+    return span_end
+
+
+def _alt_is_explicitly_precise(info: Mapping[str, Any], index: int, count: int) -> bool:
+    """Apply VCF 4.5 pp. 17-19 mixed-record precision rules for multiallelic IMPRECISE rows (#981).
+
+    On a multiallelic record carrying ``IMPRECISE``, an individual ALT allele
+    is precise iff at least one per-ALT CI key (``CIPOS``/``CIEND``/``CILEN``)
+    is declared on the record, every present CI key gives ``(0, 0)`` for this
+    ALT, and at least one sibling ALT is not explicitly ``(0, 0)`` (accounting
+    for the record-level ``IMPRECISE`` flag).
+    """
+    if count <= 1 or not info.get("IMPRECISE"):
+        return False
+    present_keys: list[tuple[str, Any]] = []
+    has_per_alt_ci = False
+    for key in _CI_KEYS:
+        val = info.get(key)
+        if val is None or val == ".":
+            continue
+        if isinstance(val, (tuple, list)) and len(val) == 1 and val[0] in (None, "."):
+            continue
+        present_keys.append((key, val))
+        if isinstance(val, (tuple, list)) and len(val) == 2 * count:
+            has_per_alt_ci = True
+    if not has_per_alt_ci:
+        return False
+
+    def _is_zero_all_present(alt_idx: int) -> bool:
+        for key, val in present_keys:
+            slice_val = (
+                val[2 * alt_idx:2 * alt_idx + 2]
+                if isinstance(val, (tuple, list)) and len(val) == 2 * count
+                else val
+            )
+            try:
+                parsed = _confidence_interval({key: slice_val}, key)
+            except ValueError:
+                return False
+            if parsed != (0, 0):
+                return False
+        return True
+
+    if not _is_zero_all_present(index):
+        return False
+    return any(not _is_zero_all_present(j) for j in range(count) if j != index)
+
+
 def structural_info_for_alt(
         info: Optional[Mapping[str, Any]], index: int, count: int,
 ) -> Optional[Mapping[str, Any]]:
-    """Select per-ALT insertions, lengths and confidence offsets without changing metadata.
+    """Select per-ALT insertions, lengths, claims, and confidence offsets without changing metadata.
 
     Parameters
     ----------
@@ -406,8 +555,10 @@ def structural_info_for_alt(
     Returns
     -------
     mapping or None
-        INFO mapping scoped to ``index`` for per-allele insertions, lengths and
-        paired confidence offsets. The loader keeps the original mapping in metadata.
+        INFO mapping scoped to ``index`` for per-allele insertions, lengths,
+        ``SVCLAIM``, paired confidence offsets (``CIPOS``/``CIEND``/``CILEN``),
+        and VCF 4.5 per-ALT ``IMPRECISE`` resolution. The loader keeps the
+        original mapping in metadata.
     """
     if info is None or count == 1:
         return info
@@ -418,14 +569,22 @@ def structural_info_for_alt(
     else:
         # A lone length on a multiallelic row cannot identify an anchor.
         selected.pop("SVLEN", None)
+    claims = selected.get("SVCLAIM")
+    if claims is not None:
+        if isinstance(claims, (tuple, list)) and len(claims) == count:
+            selected["SVCLAIM"] = claims[index]
+        else:
+            raise ValueError("INFO/SVCLAIM requires one value per ALT allele")
     for key in ("INSSEQ", "SVINSSEQ"):
         values = selected.get(key)
         if isinstance(values, (tuple, list)) and len(values) == count:
             selected[key] = values[index]
-    for key in ('CIPOS', 'CIEND'):
+    for key in _CI_KEYS:
         values = selected.get(key)
         if isinstance(values, (tuple, list)) and len(values) == 2 * count:
             selected[key] = values[2 * index:2 * index + 2]
+    if _alt_is_explicitly_precise(info, index, count):
+        selected.pop("IMPRECISE", None)
     return selected
 
 
@@ -551,6 +710,8 @@ def parse_symbolic_alt(
         return None
 
     precision = {"imprecise": True} if _extract_info(info, "IMPRECISE") else {}
+    svclaim = _svclaim_info(info)
+    claim_info = {"svclaim": svclaim} if svclaim is not None else {}
     resolved = resolved_sv_type(ref, alt, info, vcf_sources, start)
     m = _SYMBOLIC_RE.match(alt)
     if m or resolved:
@@ -596,6 +757,7 @@ def parse_symbolic_alt(
                 raise ValueError("A local %s requires CHR2 to match CHROM" % top)
         ci_start = _confidence_interval(info, "CIPOS")
         ci_end = _confidence_interval(info, "CIEND")
+        ci_len = _confidence_interval(info, "CILEN")
 
         # Symbolic inter-chromosomal / breakend calls (e.g. Sniffles2/Delly
         # <TRA> with INFO/CHR2 + POS2 or END) place the mate coordinate in
@@ -611,6 +773,10 @@ def parse_symbolic_alt(
                 end = int(start)
             else:
                 end = raw_end if raw_end is not None else int(start)
+        elif top in {"DEL", "DUP", "INV", "CNV"} and resolved != "DEL":
+            svlen = _int_info(info, "SVLEN")
+            resolved_end = symbolic_span_end(top, int(start), svlen, raw_end)
+            end = resolved_end if resolved_end is not None else int(start)
         else:
             end = raw_end if raw_end is not None else int(start)
 
@@ -620,7 +786,7 @@ def parse_symbolic_alt(
         # the resolved sequence flows through StructuralVariant's
         # ``alt_assembly`` slot, where the SV annotator already prefers
         # it over inferring from breakpoint coordinates alone.
-        sv_info: dict[str, Any] = dict(precision)
+        sv_info: dict[str, Any] = {**precision, **claim_info}
         alt_assembly = None
         if resolved == "INS":
             end = int(start)
@@ -667,7 +833,7 @@ def parse_symbolic_alt(
         affected_start = None
         if top in {"DEL", "DUP", "INV", "CNV"}:
             if int(end) <= int(start):
-                raise ValueError("A symbolic %s requires END greater than POS" % top)
+                raise ValueError("A symbolic %s requires SVLEN or END greater than POS" % top)
             affected_start = int(start) + 1
 
         return StructuralVariant(
@@ -683,6 +849,7 @@ def parse_symbolic_alt(
             alt_assembly=alt_assembly,
             ci_start=ci_start,
             ci_end=ci_end,
+            ci_len=ci_len,
             info=sv_info,
             genome=genome,
             normalize_contig_names=normalize_contig_names,
@@ -710,6 +877,7 @@ def parse_symbolic_alt(
         # pair. The label rides along in ``info`` for it to read.
         bnd_info = {
             **precision,
+            **claim_info,
             "mateid": _string_info(info, "MATEID"),
             "parid": _string_info(info, "PARID"),
             "bnd_anchor": prefix or suffix,
@@ -733,6 +901,7 @@ def parse_symbolic_alt(
             mate_orientation=orientation,
             ci_start=_confidence_interval(info, "CIPOS"),
             ci_end=_confidence_interval(info, "CIEND"),
+            ci_len=_confidence_interval(info, "CILEN"),
             info=bnd_info,
             genome=genome,
             normalize_contig_names=normalize_contig_names,
@@ -754,7 +923,8 @@ def parse_symbolic_alt(
             ref=ref or "N",
             ci_start=_confidence_interval(info, "CIPOS"),
             ci_end=_confidence_interval(info, "CIEND"),
-            info={**precision, "single_breakend": True,
+            ci_len=_confidence_interval(info, "CILEN"),
+            info={**precision, **claim_info, "single_breakend": True,
                   "bnd_anchor": (m.group("joined_before")
                                  or m.group("joined_after")),
                   "svtype": _string_info(info, "SVTYPE")},

@@ -622,6 +622,8 @@ class GenomicLayout:
             raise UnsupportedLayoutEdit("Use join_breakends for BND variants")
         if kind == "CNV":
             raise UnsupportedLayoutEdit("CNV direction is unresolved")
+        if getattr(variant, "is_copy_number_only", False):
+            raise UnsupportedLayoutEdit(f"Copy-number-only {kind} (SVCLAIM=D) lacks an exact junction")
         if kind == "CPX":
             from .structural_variant import COMPLEX_VARIANT_REASON
             raise UnsupportedLayoutEdit(COMPLEX_VARIANT_REASON)

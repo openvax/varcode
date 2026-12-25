@@ -70,6 +70,8 @@ def edit_span(variant: Variant) -> tuple[int, int]:
         raise UnsupportedLayoutEdit(COMPLEX_VARIANT_REASON)
     if kind not in ("DEL", "DUP", "INV", "INS"):
         raise UnsupportedLayoutEdit(f"{kind} does not specify a single local path")
+    if variant.is_copy_number_only:
+        raise UnsupportedLayoutEdit(f"Copy-number-only {kind} (SVCLAIM=D) lacks an exact junction")
     if variant.imprecise:
         raise UnsupportedLayoutEdit(f"Imprecise {kind} breakpoint")
     if variant.is_breakend_pair:
@@ -373,6 +375,33 @@ def allele_key(variant: Variant) -> tuple[object, ...]:
     key = (*locus, variant.start, variant.end, variant.ref, alt, mate,
            variant.structural_fields())
     return (*key, variant.source_variants) if variant.is_breakend_pair else key
+
+
+def overlap_lookup_loci(variant: Variant) -> tuple[tuple[str, int], ...]:
+    """Reference ``(contig, pos)`` points guaranteed to intersect any indexed match (#982).
+
+    Uses the same local-edit or breakend-junction identity as :func:`allele_key`
+    so matched-normal overlap lookup is symmetric across single breakends and
+    paired typed events (INV, DUP, DEL with insertion).
+    """
+    edit = local_edit(variant)
+    if edit is not None and edit.alt is not None:
+        pos = edit.start0 + 1 if edit.start0 < edit.end0 else edit.start0
+        return ((edit.contig, pos),)
+    build = variant.reference_name
+    if isinstance(variant, StructuralVariant):
+        junction = resolved_breakend(variant)
+        if junction is not None:
+            first = (junction.first.contig, junction.first.position)
+            second = (junction.second.contig, junction.second.position)
+            return (first,) if first == second else (first, second)
+        if variant.breakpoints:
+            return tuple(dict.fromkeys(
+                (allele_contig(c, build, variant.chrm_is_rcrs), p)
+                for c, p in variant.breakpoints
+            ))
+    contig = allele_contig(variant.contig, build, variant.chrm_is_rcrs)
+    return ((contig, getattr(variant, "affected_start", variant.start)),)
 
 
 def realize_haplotype(
