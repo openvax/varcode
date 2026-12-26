@@ -245,11 +245,11 @@ def _registry_bundle() -> tuple[
     }
 
     try:
-        from orfdata import ReferenceORF
+        from orfdata import TranscriptORF
         from orfdata.catalog import CatalogStatus
         from orfdata.rna import ProteinProduct, RNAFeature
         reviewed.update({
-            ReferenceORF,
+            TranscriptORF,
             CatalogStatus,
             ProteinProduct,
             RNAFeature,
@@ -317,7 +317,7 @@ def structural_effect_to_dict(
     orf = schema == "orf_effect_schema" or comparison
     special_types: tuple[type, ...] = (Variant, StructuralVariant)
     if orf:
-        from orfdata import ReferenceORF
+        from orfdata import TranscriptORF
         from pyensembl import Transcript
 
         from ..orf import ORFTranscriptView
@@ -328,7 +328,7 @@ def structural_effect_to_dict(
             record_fields,
         )
         model_types += orf_graph_types()
-        special_types = (ReferenceORF, ORFTranscriptView, Variant, StructuralVariant)
+        special_types = (TranscriptORF, ORFTranscriptView, Variant, StructuralVariant)
 
     def encode(value: Any) -> Any:
         if orf and isinstance(value, Transcript):
@@ -338,7 +338,7 @@ def structural_effect_to_dict(
             if key not in indices:
                 indices[key] = len(nodes)
                 nodes.append(None)  # reserve before following self links
-                if orf and isinstance(value, ReferenceORF):
+                if orf and isinstance(value, TranscriptORF):
                     state = (
                         dict(
                             snapshot=value.to_dict(),
@@ -429,12 +429,12 @@ def structural_effect_from_dict(
     model_types = _model_types()
     special_types: tuple[type, ...] = (Variant, StructuralVariant)
     if schema == "orf_effect_schema":
-        from orfdata import ReferenceORF
+        from orfdata import TranscriptORF
 
         from ..orf import ORFTranscriptView
         from ..orf_serialization import orf_graph_types
         model_types += orf_graph_types()
-        special_types = (ReferenceORF, ORFTranscriptView, Variant, StructuralVariant)
+        special_types = (TranscriptORF, ORFTranscriptView, Variant, StructuralVariant)
     objects: list[Any] = []
     for cls, _, attached in nodes:
         if not objects and cls is not root_class:
@@ -460,7 +460,7 @@ def structural_effect_from_dict(
                 values = decode(node_fields)
                 if cls in (RealizedTranscriptProduct, MutantTranscript):
                     values = restore_product_fields(values, position_cache=position_cache)
-                if schema == "orf_effect_schema" and cls is ReferenceORF and "snapshot" in values:
+                if schema == "orf_effect_schema" and cls is TranscriptORF and "snapshot" in values:
                     restored = cls.from_dict(values["snapshot"], values["transcript"])
                     for name, item in restored.__dict__.items():
                         object.__setattr__(objects[index], name, item)

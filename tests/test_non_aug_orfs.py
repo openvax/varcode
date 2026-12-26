@@ -164,7 +164,7 @@ def test_unsupported_translation_instruction_retains_explicit_failure(unsupporte
     effects = variant.effects(extra_orfs=[reference], raise_on_error=False)
     annotation = effects.orf_annotations[0]
     assert any(isinstance(e, Failure) and e.orf_annotation is annotation for e in effects)
-    assert isinstance(annotation.reference, orfdata.ReferenceORF)
+    assert isinstance(annotation.reference, orfdata.TranscriptORF)
     assert reason in annotation.unresolved_reason
     assert annotation.outcomes == ()
 

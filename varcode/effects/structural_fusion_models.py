@@ -273,7 +273,35 @@ def build_multi_segment_fusion_model(
                 if three_base_prod is not None and three_base_prod.protein_sequence
                 else (str(three_tx.protein_sequence) if three_tx.protein_sequence else None)
             )
-            if three_tx.start_codon_spliced_offsets:
+            if (
+                three_base_prod is not None
+                and three_base_prod.protein_sequence
+                and three_tx.start_codon_positions
+            ):
+                three_base_origins = three_base_prod.evidence.get("genomic_positions", ())
+                three_start_positions = tuple(three_tx.start_codon_positions)
+                three_target_pos = (
+                    max(three_start_positions)
+                    if three_tx.on_backward_strand
+                    else min(three_start_positions)
+                )
+                three_base_cds_start = next(
+                    (i for i, p in enumerate(three_base_origins) if p == three_target_pos),
+                    None,
+                )
+                if three_base_cds_start is not None:
+                    three_base_pos_index = {
+                        p: i for i, p in enumerate(three_base_origins) if p is not None
+                    }
+                    for fused_i in range(three_cdna_offset, len(origin_parts)):
+                        pos = origin_parts[fused_i]
+                        if pos is not None and pos in three_base_pos_index:
+                            base_i = three_base_pos_index[pos]
+                            three_shift = (
+                                base_i - fused_i + cds_start - three_base_cds_start
+                            )
+                            break
+            if three_shift is None and three_tx.start_codon_spliced_offsets:
                 three_cds_start = min(three_tx.start_codon_spliced_offsets)
                 three_shift = (
                     three_ref_start - three_cdna_offset + cds_start - three_cds_start

@@ -18,7 +18,7 @@ from .nucleotides import complement, reverse_complement
 from .transcript_model import predict_transcript_model_effect
 
 if TYPE_CHECKING:
-    from orfdata import InitiationContext, InitiationEfficiency, ORFRecord, ReferenceContext, ReferenceORF
+    from orfdata import InitiationContext, InitiationEfficiency, ORFRecord, ReferenceContext, TranscriptORF
 
 
 def load_orf_catalog(*args, **kwargs):
@@ -40,7 +40,7 @@ def _model_positions(record):
 
 
 def orf_annotation_key(reference):
-    """Return a deduplication identity tuple for a bound ``ReferenceORF``."""
+    """Return a deduplication identity tuple for a bound ``TranscriptORF``."""
     transcript = reference.transcript
     return (reference.context.key, transcript.id,
             getattr(transcript, "versioned_id", transcript.id), reference.source,
@@ -51,9 +51,9 @@ def orf_annotation_key(reference):
 
 
 class ORFTranscriptView:
-    """Transcript-model coding adapter wrapping a bound ``ReferenceORF``.
+    """Transcript-model coding adapter wrapping a bound ``TranscriptORF``.
 
-    Public callers receive a ``ReferenceORF``, whose parent transcript retains
+    Public callers receive a ``TranscriptORF``, whose parent transcript retains
     its annotation identity and biotype. This adapter presents the selected
     coding frame to Varcode's transcript-model engine.
     """
@@ -124,7 +124,7 @@ def bind_orf_reference(
     reference_context: Optional["ReferenceContext"] = None,
     any_transcript: bool = False,
     allow_annotation_release_mismatch: bool = True,
-) -> "ReferenceORF":
+) -> "TranscriptORF":
     """Bind an ``ORFRecord`` to ``transcript`` after checking reference compatibility.
 
     When ``record`` carries a pinned ``reference_context`` from another
@@ -159,7 +159,7 @@ def bind_orf_reference(
 
     Returns
     -------
-    orfdata.ReferenceORF
+    orfdata.TranscriptORF
         Validated reference ORF bound to ``transcript``.
 
     Raises
@@ -170,7 +170,7 @@ def bind_orf_reference(
     """
     if genome_build is not None and genome_build != record.genome_build:
         raise ValueError("ORF assembly mismatch")
-    from orfdata import ReferenceContext, ReferenceORF
+    from orfdata import ReferenceContext, TranscriptORF
     from orfdata.model import match_transcript_id, same_annotation, same_assembly
 
     resolved_context = ReferenceContext.from_genome(
@@ -186,13 +186,13 @@ def bind_orf_reference(
     if cross_release:
         if not any_transcript and match_transcript_id(record.transcript_id, transcript) is None:
             raise ValueError("ORF transcript identity mismatch")
-        return ReferenceORF(
+        return TranscriptORF(
             record,
             transcript,
             context=reference_context,
             any_transcript=True,
         )
-    return ReferenceORF(
+    return TranscriptORF(
         record,
         transcript,
         context=reference_context,
@@ -411,7 +411,7 @@ class ORFAnnotation:
 
     record: Optional["ORFRecord"]
     effect: Optional[MutationEffect]
-    reference: Optional["ReferenceORF"] = None
+    reference: Optional["TranscriptORF"] = None
     variants: tuple = ()
     outcomes: Tuple[ORFOutcome, ...] = ()
     catalogue_metadata: Optional[Mapping] = None
@@ -470,7 +470,7 @@ class ORFProductAnnotation:
     Attribute access retains native objects. Use ``to_dict()`` for JSON export.
     """
 
-    reference: "ReferenceORF"
+    reference: "TranscriptORF"
     status: str
     effect: Optional[MutationEffect] = None
     product: Optional[ORFProduct] = None
@@ -685,7 +685,7 @@ def annotate_bound_orf_variants(
         Known homozygous germline variants.
     metadata : mapping or None, optional
         Optional catalogue metadata attached to the returned annotation.
-    reference : ReferenceORF or None, optional
+    reference : TranscriptORF or None, optional
         Pre-bound reference ORF.
     reference_context : ReferenceContext or None, optional
         Explicit reference context when binding ``record``.
@@ -952,7 +952,7 @@ def annotate_orf_product(reference, product):
 
 
 def annotate_orf_variants(variants, reference, **kwargs):
-    """Annotate variants relative to a validated ``orfdata.ReferenceORF``.
+    """Annotate variants relative to a validated ``orfdata.TranscriptORF``.
 
     The reference's coding fields and ``reference.evidence`` describe the base
     ORF; catalogue ``record``/``model`` are optional. The returned annotation retains that reference and all alternative

@@ -6,7 +6,7 @@ from pathlib import Path
 from types import NotImplementedType
 from typing import Any, assert_type
 
-from orfdata import InitiationEfficiency, ORFRecord, ReferenceORF
+from orfdata import InitiationEfficiency, ORFRecord, TranscriptORF
 from orfdata.models import InitiationComparison, ScoreDelta, titer_site_scorer
 from pyensembl import Exon, Transcript
 
@@ -490,7 +490,7 @@ def check_orf_predictions(annotation: ORFAnnotation) -> None:
 
 def check_bind_orf_reference(record: ORFRecord, transcript: Transcript) -> None:
     bound = bind_orf_reference(record, transcript, "GRCh38")
-    assert_type(bound, ReferenceORF)
+    assert_type(bound, TranscriptORF)
     assert_type(
         bind_orf_reference(
             record,
@@ -498,7 +498,7 @@ def check_bind_orf_reference(record: ORFRecord, transcript: Transcript) -> None:
             any_transcript=True,
             allow_annotation_release_mismatch=False,
         ),
-        ReferenceORF,
+        TranscriptORF,
     )
     bind_orf_reference(record, transcript, 123)  # ty: ignore[invalid-argument-type]
     bind_orf_reference(record, transcript, allow_annotation_release_mismatch="yes")  # ty: ignore[invalid-argument-type]
