@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+import gzip
 from hashlib import file_digest
 import json
 import os
@@ -47,7 +48,7 @@ def reference_fasta_path(genome) -> Path | None:
     reader = getattr(genome, "_fasta_override", None)
     path = getattr(genome, "_fasta_path", None) or (
         getattr(reader, "filename", None) if reader is not None else getattr(genome, "genome_fasta_path", None))
-    return Path(os.fsdecode(path)).resolve() if path else None
+    return Path(os.fsdecode(path)).expanduser().resolve() if path else None
 
 
 def validate_annotation_outputs(variants, outputs, *, germline=None, inputs=()) -> None:
@@ -63,11 +64,15 @@ def validate_annotation_outputs(variants, outputs, *, germline=None, inputs=()) 
         sources.extend(calls.sources)
         genomes = {id(v.genome): v.genome for v in calls}
         sources.extend(reference_fasta_path(g) for g in genomes.values())
-    paths = {Path(os.fsdecode(p)).resolve() for p in sources if isinstance(p, (str, bytes, os.PathLike)) and p}
+    paths = {
+        Path(os.fsdecode(p)).expanduser().resolve()
+        for p in sources
+        if isinstance(p, (str, bytes, os.PathLike)) and p
+    }
     for name, path in outputs.items():
         if path is None:
             continue
-        destination = Path(path).resolve()
+        destination = Path(os.fsdecode(path)).expanduser().resolve()
         if destination in paths or (destination.exists() and any(
                 p.exists() and destination.samefile(p) for p in paths)):
             raise ValueError(f"{name} requires a separate path from inputs and other outputs")
@@ -212,5 +217,12 @@ def annotate_variants(
     }
     result = DNAAnnotation(effects, settings)
     if output_effects_json is not None:
-        Path(output_effects_json).write_text(result.to_json())
+        destination = Path(os.fsdecode(output_effects_json)).expanduser()
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        payload = result.to_json()
+        if destination.suffix == ".gz":
+            with gzip.open(destination, "wt", encoding="utf-8") as handle:
+                handle.write(payload)
+        else:
+            destination.write_text(payload, encoding="utf-8")
     return result

@@ -68,7 +68,7 @@ class ExtraORFInput:
     """Snapshot caller iterables once; preserve collection scope and exclusions."""
 
     def __init__(self, value, *, metadata=None, report_excluded=True):
-        from orfdata import ORFCatalog, ReferenceORF
+        from orfdata import ORFCatalog, TranscriptORF
 
         self.catalog = value if isinstance(value, ORFCatalog) else None
         self.context = getattr(value, "reference", None) if self.catalog is None else None
@@ -82,8 +82,8 @@ class ExtraORFInput:
         self._validated = []
         if self.catalog is not None:
             return
-        self.references = (value,) if isinstance(value, ReferenceORF) else tuple(value)
-        if any(not isinstance(ref, ReferenceORF) for ref in self.references):
+        self.references = (value,) if isinstance(value, TranscriptORF) else tuple(value)
+        if any(not isinstance(ref, TranscriptORF) for ref in self.references):
             raise TypeError("extra_orfs requires an ORFdata catalogue or bound reference ORFs")
         catalog = getattr(value, "catalog", None)
         if catalog is not None:

@@ -137,11 +137,35 @@ def test_archive_writer_protects_all_known_sources(tmp_path, source, alias):
 
 
 def test_archive_writer_allows_independent_destination(tmp_path):
+    import gzip
     from varcode import VariantCollection
 
     dest = tmp_path / "out.json"
     result = annotate_variants(VariantCollection([]), output_effects_json=dest)
     assert DNAAnnotation.from_json(dest.read_bytes()).settings == result.settings
+
+    # Regression for #995: create missing parents and gzip-compress .json.gz outputs.
+    gz_dest = tmp_path / "nested" / "dir" / "out.json.gz"
+    gz_result = annotate_variants(VariantCollection([]), output_effects_json=gz_dest)
+    raw = gz_dest.read_bytes()
+    assert raw[:2] == b"\x1f\x8b"
+    assert DNAAnnotation.from_json(gzip.decompress(raw)).settings == gz_result.settings
+
+
+def test_validate_annotation_outputs_expands_tilde(tmp_path, monkeypatch):
+    """Regression for #995: tilde output paths must not bypass input-overwrite validation."""
+    from varcode import VariantCollection
+    from varcode.annotation import validate_annotation_outputs
+
+    monkeypatch.setenv("HOME", str(tmp_path))
+    source = tmp_path / "input.vcf"
+    source.write_text("##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n")
+    with pytest.raises(ValueError, match="separate path"):
+        validate_annotation_outputs(
+            VariantCollection([]),
+            {"output_effects_json": "~/input.vcf"},
+            inputs=(source,),
+        )
 
 
 def test_cli_rejects_hard_link_between_output_files(tmp_path, capsys):

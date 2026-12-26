@@ -19,7 +19,7 @@ def assert_annotation(before, after):
     assert after.to_dict() == before.to_dict()
     assert type(after.record) is type(before.record)
     if after.reference is not None:
-        assert isinstance(after.reference, orfdata.ReferenceORF)
+        assert isinstance(after.reference, orfdata.TranscriptORF)
         assert after.effect.orf is after.reference
         assert after.reference.context.key == before.reference.context.key
         assert after.reference.transcript.sequence == before.reference.transcript.sequence

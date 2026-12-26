@@ -457,7 +457,7 @@ def test_native_orf_access_does_not_serialize(monkeypatch):
     reference = t.record().bind(t)
     variant = t.variant(6, "A", "G")
     monkeypatch.setattr(ORFAnnotation, "to_dict", unexpected_export)
-    monkeypatch.setattr(orfdata.ReferenceORF, "to_dict", unexpected_export)
+    monkeypatch.setattr(orfdata.TranscriptORF, "to_dict", unexpected_export)
     monkeypatch.setattr("varcode.orf.plain_json_value", unexpected_export)
     result = annotate_orf_variants([variant], reference)
     assert result.reference is reference

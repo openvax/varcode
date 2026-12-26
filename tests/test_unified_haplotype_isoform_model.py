@@ -752,6 +752,29 @@ def test_inherited_insertion_shifts_partner_boundary_only_on_cis_copy(tmp_path):
     assert product_coordinate_map(cis.baseline, cis.mutant)[8:11] == ((8,), (9,), (10,))
 
 
+def test_fusion_three_prime_upstream_germline_indel_preserves_altered_intervals(tmp_path):
+    """Regression for #993: germline indel upstream of 3' breakpoint must not shift 3' baseline."""
+    genome, _ = _make_synthetic_genome(tmp_path)
+    tx_a = genome.transcript_by_id("TXA")
+    tx_b = genome.transcript_by_id("TXB")
+    # 3-bp in-frame germline deletion in TXB exon 1 (upstream of 3' fusion breakpoint 2:150).
+    # TXB exon 1 starts at 2:101; deleting 3 bases at 2:107..109 shortens TXB's baseline protein
+    # upstream of exon 2 without changing the retained fusion protein (TXA ex1 + TXB ex2..3).
+    del_bases = str(tx_b.sequence[6:9])
+    g_3p_upstream_del = Variant("2", 107, del_bases, "", genome=genome)
+    sv_ab = StructuralVariant(
+        "1", 150, "BND", alt="N[2:150[",
+        mate_contig="2", mate_start=150, genome=genome,
+    )
+    phaser_cis = SimpleNamespace(in_cis=lambda v1, v2, transcript=None: True, phase_source="long_read")
+    germline_ctx = GermlineContext.from_variants([g_3p_upstream_del])
+    effect = sv_ab.effect_on_transcript(tx_a, germline=germline_ctx, phase_resolver=phaser_cis)
+    assert isinstance(effect, GeneFusion)
+    assert effect.mutant_protein_sequence == "M" + "A" * 9 + "G" * 20 + "K" * 19
+    # Only the novel fusion junction at residue 10 should be marked altered, NOT the entire 3' partner!
+    assert effect.altered_protein_intervals == ((10, 10),)
+
+
 def test_three_gene_ordered_fusion_chain_with_cis_point_variant(tmp_path):
     genome, _ = _make_synthetic_genome(tmp_path)
     tx_a = genome.transcript_by_id("TXA")
