@@ -31,6 +31,7 @@ from serializable.helpers import (
 
 from ..effect_candidates import EffectCandidate
 from ..product_coordinates import PositionCache, compact_product_fields, restore_product_fields
+from .graph_compaction import compact_effect_graph, expand_effect_graph
 
 if TYPE_CHECKING:
     from .effect_classes import MutationEffect
@@ -410,7 +411,11 @@ def structural_effect_to_dict(
         return value
 
     encode(root)
-    return {schema: 1, "nodes": tuple(nodes)}
+    compacted_nodes, shared_values = compact_effect_graph(nodes)
+    result: dict[str, Any] = {schema: 1, "nodes": tuple(compacted_nodes)}
+    if shared_values:
+        result["shared_values"] = shared_values
+    return result
 
 
 def structural_effect_from_dict(
@@ -430,6 +435,9 @@ def structural_effect_from_dict(
     nodes = state["nodes"]
     if not nodes:
         raise ValueError("Effect root class does not match archive")
+    shared_values = state.get("shared_values")
+    if shared_values is not None:
+        nodes = expand_effect_graph(nodes, shared_values)
     model_types = _model_types()
     special_types: tuple[type, ...] = (Variant, StructuralVariant)
     if schema == "orf_effect_schema":
