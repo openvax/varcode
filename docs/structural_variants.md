@@ -307,7 +307,10 @@ Use the DNA effect predictor for splice disruption and structural alternatives.
 
 Read `ambiguity_reasons` with any partial result. `incomplete_germline`
 means that even a match to a modeled copy is conditional.
-`uncertain_phase` identifies a match that depends on the assignment.
+`uncertain_phase` identifies a match that depends on the assignment. Two
+residues can each occur on a normal copy in every assignment but occur
+together on one copy in only some assignments. The window then stays
+ambiguous and `normal_matches` lists the copies containing the whole peptide.
 `unknown_residue`, `no_normal_translation` and `incomplete_normal_protein`
 distinguish gaps in the candidate from gaps in the normal protein panel.
 
@@ -348,8 +351,8 @@ result as a comparison with reference isoforms.
   mapped insertion. The original sequences, positions and evidence remain
   on `path.product` and `path.source`. Read `path.product.base_origins`
   for contig, one-based position and strand in cDNA order. Unknown origins stay ambiguous.
-- `peptides` includes changed windows, spans of new or uncertain junctions
-  and combinations absent from every supplied protein. Each peptide is
+- `peptides` includes changed windows, spans of new or uncertain junctions,
+  phase-dependent matches and combinations absent from every supplied protein. Each peptide is
   tested as a whole at every position. `normal_matches` indexes matching
   proteins in `comparison.normals`. Partial or unavailable normal proteins
   block negative calls. An unknown reading frame gives no peptide windows.

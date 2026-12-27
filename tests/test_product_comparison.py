@@ -341,6 +341,31 @@ def test_compare_products_germline_cli_keeps_all_copies_and_junction_coordinates
         assert path["peptides"][0]["ambiguous_junctions"] == [258]
 
 
+def test_whole_peptide_match_can_depend_on_phase_with_known_origins(tmp_path):
+    from varcode import germline_transcript_products
+
+    tx = vps13b()
+    rows = [(99013811, "C", "G", "0/1:."), (99013814, "T", "C", "0/1:.")]
+    normals = germline_transcript_products(tx, normal_vcf(tmp_path, rows))
+    candidate, = [p for p in normals if len(p.evidence["variants"]) == 2]
+
+    # The substitutions at residues 7 and 8 occur separately in one assignment
+    # and together in the other. Only 9-mers spanning both depend on phase.
+    for panel in (normals, normals[::-1]):
+        path, = compare_transcript_products([candidate], normals=panel).paths
+        assert not path.novel_residues and not path.ambiguous_residues
+        assert [w.start for w in path.peptides] == list(range(8))
+        for window in path.peptides:
+            assert window.status == "ambiguous"
+            assert window.ambiguity_reasons == ("uncertain_phase",)
+            assert window.normal_matches == (panel.index(candidate),)
+
+    # A jointly phased call establishes an exact match on a single copy.
+    phased = [(pos, ref, alt, "0|1:8") for pos, ref, alt, _ in rows]
+    known = germline_transcript_products(tx, normal_vcf(tmp_path, phased))
+    assert not compare_transcript_products([candidate], normals=known).paths[0].peptides
+
+
 def test_only_phase_dependent_peptide_matches_remain_ambiguous(tmp_path):
     from varcode import germline_transcript_products
 

@@ -1,5 +1,9 @@
 # Change Log
 
+## v15.21.7
+
+- Retain ambiguous peptide windows when only some normal phase assignments contain the whole sequence, even with fully mapped residues and junctions (#998).
+
 ## v15.21.6
 
 - Protect separate phasing VCFs from archive overwrites, including symlinks and hard links. Record the phasing sources and the resolved germline sample in DNA annotation settings (#999, #1000).

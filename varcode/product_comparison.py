@@ -343,7 +343,8 @@ class PeptideWindow:
     forward frames of the available sequence, without a translation claim.
     ``ambiguity_reasons`` explains an unresolved peptide comparison.
     Residue intervals are zero-based and half-open **within the peptide**.
-    They can all be empty when only the junction is new.
+    They can all be empty when only the junction is new or when the
+    whole peptide matches only under some phase assignments.
     """
 
     start: int
@@ -711,6 +712,8 @@ class NormalPanel:
 
     def peptide_windows(self, protein, start, lengths, joins, uncertain_joins, residues, unknown, shifted):
         """Test whole peptides, including combinations of individually familiar residues."""
+        # Many windows match the same set of copies. Resolve their phase once.
+        phase_independent: dict[tuple[int, ...], bool] = {}
         for length in lengths:
             if length > len(protein):
                 continue
@@ -723,13 +726,15 @@ class NormalPanel:
                 affected.update(range(max(0, (cut-start)//3-length+1), (cut-start+2)//3))
             for i in range(len(protein) - length + 1):
                 peptide = protein[i:i+length]
-                if i not in affected and peptide in normal_peptides:
+                matches = normal_peptides.get(peptide, ())
+                if matches not in phase_independent:
+                    phase_independent[matches] = self.phase_independent_match(matches)
+                if i not in affected and phase_independent[matches]:
                     continue
                 lo = start + 3 * i
                 hi = lo + 3 * length
                 across = tuple(c for c in joins if lo < c < hi)
                 uncertain = tuple(c for c in uncertain_joins if lo < c < hi)
-                matches = normal_peptides.get(peptide, ())
                 reasons = []
                 possible = ()
                 if not set(peptide) <= AMINO_ACIDS:
@@ -738,10 +743,9 @@ class NormalPanel:
                 else:
                     if self.sparse:
                         reasons.append("incomplete_germline")
-                    if matches:
-                        if not self.phase_independent_match(matches):
-                            reasons.append("uncertain_phase")
-                    elif self.missing_protein:
+                    if matches and not phase_independent[matches]:
+                        reasons.append("uncertain_phase")
+                    elif not matches and self.missing_protein:
                         possible = self.possible_encodings(peptide)
                         reasons.append("incomplete_normal_protein" if self.incomplete
                                        else "no_normal_translation")
@@ -779,6 +783,8 @@ def compare_transcript_products(
         Paths in input order (empty for empty predictions) and the panel in
         supplied order followed by paired baselines. Novelty is relative to
         this panel. Missing origin or frame evidence remains ambiguous.
+        A whole peptide matching only some normal phase assignments is
+        reported as ambiguous even when all individual residues match.
 
     Raises
     ------
