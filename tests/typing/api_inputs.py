@@ -517,7 +517,12 @@ def check_capture_and_ranking(calls: VariantCollection, effects: EffectCollectio
 def check_dna_archive(calls: VariantCollection) -> None:
     from varcode import DNAAnnotation, annotate_variants
 
-    result = assert_type(annotate_variants(calls), DNAAnnotation)
+    from varcode import VCFPhaseResolver
+
+    resolver = VCFPhaseResolver(calls, sample="T")
+    assert_type(resolver.sample, str)
+    assert_type(resolver.sources, frozenset[str])
+    result = assert_type(annotate_variants(calls, phase_resolver=resolver), DNAAnnotation)
     assert_type(result.select(one_per_variant=True), EffectCollection)
     assert_type(DNAAnnotation.from_json(result.to_json()), DNAAnnotation)
 

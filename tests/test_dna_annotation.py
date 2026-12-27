@@ -100,6 +100,64 @@ def test_b16_and_dynll2_on_original_annotation_releases(tmp_path):
     assert {"c17norep133", "c17riboseqorf123"} <= {a.orf_id for a in data.effects.orf_annotations}
 
 
+@pytest.mark.parametrize(("names", "requested", "expected"), [
+    (["NORMAL"], None, "NORMAL"),
+    (["T", "NORMAL"], "NORMAL", "NORMAL"),
+    (["T", "NORMAL"], None, None),
+    ([], None, None),
+])
+def test_archive_records_effective_germline_sample(tmp_path, names, requested, expected):
+    from varcode import GermlineContext, VariantCollection, load_vcf
+
+    path = tmp_path / "normal.vcf"
+    columns = ["#CHROM", "POS", "ID", "REF", "ALT", "QUAL", "FILTER", "INFO"]
+    row = ["1", "10", ".", "A", "C", ".", "PASS", "."]
+    if names:
+        columns.extend(["FORMAT", *names])
+        row.extend(["GT", *(["0/1"] * len(names))])
+    path.write_text("##fileformat=VCFv4.2\n" + "\t".join(columns) + "\n" + "\t".join(row) + "\n")
+    context = GermlineContext.from_variants(
+        load_vcf(str(path), genome=81), metadata={"sample": requested})
+    result = annotate_variants(VariantCollection([]), germline=context)
+    restored = DNAAnnotation.from_json(result.to_json())
+    assert restored.settings["germline"]["sample"] == expected
+
+
+@pytest.mark.parametrize("alias", ["direct", "symlink", "hardlink", "distinct"])
+def test_archive_protects_separate_phasing_vcf(tmp_path, monkeypatch, alias):
+    from varcode import VariantCollection, load_vcf
+
+    path = tmp_path / "phase.vcf"
+    path.write_text(
+        "##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tT\n"
+        "1\t10\t.\tA\tC\t.\tPASS\t.\tGT:PS\t1|0:10\n"
+        "1\t12\t.\tA\tG\t.\tPASS\t.\tGT:PS\t0|1:10\n")
+    original = path.read_bytes()
+    monkeypatch.chdir(tmp_path)
+    phasing = load_vcf(path.name, genome=81)
+    resolver = VCFPhaseResolver(phasing, sample="T")
+    assert resolver.in_cis(*phasing) is False
+    monkeypatch.chdir(tmp_path.parent)
+    output = tmp_path / "archive.json"
+    if alias == "symlink":
+        output.symlink_to(path)
+    elif alias == "hardlink":
+        output.hardlink_to(path)
+    elif alias == "direct":
+        output = path
+
+    calls = VariantCollection([])
+    if alias == "distinct":
+        annotate_variants(calls, phase_resolver=resolver, output_effects_json=output)
+        phase = DNAAnnotation.from_json(output.read_bytes()).settings["phase"]
+        assert phase["sources"] == [str(path)]
+        assert phase["sample"] == "T"
+    else:
+        with pytest.raises(ValueError, match="separate path"):
+            annotate_variants(calls, phase_resolver=resolver, output_effects_json=output)
+    assert path.read_bytes() == original
+
+
 @pytest.mark.parametrize("alias", ["direct", "hardlink", "symlink"])
 @pytest.mark.parametrize("source", ["somatic", "normal", "fasta"])
 def test_archive_writer_protects_all_known_sources(tmp_path, source, alias):

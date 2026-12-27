@@ -409,6 +409,16 @@ class VCFPhaseResolver:
         self._collection = variant_collection
         self._sample = sample
 
+    @property
+    def sample(self) -> str:
+        """Sample selected for genotype and phase queries."""
+        return self._sample
+
+    @property
+    def sources(self) -> frozenset[str]:
+        """Source paths of the backing calls, even when no variants were retained."""
+        return frozenset(self._collection.sources)
+
     def sample_calls(self, variant):
         """Return this sample's source calls after checking allele concordance."""
         try:
