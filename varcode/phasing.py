@@ -350,14 +350,18 @@ def copy_slots(gt: Genotype, alt_index: int) -> CopySlots:
 
 
 def shared_copy(left: CopySlots, right: CopySlots) -> bool | None:
-    """Compare two phased ALT carriers in one source, block and ploidy."""
+    """Compare observed and possible ALT slots within one phased block.
+
+    A shared called ALT proves cis. Trans requires disjoint possible
+    carriers even if every uncalled slot carried the corresponding ALT.
+    """
     a, missing_a = left
     b, missing_b = right
     if not set(a).isdisjoint(b):
         return True
-    if not set(a).isdisjoint(missing_b) or not set(b).isdisjoint(missing_a):
-        return None
-    return False
+    if set(a + missing_a).isdisjoint(b + missing_b):
+        return False
+    return None
 
 
 class VCFPhaseResolver:
@@ -369,11 +373,11 @@ class VCFPhaseResolver:
     ``PS`` phase-set identifier, and the per-haplotype allele indices
     in :attr:`Genotype.alleles`.
 
-    Two variants are **cis** when they sit in the same phase set on
-    the same haplotype slot, **trans** when they sit in the same
-    phase set on different slots, and the resolver returns ``None``
-    ("no evidence") for variants that aren't both phased, don't share
-    a phase set, or lack called alleles.
+    Within a phase set, two variants are **cis** if both ALTs are
+    observed on a shared copy and **trans** if no copy could carry
+    both. The resolver returns ``None`` when the relationship is
+    unresolved, including when a copy is uncalled at both loci and
+    no other copy establishes cis.
 
     Compatible with any tool that writes standard-shaped VCF:
     WhatsHap, HapCUT2, DeepVariant, GATK HaplotypeCaller, long-read
@@ -434,8 +438,10 @@ class VCFPhaseResolver:
 
         Fully called homozygous ALT shares a copy with every carrier on
         the same contig. Otherwise require a joint phased observation.
-        Return None without evidence. Contradictory allele calls or
-        joint phase observations raise GenotypeConflictError.
+        Return None when the evidence is insufficient, including when
+        only uncalled slots could establish cis. Raise GenotypeConflictError
+        if sources disagree on allele calls or give opposite definitive
+        phase assignments.
         """
         if v1.contig != v2.contig:
             return None

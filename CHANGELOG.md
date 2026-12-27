@@ -1,5 +1,9 @@
 # Change Log
 
+## v15.21.8
+
+- Leave relative phase unresolved when both loci are uncalled on a possible shared copy. Preserve observed cis groups and avoid false cross-source conflicts (#997).
+
 ## v15.21.7
 
 - Retain ambiguous peptide windows when only some normal phase assignments contain the whole sequence, even with fully mapped residues and junctions (#998).

@@ -402,6 +402,49 @@ def test_triploid_shared_alt_slot_is_cis(tmp_path):
     assert r.in_cis(b, c) is False
 
 
+@pytest.mark.parametrize("left,right,expected", [
+    ("1|0|.", "0|1|.", None),   # Both calls could carry ALT on the third copy.
+    ("1|0|1", "0|1|1", True),
+    ("1|0|0", "0|1|0", False),
+    ("1|0|.", "1|0|.", True),   # An observed overlap takes precedence.
+    ("1|0|.", "0|1|1", None),
+    ("1|0|.", "0|1|0", False),
+    ("1|0|.|0", "0|1|0|.", False),  # Missing copies cannot overlap.
+])
+def test_partial_polyploid_phase_requires_observed_or_impossible_overlap(
+        tmp_path, left, right, expected):
+    calls = _load_synthetic_phased_vcf(tmp_path, "partial", [
+        f"1 100 . A C . PASS . GT:PS {left}:10",
+        f"1 110 . G T . PASS . GT:PS {right}:10",
+    ])
+    a, b = calls
+    resolver = VCFPhaseResolver(calls, "S")
+    assert resolver.in_cis(a, b) is expected
+    assert resolver.in_cis(b, a) is expected
+    if expected is True:
+        assert resolver.cis_groups([a, b]) == ((a, b),)
+        assert resolver.phased_partners(a) == (b,)
+    else:
+        assert resolver.cis_groups([a, b]) == ()
+        assert resolver.phased_partners(a) == ()
+
+
+def test_shared_missing_copy_does_not_contradict_cis_in_another_source(tmp_path):
+    uncertain = _load_synthetic_phased_vcf(tmp_path, "uncertain", [
+        "1 100 . A C . PASS . GT:PS 1|0|.:10",
+        "1 110 . G T . PASS . GT:PS 0|1|.:10",
+    ])
+    together = _load_synthetic_phased_vcf(tmp_path, "together", [
+        "1 100 . A C . PASS . GT:PS 1|0|.:20",
+        "1 110 . G T . PASS . GT:PS 1|0|.:20",
+    ])
+    a, b = uncertain
+    for calls in (uncertain.union(together), together.union(uncertain)):
+        resolver = VCFPhaseResolver(calls, "S")
+        assert resolver.in_cis(a, b) is True
+        assert resolver.cis_groups([a, b]) == ((a, b),)
+
+
 def test_gt_only_phased_records_share_implicit_chromosome_phase_set(tmp_path):
     """Phased GT-only records without PS share an implicit chromosome-wide phase set (#845)."""
     for explicit in (False, True):
