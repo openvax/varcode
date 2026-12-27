@@ -1,5 +1,10 @@
 # Change Log
 
+## v15.21.6
+
+- Protect separate phasing VCFs from archive overwrites, including symlinks and hard links. Record the phasing sources and the resolved germline sample in DNA annotation settings (#999, #1000).
+- Store repeated PyEnsembl transcripts once per effect graph while preserving distinct transcript objects and reading older archives with inline transcripts (#1004, #1007).
+
 ## v15.21.1
 
 - Reject explicitly supplied degenerate `INFO/END <= POS` values on symbolic `DEL`/`DUP`/`INV`/`CNV` records in `symbolic_span_end` rather than silently overriding them from `SVLEN`, while preserving VCF 4.5 `SVLEN`-only rows (without `END`) and mixed-length multiallelic rows (`END > POS`) (#989).

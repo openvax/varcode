@@ -248,7 +248,11 @@ cannot establish identity. Extra ORFs are disabled unless requested. With
 `--extra-orfs all` or an evidence filter, check each reference for an unavailable
 catalogue, a partial installation reported in `missing`, and excluded placements.
 An assessed catalogue may have no matches. Sample identifiers and local paths
-are part of the archive.
+are part of the archive. When a germline context is present,
+`settings["germline"]["sample"]` records the selected or sole sample and is
+null when unresolved. With a `VCFPhaseResolver`, `settings["phase"]["sources"]`
+lists its backing VCFs. Archive output must be separate from these inputs,
+including when the primary collection is empty.
 
 The default failure policy retains missing contigs and raises on reference
 mismatches. `--skip-errors` retains both. Diagnostics survive coding and ranking

@@ -3,7 +3,8 @@
 import json
 
 import pytest
-from pyensembl import cached_release
+from pyensembl import Transcript, cached_release
+from serializable.helpers import to_json
 
 from varcode import (
     EffectCandidate,
@@ -22,6 +23,7 @@ from varcode.effects import Substitution
 from varcode.effects.graph_compaction import (
     apply_sequence_edits,
     diff_sequence,
+    expand_effect_graph,
 )
 
 
@@ -154,11 +156,17 @@ def test_multi_hypothesis_long_transcript_graph_compacts_dramatically_and_lossle
     effect.candidates = (EffectCandidate(effect=effect, outcomes=tuple(outcomes)),)
 
     archive = effect_to_json(effect)
-    # Without compaction, 128 x (60 KB cDNA + 20 KB protein + 30 KB runs) > 14 MB.
-    assert len(archive) < 700_000, f"Expected <700 KB compacted archive, got {len(archive):,} bytes"
+    # Compare against the same graph without value pooling, even allowing
+    # the baseline to benefit from sharing the reference transcript.
+    state = effect.to_dict()
+    nodes = expand_effect_graph(state["nodes"], state["shared_values"])
+    unpooled = to_json({"effect_graph_schema": 1, "nodes": tuple(nodes)})
+    assert len(archive) * 50 < len(unpooled)
 
     restored = effect_from_json(archive)
     assert restored._original_protein_sequence == base_prot
+    assert restored.transcript is restored.mutant_transcript.reference_transcript
+    assert restored.transcript is restored.candidates[0].outcomes[-1].baseline.transcript
     assert len(restored.candidates[0].outcomes) == 32
     for orig, rec in zip(outcomes, restored.candidates[0].outcomes):
         assert rec.baseline.cdna_sequence == orig.baseline.cdna_sequence
@@ -191,8 +199,28 @@ def test_real_cftr_multi_hypothesis_round_trip_and_invalid_pool_rejection():
     restored = effect_from_json(effect_to_json(effect))
     assert restored.to_dict() == state
 
-    # Backwards-compat: uncompacted graph without shared_values still decodes.
+    # An explicitly present but unusable pool must be rejected.
     with pytest.raises(ValueError, match="shared_values"):
         type(effect).from_dict({**state, "shared_values": "bad"})
     with pytest.raises(ValueError, match="shared_values"):
         type(effect).from_dict({**state, "shared_values": []})
+
+
+def test_inline_transcript_and_distinct_equal_ids():
+    from varcode.effects.structural_serialization import structural_effect_to_dict
+
+    genome = cached_release(81)
+    tx = genome.transcript_by_id("ENST00000003084")
+    variant = Variant("7", 117531100, "T", "A", genome)
+    effect = Substitution(variant, tx, 158, "L", "M")
+
+    # Schema 1 before pooling stored transcripts inline.
+    legacy = {"effect_graph_schema": 1, "nodes": ((Substitution, effect.to_dict(), {}),)}
+    assert Substitution.from_dict(legacy).transcript.to_dict() == tx.to_dict()
+
+    alternate = Transcript(**{**tx.to_dict(), "transcript_name": "alternate"})
+    effect.mutant_transcript = MutantTranscript(reference_transcript=alternate)
+    state = structural_effect_to_dict(effect, schema="effect_graph_schema")
+    restored = Substitution.from_dict(state)
+    assert restored.transcript.name == tx.name
+    assert restored.mutant_transcript.reference_transcript.name == "alternate"

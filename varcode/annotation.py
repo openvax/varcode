@@ -16,6 +16,7 @@ from .defaults import DEFAULT_RAISE_ON_ERROR
 from .effects import EffectCollection, Failure
 from .effects.structural_serialization import effect_collection_from_serializable_repr
 from .extra_orfs import GenomeExtraORFs, prepare_extra_orfs
+from .phasing import VCFPhaseResolver
 from .reference_metadata import reference_metadata
 from .variant_collection import VariantCollection
 from .version import __version__
@@ -182,8 +183,9 @@ def annotate_variants(
         JSON-compatible loading options supplied by the caller.
     output_effects_json : path-like, optional
         Write the complete native archive before selecting a display view.
-        A path shared with a known input, including a hard link or symlink,
-        raises ValueError before annotation.
+        A path shared with a known input (including a separate VCF used by
+        VCFPhaseResolver) raises ValueError before annotation. This check
+        includes hard links and symlinks.
 
     Returns
     -------
@@ -193,9 +195,11 @@ def annotate_variants(
     """
     if stage not in ("input", "phase_refined"):
         raise ValueError("Expected input or phase_refined stage")
+    vcf_phase = isinstance(phase_resolver, VCFPhaseResolver)
+    phase_sources = sorted(map(str, phase_resolver.sources)) if vcf_phase else []
     validate_annotation_outputs(
         variants, {"output_effects_json": output_effects_json}, germline=germline,
-        inputs=((input_settings or {}).get("interval_list"),))
+        inputs=((input_settings or {}).get("interval_list"), *phase_sources))
     prepared = prepare_extra_orfs(extra_orfs)
     genomes = {id(v.genome): v.genome for v in variants}
     effects = variants.effects(extra_orfs=prepared, germline=germline, phase_resolver=phase_resolver,
@@ -207,13 +211,15 @@ def annotate_variants(
         "references": [reference_scope(g, prepared) for g in genomes.values()],
         "input": input_settings or {}, "sources": sorted(map(str, variants.sources)),
         "germline": None if germline is None else {
-            "sample": germline.metadata.get("sample"), "window_bp": germline.metadata.get("window_bp"),
+            "sample": germline.sample, "window_bp": germline.metadata.get("window_bp"),
             "completeness": germline.completeness.value, "max_phase_hypotheses": germline.max_phase_hypotheses,
             "sources": sorted(map(str, germline.variants.sources)),
         },
         "phase": None if phase_resolver is None else {
             "resolver": type(phase_resolver).__qualname__, "source": getattr(phase_resolver, "phase_source", None),
-            "sample": getattr(phase_resolver, "_sample", None)},
+            "sample": phase_resolver.sample if vcf_phase else getattr(phase_resolver, "_sample", None),
+            "sources": phase_sources,
+        },
     }
     result = DNAAnnotation(effects, settings)
     if output_effects_json is not None:

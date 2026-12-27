@@ -309,6 +309,8 @@ def structural_effect_to_dict(
         root: Any, *, schema: str = "structural_effect_schema",
 ) -> dict[str, Any]:
     """Archive a native graph, or project one inert ``orf_comparison_schema`` outcome."""
+    from pyensembl import Transcript
+
     from ..effect_hypotheses import RealizedTranscriptProduct
     from ..mutant_transcript import MutantTranscript
     from ..structural_variant import StructuralVariant
@@ -320,10 +322,9 @@ def structural_effect_to_dict(
     model_types = _model_types()
     comparison = schema == "orf_comparison_schema"
     orf = schema == "orf_effect_schema" or comparison
-    special_types: tuple[type, ...] = (Variant, StructuralVariant)
+    special_types: tuple[type, ...] = (Variant, StructuralVariant, Transcript)
     if orf:
         from orfdata import TranscriptORF
-        from pyensembl import Transcript
 
         from ..orf import ORFTranscriptView
         from ..orf_serialization import (
@@ -362,7 +363,9 @@ def structural_effect_to_dict(
                 if orf and isinstance(value, ORFTranscriptView):
                     nodes[indices[key]] = (type(value), encode(dict(reference=value.reference_orf)), {})
                     return EffectReference(indices[key])
-                if isinstance(value, Variant):
+                # The same transcript can appear in many products. Key by
+                # object identity, since equal IDs can carry different metadata.
+                if isinstance(value, Variant) or type(value) is Transcript:
                     state = value.to_dict()
                     if orf:
                         state = {**state, "genome": ReferenceGenomeSnapshot.capture(value.genome)}
@@ -422,6 +425,8 @@ def structural_effect_from_dict(
         root_class: type, state: Mapping[str, Any], *, schema: str = "structural_effect_schema",
 ) -> Any:
     """Reconstruct a validated native effect graph from ``state``."""
+    from pyensembl import Transcript
+
     from ..effect_hypotheses import RealizedTranscriptProduct
     from ..mutant_transcript import MutantTranscript
     from ..structural_variant import StructuralVariant
@@ -439,7 +444,7 @@ def structural_effect_from_dict(
     if shared_values is not None:
         nodes = expand_effect_graph(nodes, shared_values)
     model_types = _model_types()
-    special_types: tuple[type, ...] = (Variant, StructuralVariant)
+    special_types: tuple[type, ...] = (Variant, StructuralVariant, Transcript)
     if schema == "orf_effect_schema":
         from orfdata import TranscriptORF
 
@@ -454,7 +459,7 @@ def structural_effect_from_dict(
         if not isinstance(cls, type) or not (
                 issubclass(cls, MutationEffect) or cls in model_types + special_types):
             raise ValueError("Effect graph contains an unsupported class")
-        if cls in model_types and attached:
+        if (cls in model_types or cls is Transcript) and attached:
             raise ValueError("Unexpected transcript-model attachment")
         objects.append(object.__new__(cls))
     started: set[int] = set()
