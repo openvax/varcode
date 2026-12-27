@@ -479,3 +479,64 @@ def test_pre_14_legacy_archive_aliases_are_rejected():
     }
     with pytest.raises(ValueError, match="Unsupported class or function metadata"):
         effect_from_json(json.dumps(legacy_payload))
+
+
+def test_serializable_2_escaped_dicts_and_strenum_roundtrip():
+    """serializable 2.0 escaped plain dicts and StrEnum members round-trip safely through the allowlist."""
+    from collections import OrderedDict
+    from varcode import ProteinCompleteness
+
+    genome = cached_release(81)
+    transcript = genome.transcript_by_id("ENST00000003084")
+    effect = Variant("7", 117531100, "T", "A", genome).effect_on_transcript(transcript)
+    effect.candidate_evidence = {
+        "completeness": ProteinCompleteness.START_TO_STOP,
+        "meta_like": {"__name__": "int", "__module__": "builtins"},
+        "class_like": {"__class__": "plain_label"},
+        "ordered_meta": OrderedDict([("__name__", "system"), ("__module__", "os")]),
+        "serialized_keys_like": {
+            "__serialized_keys__": ["1"],
+            "__serialized_keys__element_0": "a",
+        },
+    }
+
+    encoded = effect_to_json(effect)
+    restored = effect_from_json(encoded)
+    restored_from_repr = effect_from_serializable_repr(json.loads(encoded))
+    for decoded in (restored, restored_from_repr):
+        assert decoded.candidate_evidence["completeness"] is ProteinCompleteness.START_TO_STOP
+        assert decoded.candidate_evidence["meta_like"] == {
+            "__name__": "int",
+            "__module__": "builtins",
+        }
+        assert decoded.candidate_evidence["class_like"] == {"__class__": "plain_label"}
+        assert decoded.candidate_evidence["ordered_meta"] == {
+            "__name__": "system",
+            "__module__": "os",
+        }
+        assert decoded.candidate_evidence["serialized_keys_like"] == {
+            "__serialized_keys__": ["1"],
+            "__serialized_keys__element_0": "a",
+        }
+
+    # Direct OrderedDict escaped wrapper preserves OrderedDict type in safe decoder.
+    from serializable import to_serializable_repr
+    from varcode.effects.structural_serialization import (
+        _registry_bundle,
+        _safe_from_serializable_repr_any,
+    )
+
+    od_payload = OrderedDict([("__name__", "system"), ("__module__", "os")])
+    decoded_od = _safe_from_serializable_repr_any(
+        to_serializable_repr(od_payload), *_registry_bundle()
+    )
+    assert decoded_od == od_payload
+    assert type(decoded_od) is OrderedDict
+
+    # Malformed escaped dict wrapper (duplicate keys) must fail loudly.
+    bad_dict_wrapper = {
+        "__class__": {"__module__": "builtins", "__name__": "dict"},
+        "__value__": [["a", 1], ["a", 2]],
+    }
+    with pytest.raises(ValueError, match="same key"):
+        effect_from_serializable_repr(bad_dict_wrapper)

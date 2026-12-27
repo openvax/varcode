@@ -70,6 +70,7 @@ _ALTERNATIVE_FIELDS = {
 
 _PRIMITIVE_TYPES = (type(None), bool, int, float, str)
 _COLLECTIONS_BUILT_FROM_VALUE = (set, frozenset, tuple)
+_MAPPINGS_BUILT_FROM_ITEMS = (dict, OrderedDict)
 
 
 _INIT_PARAM_CACHE: dict[type[Any], frozenset[str]] = {}
@@ -146,6 +147,7 @@ def _effect_graph_types() -> frozenset[type]:
     from . import effect_classes
     from ..effect_hypotheses import SpliceAxis
     from ..germline_phasing import PhasePartition
+    from ..protein_completeness import ProteinCompleteness
 
     return frozenset({
         *(getattr(effect_classes, name) for name in effect_classes.__all__),
@@ -153,6 +155,7 @@ def _effect_graph_types() -> frozenset[type]:
         EffectCandidate,
         SpliceAxis,
         PhasePartition,
+        ProteinCompleteness,
         *_model_types(),
     })
 
@@ -202,6 +205,7 @@ def _registry_bundle() -> tuple[
     from .effect_collection import EffectCollection
 
     reviewed: set[type] = {
+        dict,
         tuple,
         set,
         frozenset,
@@ -546,7 +550,7 @@ def _safe_from_reconstructed_dict(
     state = dict(x)
     del state["__class__"]
     if issubclass(class_object, Enum):
-        if "__member__" in state:
+        if "__member__" in state and len(state) == 1:
             member = state["__member__"]
             if not isinstance(member, str):
                 raise ValueError(f"Invalid enum member {member!r} for {class_object.__qualname__}")
@@ -556,10 +560,42 @@ def _safe_from_reconstructed_dict(
                 raise ValueError(
                     f"{class_object.__qualname__} has no member named {member!r}"
                 ) from None
-        if "__value__" in state:
+        if "__value__" in state and len(state) == 1:
             return class_object(state["__value__"])
-    elif "__value__" in state and class_object in _COLLECTIONS_BUILT_FROM_VALUE:
-        return class_object(state["__value__"])
+        if "__member__" in state or "__value__" in state:
+            raise ValueError(
+                f"Malformed serialized enum representation for {class_object.__qualname__}"
+            )
+    elif class_object in _COLLECTIONS_BUILT_FROM_VALUE:
+        if len(state) == 1 and "__value__" in state:
+            raw_items = state["__value__"]
+            if not isinstance(raw_items, list):
+                raise ValueError(
+                    f"Expected {class_object.__qualname__} __value__ to be a list, "
+                    f"got {type(raw_items).__qualname__}"
+                )
+            return class_object(raw_items)
+        raise ValueError(f"Malformed serialized {class_object.__qualname__} representation")
+    elif class_object in _MAPPINGS_BUILT_FROM_ITEMS:
+        if len(state) == 1 and "__value__" in state:
+            raw_items = state["__value__"]
+            if not isinstance(raw_items, list):
+                raise ValueError(
+                    f"Expected {class_object.__qualname__} __value__ to be a list of "
+                    f"[key, value] pairs, got {type(raw_items).__qualname__}"
+                )
+            restored = class_object()
+            for entry in raw_items:
+                if not isinstance(entry, list) or len(entry) != 2:
+                    raise ValueError(
+                        f"Expected {class_object.__qualname__} item to be a [key, value] pair"
+                    )
+                k, v = entry
+                if k in restored:
+                    raise ValueError("Distinct serialized dictionary keys decoded to the same key")
+                restored[k] = v
+            return restored
+        raise ValueError(f"Malformed serialized {class_object.__qualname__} representation")
     if hasattr(class_object, "from_dict"):
         return class_object.from_dict(state)
     return class_object(**state)
