@@ -398,7 +398,10 @@ def test_local_titer_ensemble_brca2_unchanged_context_and_changed_route():
         assert score.ref_value == pytest.approx(expected, abs=1e-5)
         assert score.alt_value == pytest.approx(score.ref_value, abs=1e-6)
         assert site.route_changed and site.frame_start == 496
-        assert site.model_conflicts and site.leading_start is None
+        assert site.model_conflicts == (
+            "experimental_model_conflict:noderer2014_favors_449_vs_titer_context_favors_496",
+        )
+        assert site.leading_start == 449
 
 
 def test_unsupported_genetic_code_does_not_silently_use_standard():
