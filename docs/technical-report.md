@@ -6,7 +6,7 @@ Unified mutant-transcript modeling, polyploid and germline phasing, structural-v
 
 *¹ Personalized Immunotherapy Research Lab (PIRL), Lineberger Comprehensive Cancer Center, University of North Carolina at Chapel Hill, Chapel Hill, NC, USA · ² Hammer Lab, Department of Genetics and Genomic Sciences, Icahn School of Medicine at Mount Sinai, New York, NY, USA · \*Correspondence: alex.rubinsteyn@unc.edu*
 
-**Varcode 15.21.7 · December 27, 2026** · [Download Technical Report PDF](assets/technical-report/varcode-technical-report.pdf) · [Download Word](assets/technical-report/varcode-technical-report.docx) · [Preprint PDF](https://github.com/openvax/varcode/blob/main/preprint/varcode-preprint-main.pdf) · [Benchmark suite](https://github.com/openvax/varcode/blob/main/benchmarks/technical_report/run_benchmarks.py)
+**Varcode 15.21.8 · December 27, 2026** · [Download Technical Report PDF](assets/technical-report/varcode-technical-report.pdf) · [Download Word](assets/technical-report/varcode-technical-report.docx) · [Preprint PDF](https://github.com/openvax/varcode/blob/main/preprint/varcode-preprint-main.pdf) · [Benchmark suite](https://github.com/openvax/varcode/blob/main/benchmarks/technical_report/run_benchmarks.py)
 
 ### Abstract
 
@@ -150,6 +150,8 @@ Out of **398** coding somatic variants in HCC1395, composing matched germline va
 Multi-variant phasing fails when it relies on transitive closure of pairwise `in_cis(v1, v2)` queries. Even in diploid genomes, a homozygous-alt allele `C` (`1|1`) is in cis with both `A` (`1|0`) and `B` (`0|1`), so connected-component merging fabricates a nonexistent `{A, B, C}` haplotype. In aneuploid and polyploid tumors, three variants in one triploid phase block with genotypes `A = 1|1|0`, `B = 0|1|1`, and `C = 1|0|1` share a chromosome copy for **every pair** (`in_cis(A, B) = True`, `in_cis(B, C) = True`, `in_cis(A, C) = True`), yet **no chromosome copy carries all three** (Figure 4B).
 
 Varcode (`v14.7.1+`) avoids this failure mode by partitioning phased blocks directly by chromosome copy slot (`VCFPhaseResolver.cis_groups(variants, min_group_size=...)`) within each `(contig, phase_set, ploidy)` block, using the same copy-slot partition for both somatic collection collapse and mixed germline-somatic composition (`PhasePartition.cis_copies`). On our formal `EGFR` (`ENST00000275493`) verification matrix, Varcode resolves the diploid `1|0` + `0|1` + `1|1` case into **2** two-variant haplotypes (`{A, C}`, `{B, C}`), resolves the triploid `1|1|0` + `0|1|1` + `1|0|1` triangle into **3** two-variant chromosome copies (`{A, C}`, `{A, B}`, `{B, C}`), reproduces the exact independent per-copy baseline and mutant proteins when two triploid variants are supplied as germline background against a somatic call on two copies, and returns `None` (undetermined, enumerating bounded cis/trans hypotheses) for unphased `0/1` pairs.
+
+For two phased carriers, the resolver compares observed ALT slots first, then all possible ALT slots including missing calls. An observed overlap establishes cis. Disjoint possible sets establish trans. The remaining cases are unresolved, including a copy missing at both loci. Only observed overlaps support a cis group.
 
 ## Structural variants, gene fusions, noncanonical ORFs, and de novo start discovery
 

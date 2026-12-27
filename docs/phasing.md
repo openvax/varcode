@@ -31,6 +31,14 @@ containing both alleles and query it with variants from the separate files.
 A fully called homozygous ALT shares a copy with any called ALT on the same
 chromosome regardless of phase set.
 
+For phased carriers in one block, `in_cis` returns `True` for a shared
+called ALT and `False` only when no copy can carry both ALTs. In the
+[VCF genotype field](https://samtools.github.io/hts-specs/VCFv4.5.pdf),
+`.` marks a missing allele. For example, `1|0|.` and `0|1|.` leave the
+third copy unknown at both sites, so `in_cis` returns `None`. A possible
+overlap alone cannot create a `cis_groups` entry or contradict a definite
+call from another source.
+
 If one file calls A and B together and a second file repeats A, differing
 read depths do not erase the joint evidence. Each file has its own copy
 order. Reversing both slots in a second jointly phased file preserves
