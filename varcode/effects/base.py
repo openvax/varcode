@@ -77,6 +77,23 @@ class MutationEffect(EffectInspectionMixin, Serializable):
                 f"got {type(result).__name__}")
         return result
 
+    def __eq__(self, other: object) -> bool:
+        if self is other:
+            return True
+        if self.__class__ is not other.__class__:
+            return False
+        assert isinstance(other, MutationEffect)
+        if getattr(self, "variant", None) != getattr(other, "variant", None):
+            return False
+        left = self.to_dict()
+        right = other.to_dict()
+        if left == right:
+            return True
+        if "nodes" in left and "nodes" in right:
+            from .structural_serialization import effect_graphs_equal
+            return effect_graphs_equal(left, right)
+        return False
+
     def __hash__(self):
         from .structural_serialization import needs_effect_graph_serialization
 

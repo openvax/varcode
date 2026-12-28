@@ -1,5 +1,9 @@
 # Change Log
 
+## v15.21.10
+
+- Align `varcode.Genome.__eq__` / `__hash__` with `pyensembl.Genome` and `pyensembl.EnsemblRelease` (comparing the wrapped annotation genome rather than object identity, without opening lazy FASTA handles) and unwrap `varcode.Genome` in `Variant.__eq__` and `MutationEffect.__eq__` so `Genome`, `Variant`, `StructuralVariant`, `MutationEffect`, and `VariantCollection` preserve equality and dict/set membership across pickling, `ProcessPoolExecutor`, JSON round-trips, multi-VCF `--genome-fasta` loads, and mixed wrapped/unwrapped genomes (#1013).
+
 ## v15.21.9
 
 - Sort overlapping transcripts deterministically by `transcript.id` (matching PyEnsembl's `transcripts_at_locus` contract) across `circular_origin.transcripts_at_locus`, `circular_origin.transcripts_for_gene_ids_at_locus`, and `predict_variant_effects` so `Variant.effects()` and `VariantCollection.effects()` return identical ordering before and after accessing `variant.transcripts` (#1011).
