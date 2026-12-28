@@ -138,6 +138,8 @@ def predict_variant_effects(
     if len(gene_ids) == 0:
         effects = [Intergenic(variant)]
     else:
+        from ..circular_origin import transcript_locus_sort_key
+
         effects = []
         transcripts_grouped_by_gene = groupby_field(transcripts, "gene_id")
         for gene_id in sorted(gene_ids):
@@ -145,7 +147,11 @@ def predict_variant_effects(
                 gene = variant.genome.gene_by_id(gene_id)
                 effects.append(Intragenic(variant, gene))
             else:
-                for transcript in transcripts_grouped_by_gene[gene_id]:
+                ordered_transcripts = sorted(
+                    transcripts_grouped_by_gene[gene_id],
+                    key=transcript_locus_sort_key,
+                )
+                for transcript in ordered_transcripts:
                     try:
                         if transcript_filter is not None and not transcript_filter(transcript):
                             continue
