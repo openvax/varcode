@@ -1,5 +1,9 @@
 # Change Log
 
+## v15.21.9
+
+- Sort overlapping transcripts deterministically by `transcript.id` (matching PyEnsembl's `transcripts_at_locus` contract) across `circular_origin.transcripts_at_locus`, `circular_origin.transcripts_for_gene_ids_at_locus`, and `predict_variant_effects` so `Variant.effects()` and `VariantCollection.effects()` return identical ordering before and after accessing `variant.transcripts` (#1011).
+
 ## v15.21.8
 
 - Leave relative phase unresolved when both loci are uncalled on a possible shared copy. Preserve observed cis groups and avoid false cross-source conflicts (#997).

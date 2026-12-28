@@ -619,14 +619,45 @@ def test_intergenic_and_gene_indexed_transcript_lookup(monkeypatch):
     gids = genome.gene_ids_at_locus("7", braf_pos, braf_pos)
     via_genes = transcripts_for_gene_ids_at_locus(genome, "7", braf_pos, braf_pos, gids)
     via_locus = transcripts_at_locus(genome, "7", braf_pos, braf_pos)
-    assert sorted(t.id for t in via_genes) == sorted(t.id for t in via_locus)
-    assert [t.id for t in via_genes] == [
-        t.id for t in sorted(via_genes, key=lambda t: (t.start, t.end, t.id))
-    ]
+    assert [t.id for t in via_genes] == [t.id for t in via_locus]
+    assert [t.id for t in via_genes] == sorted(t.id for t in via_genes)
 
     sentinel = [via_locus[0]]
     monkeypatch.setattr(genome, "transcripts_at_locus", lambda *args: sentinel)
     assert transcripts_for_gene_ids_at_locus(genome, "7", braf_pos, braf_pos, gids) == sentinel
+
+
+def test_predict_variant_effects_order_invariant_across_cold_and_warm_variant():
+    """#1011: Accessing variant.transcripts must not change Variant.effects() or VariantCollection.effects() ordering."""
+    from pyensembl import ensembl_grch37, cached_release
+    from varcode import VariantCollection
+
+    # Exact GRCh37 KRAS locus where transcripts_at_locus previously differed in order from
+    # transcripts_for_gene_ids_at_locus, plus GRCh38 BRAF.
+    for variant in (
+        Variant("12", 25380183, "T", "C", genome=ensembl_grch37),
+        Variant("7", 140753336, "A", "T", genome=cached_release(81)),
+    ):
+        assert variant._transcripts is None
+        cold_collection = VariantCollection([variant]).effects()
+        cold_direct = variant.effects()
+        assert [e.transcript.id for e in cold_collection] == [e.transcript.id for e in cold_direct]
+
+        # Reading the read-only .transcripts property populates variant._transcripts.
+        warm_transcripts = variant.transcripts
+        assert len(warm_transcripts) >= 2
+        assert [t.id for t in warm_transcripts] == sorted(t.id for t in warm_transcripts)
+
+        warm_collection = VariantCollection([variant]).effects()
+        warm_direct = variant.effects()
+        assert [e.transcript.id for e in warm_collection] == [e.transcript.id for e in cold_collection]
+        assert [e.transcript.id for e in warm_direct] == [e.transcript.id for e in cold_direct]
+        assert list(warm_collection) == list(cold_collection)
+
+        # Even if _transcripts was populated in reverse order, predict_variant_effects stays deterministic.
+        variant._transcripts = list(reversed(warm_transcripts))
+        reversed_effects = variant.effects()
+        assert [e.transcript.id for e in reversed_effects] == [e.transcript.id for e in cold_direct]
 
 
 def test_exon_context_at_a_continuous_origin_join(circle):

@@ -518,18 +518,48 @@ def _gene_overlaps(transcripts, start, end):
         for transcript in transcripts)
 
 
+def transcript_locus_sort_key(transcript):
+    """Return a deterministic ``transcript.id`` sort key matching PyEnsembl's ``transcripts_at_locus`` order.
+
+    PyEnsembl's :meth:`~pyensembl.Genome.transcripts_at_locus` returns
+    overlapping transcripts sorted by ``transcript_id`` ascending (which also
+    places canonical/earlier Ensembl IDs before newer isoforms). Sharing this
+    key across :func:`transcripts_at_locus`,
+    :func:`transcripts_for_gene_ids_at_locus`, and
+    :func:`varcode.effects.effect_prediction.predict_variant_effects` keeps
+    cold and warm variant lookups identical (#1011).
+
+    Parameters
+    ----------
+    transcript : TranscriptLike
+        Transcript object exposing an ``id`` attribute.
+
+    Returns
+    -------
+    str
+        Canonical transcript identifier sort key.
+    """
+    tid = getattr(transcript, "id", None)
+    return "" if tid is None else str(tid)
+
+
 def transcripts_at_locus(genome, contig, start, end):
     """Transcripts overlapping ``contig:start..end``, read on the circle.
 
     ``genome.transcripts_at_locus`` without the origin-joined transcripts
-    whose linear span alone reaches the locus.
+    whose linear span alone reaches the locus, sorted deterministically by
+    :func:`transcript_locus_sort_key` (#1011).
     """
     transcripts = genome.transcripts_at_locus(contig, start, end)
-    if not _circular_genes(genome, contig):
-        return transcripts
-    return [
-        transcript for transcript in transcripts
-        if TranscriptFrame(transcript).overlaps(start, end)]
+    if _circular_genes(genome, contig):
+        transcripts = [
+            transcript for transcript in transcripts
+            if TranscriptFrame(transcript).overlaps(start, end)
+        ]
+    else:
+        transcripts = list(transcripts)
+    transcripts.sort(key=transcript_locus_sort_key)
+    return transcripts
 
 
 def transcripts_for_gene_ids_at_locus(genome, contig, start, end, gene_ids):
@@ -539,7 +569,8 @@ def transcripts_for_gene_ids_at_locus(genome, contig, start, end, gene_ids):
     the indexed and memoized ``transcript_ids_of_gene_id`` lookup instead of
     scanning the full chromosome transcript table. Falls back to
     :func:`transcripts_at_locus` for circular contigs, custom adapters, or
-    monkeypatched genome instances.
+    monkeypatched genome instances. Returns transcripts in the same
+    :func:`transcript_locus_sort_key` order as :func:`transcripts_at_locus`.
     """
     if not gene_ids:
         return []
@@ -566,7 +597,7 @@ def transcripts_for_gene_ids_at_locus(genome, contig, start, end, gene_ids):
                 tx = native.transcript_by_id(tid)
                 if tx.contig == contig and tx.start <= end and tx.end >= start:
                     transcripts.append(tx)
-        transcripts.sort(key=lambda tx: (tx.start, tx.end, tx.id))
+        transcripts.sort(key=transcript_locus_sort_key)
         return transcripts
     return transcripts_at_locus(genome, contig, start, end)
 
