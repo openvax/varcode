@@ -90,40 +90,8 @@ class MutationEffect(EffectInspectionMixin, Serializable):
         if left == right:
             return True
         if "nodes" in left and "nodes" in right:
-            from ..genome import Genome as VarcodeGenome
-            from ..variant import Variant
-            from .structural_serialization import expand_effect_graph
-
-            def _unwrap_nodes(state: Mapping[str, Any]) -> tuple[dict[str, Any], bool]:
-                nodes = state["nodes"]
-                shared = state.get("shared_values")
-                if shared is not None:
-                    nodes = expand_effect_graph(nodes, shared)
-                changed = False
-                out = []
-                for cls, node_fields, attached in nodes:
-                    if (
-                        isinstance(cls, type)
-                        and issubclass(cls, Variant)
-                        and isinstance(node_fields, Mapping)
-                        and isinstance(node_fields.get("genome"), VarcodeGenome)
-                    ):
-                        updated = dict(node_fields)
-                        updated["genome"] = updated["genome"]._ensembl
-                        out.append((cls, updated, attached))
-                        changed = True
-                    else:
-                        out.append((cls, node_fields, attached))
-                normalized = {
-                    k: v for k, v in state.items() if k not in ("nodes", "shared_values")
-                }
-                normalized["nodes"] = tuple(out)
-                return normalized, changed
-
-            norm_left, left_changed = _unwrap_nodes(left)
-            norm_right, right_changed = _unwrap_nodes(right)
-            if left_changed or right_changed:
-                return norm_left == norm_right
+            from .structural_serialization import effect_graphs_equal
+            return effect_graphs_equal(left, right)
         return False
 
     def __hash__(self):

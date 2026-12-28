@@ -421,6 +421,40 @@ def structural_effect_to_dict(
     return result
 
 
+def effect_graphs_equal(left: Mapping[str, Any], right: Mapping[str, Any]) -> bool:
+    """Compare serialized effect graphs after unwrapping ``varcode.Genome`` on Variant nodes."""
+    from ..genome import Genome as VarcodeGenome
+    from ..variant import Variant
+
+    def _unwrap(state: Mapping[str, Any]) -> tuple[dict[str, Any], bool]:
+        nodes = state["nodes"]
+        shared = state.get("shared_values")
+        if shared is not None:
+            nodes = expand_effect_graph(nodes, shared)
+        changed = False
+        out = []
+        for cls, node_fields, attached in nodes:
+            if (
+                isinstance(cls, type)
+                and issubclass(cls, Variant)
+                and isinstance(node_fields, Mapping)
+                and isinstance(node_fields.get("genome"), VarcodeGenome)
+            ):
+                updated = dict(node_fields)
+                updated["genome"] = updated["genome"]._ensembl
+                out.append((cls, updated, attached))
+                changed = True
+            else:
+                out.append((cls, node_fields, attached))
+        normalized = {k: v for k, v in state.items() if k not in ("nodes", "shared_values")}
+        normalized["nodes"] = tuple(out)
+        return normalized, changed
+
+    norm_left, left_changed = _unwrap(left)
+    norm_right, right_changed = _unwrap(right)
+    return (left_changed or right_changed) and norm_left == norm_right
+
+
 def structural_effect_from_dict(
         root_class: type, state: Mapping[str, Any], *, schema: str = "structural_effect_schema",
 ) -> Any:
