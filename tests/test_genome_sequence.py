@@ -601,3 +601,264 @@ def test_genome_from_dict_lazy_override_precedes_native_dna(tmp_path):
         restored.close()
     finally:
         native.close()
+
+
+# --------------------------------------------------------------------
+# Annotation-based Genome/Variant/Effect equality & serialization (#1013)
+# --------------------------------------------------------------------
+
+
+def _spawn_echo_variant_pairs(items):
+    """Top-level helper for spawn ProcessPoolExecutor round-trip tests."""
+    return [(variant, label) for variant, label in items]
+
+
+def test_genome_equality_and_hash_across_serialization_and_fastas(
+        ensembl, tmp_path, monkeypatch):
+    """Genome wrappers follow pyensembl's rule: annotation identity, not FASTA handle or object id."""
+    import copy
+    import pickle
+    from pyfaidx import Fasta
+
+    fa = tmp_path / "ref.fa"
+    fa.write_text(">1\nACGTACGTACGT\n")
+    fa_other = tmp_path / "other.fa"
+    fa_other.write_text(">1\nTTTTTTTTTTTT\n")
+    link = tmp_path / "ref_link.fa"
+    link.symlink_to(fa)
+    subdir = tmp_path / "sub"
+    subdir.mkdir()
+
+    g_direct = Genome(ensembl, fasta=str(fa), verify=False)
+    g_second = Genome(ensembl, fasta=str(fa), verify=False)
+    g_other_fa = Genome(ensembl, fasta=str(fa_other), verify=False)
+    g_none = Genome(ensembl)
+    g_symlink = Genome(ensembl, fasta=str(link), verify=False)
+    g_rewrap = Genome(g_direct)
+    g_pickled = pickle.loads(pickle.dumps(g_direct))
+    g_repickled = pickle.loads(pickle.dumps(g_pickled))
+    g_deepcopied = copy.deepcopy(g_direct)
+    g_from_dict = Genome.from_dict(g_direct.to_dict())
+    g_from_json = Genome.from_json(g_direct.to_json())
+    g_mem = Genome(ensembl, fasta={"1": "CCCC"}, verify=False)
+
+    monkeypatch.chdir(subdir)
+    g_relative = Genome(ensembl, fasta="../ref.fa", verify=False)
+
+    with Fasta(str(fa)) as borrowed_reader:
+        g_borrowed = Genome(ensembl, fasta=borrowed_reader, verify=False)
+        equivalents = [
+            g_direct, g_second, g_other_fa, g_none, g_symlink, g_relative,
+            g_rewrap, g_pickled, g_repickled, g_deepcopied, g_from_dict,
+            g_from_json, g_mem, g_borrowed,
+        ]
+        try:
+            # Equality and hashing must NOT eagerly open lazy FASTA handles (#884).
+            lazy_instances = [g_pickled, g_repickled, g_deepcopied, g_from_dict, g_from_json]
+            for g in equivalents:
+                assert g == g_direct
+                assert g_direct == g
+                assert hash(g) == hash(g_direct)
+            assert len(set(equivalents)) == 1
+            assert all(g._fasta_override is None for g in lazy_instances)
+
+            # Equal wrappers still keep their own distinct attached DNA readers.
+            assert g_direct.sequence("1", 1, 4) == "ACGT"
+            assert g_other_fa.sequence("1", 1, 4) == "TTTT"
+            assert g_mem.sequence("1", 1, 4) == "CCCC"
+
+            # Opening, closing, or reassigning .fasta never mutates hash or breaks dict keys.
+            h_before = hash(g_pickled)
+            assert g_pickled.sequence("1", 1, 4) == "ACGT"
+            assert g_pickled._fasta_override is not None
+            assert hash(g_pickled) == h_before
+            assert g_pickled in {g_direct: "ok"}
+            g_pickled.fasta = None
+            assert hash(g_pickled) == h_before
+            assert g_pickled in {g_direct: "ok"}
+        finally:
+            for g in equivalents:
+                g.close()
+
+
+def test_genome_equality_distinguishes_releases_and_rejects_unarchivable_fastas(ensembl, tmp_path):
+    """Different releases and bare pyensembl objects remain unequal; non-file FASTAs refuse archiving."""
+    from pyensembl import cached_release
+
+    fa = tmp_path / "a.fa"
+    fa.write_text(">1\nAAAAAAAA\n")
+
+    g_81 = Genome(ensembl, fasta=str(fa), verify=False)
+    g_75 = Genome(cached_release(75), fasta=str(fa), verify=False)
+    g_mem = Genome(ensembl, fasta={"1": "ACGT"}, verify=False)
+
+    try:
+        assert g_81 != g_75
+        assert g_81 != ensembl
+        assert ensembl != g_81
+        assert Genome(ensembl) != ensembl
+        assert ensembl != Genome(ensembl)
+
+        with pytest.raises(TypeError, match="Cannot archive a Genome"):
+            g_mem.to_dict()
+
+        # Empty .filename must not silently archive cwd.
+        class _EmptyFilenameFasta:
+            filename = ""
+
+            def __getitem__(self, contig):
+                return "ACGT"
+
+        g_empty_name = Genome(ensembl, fasta=_EmptyFilenameFasta(), verify=False)
+        with pytest.raises(TypeError, match="Cannot archive a Genome"):
+            g_empty_name.to_dict()
+    finally:
+        g_81.close()
+        g_75.close()
+
+
+def test_genome_hash_handles_unhashable_duck_typed_ensembl():
+    """Duck-typed annotation genomes with __eq__ and __hash__=None still hash consistently."""
+
+    class _UnhashableGenome:
+        reference_name = "GRCh38"
+
+        def __eq__(self, other):
+            return isinstance(other, _UnhashableGenome) and self.reference_name == other.reference_name
+
+        __hash__ = None  # type: ignore[assignment]
+
+        def transcripts_at_locus(self, *args, **kwargs):
+            return []
+
+        fasta = None
+
+    g1 = Genome(_UnhashableGenome())
+    g2 = Genome(_UnhashableGenome())
+    assert g1 == g2
+    assert hash(g1) == hash(g2)
+    assert g2 in {g1: "present"}
+
+
+def test_variant_and_structural_variant_equality_across_genome_wrappers(ensembl, tmp_path):
+    """Variant, StructuralVariant, VariantCollection, and MutationEffect match across Genome wrappers."""
+    import copy
+    import pickle
+    from pyensembl import cached_release
+    from varcode import StructuralVariant, Variant, VariantCollection, load_vcf
+
+    fa_a = tmp_path / "a.fa"
+    fa_a.write_text(">7\n" + "A" * 100 + "\n")
+    fa_b = tmp_path / "b.fa"
+    fa_b.write_text(">7\n" + "C" * 100 + "\n")
+
+    vcf = tmp_path / "sample.vcf"
+    vcf.write_text(
+        "##fileformat=VCFv4.2\n"
+        "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
+        "7\t117559590\t.\tA\tG\t.\tPASS\t.\n"
+    )
+
+    g_a = Genome(ensembl, fasta=str(fa_a), verify=False)
+    g_b = Genome(ensembl, fasta=str(fa_b), verify=False)
+    g_mem = Genome(ensembl, fasta={"7": "A" * 100}, verify=False)
+
+    try:
+        v_a = Variant("7", 117559590, "A", "G", genome=g_a)
+        v_b = Variant("7", 117559590, "A", "G", genome=g_b)
+        v_mem = Variant("7", 117559590, "A", "G", genome=g_mem)
+        v_bare = Variant("7", 117559590, "A", "G", genome=ensembl)
+        v_pickled = pickle.loads(pickle.dumps(v_a))
+        v_copied = copy.deepcopy(v_a)
+        v_json = Variant.from_json(v_a.to_json())
+        vc_vcf_1 = load_vcf(str(vcf), genome=ensembl, genome_fasta=str(fa_a))
+        vc_vcf_2 = load_vcf(str(vcf), genome=ensembl, genome_fasta=str(fa_a))
+        vc_vcf_bare = load_vcf(str(vcf), genome=ensembl)
+        v_other_release = Variant("7", 117559590, "A", "G", genome=cached_release(75))
+
+        all_same = [
+            v_a, v_b, v_mem, v_bare, v_pickled, v_copied, v_json,
+            vc_vcf_1[0], vc_vcf_2[0], vc_vcf_bare[0],
+        ]
+        for x in all_same:
+            assert x == v_a
+            assert v_a == x
+            assert x == v_bare
+            assert v_bare == x
+            assert hash(x) == hash(v_a)
+            assert x in {v_pickled: "hit"}
+            assert v_pickled in {x: "hit"}
+        assert len(set(all_same)) == 1
+        assert v_a != v_other_release
+        assert v_a.genome is g_a
+
+        # VariantCollection union deduplicates wrapped and unwrapped loads cleanly.
+        merged = VariantCollection.union(vc_vcf_1, vc_vcf_2, vc_vcf_bare)
+        assert len(merged) == 1
+        assert merged[0].genome == vc_vcf_1[0].genome
+
+        # MutationEffect equality survives pickle, different FASTAs, and wrapped-vs-bare comparisons.
+        eff_wrapped = v_a.effects()
+        eff_other_fa = v_b.effects()
+        eff_bare = v_bare.effects()
+        eff_pickled = pickle.loads(pickle.dumps(eff_wrapped))
+        assert eff_wrapped == eff_other_fa
+        assert eff_wrapped == eff_bare
+        assert eff_wrapped == eff_pickled
+        assert eff_wrapped != Variant("7", 117559590, "A", "T", genome=ensembl).effects()
+
+        # StructuralVariant inherits annotation-genome equality too.
+        sv_a = StructuralVariant("7", 117559590, "DEL", end=117559650, genome=g_a)
+        sv_bare = StructuralVariant("7", 117559590, "DEL", end=117559650, genome=ensembl)
+        sv_pickled = pickle.loads(pickle.dumps(sv_a))
+        sv_json = StructuralVariant.from_json(sv_a.to_json())
+        assert sv_a == sv_bare == sv_pickled == sv_json
+        assert sv_a in {sv_pickled: "sv"}
+        assert sv_a != StructuralVariant("7", 117559590, "DEL", end=117559650, genome=cached_release(75))
+    finally:
+        g_a.close()
+        g_b.close()
+
+
+def test_variant_genome_fasta_survives_spawn_multiprocessing_dict_lookup(ensembl, tmp_path):
+    """Variants with --genome-fasta match parent keys after crossing spawn ProcessPoolExecutor."""
+    from concurrent.futures import ProcessPoolExecutor
+    import multiprocessing
+    from varcode import Variant
+
+    fa = tmp_path / "ref.fa"
+    fa.write_text(">20\n" + "T" * 100 + "\n")
+    g = Genome(ensembl, fasta=str(fa), verify=False)
+    try:
+        v = Variant("20", 53576098, "T", "C", genome=g)
+        ctx = multiprocessing.get_context("spawn")
+        with ProcessPoolExecutor(max_workers=1, mp_context=ctx) as pool:
+            returned = dict(pool.submit(_spawn_echo_variant_pairs, [(v, "germline_ev")]).result())
+        assert v in returned
+        assert returned[v] == "germline_ev"
+        returned_v = next(iter(returned))
+        assert returned_v == v
+        assert returned_v.genome == v.genome
+    finally:
+        g.close()
+
+
+def test_genome_equality_after_legacy_setstate(ensembl):
+    """Legacy pickles with a 'fasta' key restored via __setstate__ compare equal by annotation."""
+    import copyreg
+    import pickle
+
+    legacy_reader = _DictBackedFasta({"1": "ACGT"}, offset=1)
+
+    class _LegacyPayload:
+        def __reduce__(self):
+            return copyreg._reconstructor, (Genome, object, None), {
+                "_ensembl": ensembl,
+                "fasta": legacy_reader,
+                "_owns_fasta": False,
+                "_missing_reference_warned": False,
+            }
+
+    restored = pickle.loads(pickle.dumps(_LegacyPayload()))
+    assert restored == Genome(restored) == Genome(ensembl)
+    assert hash(restored) == hash(Genome(restored)) == hash(Genome(ensembl))

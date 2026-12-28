@@ -77,6 +77,55 @@ class MutationEffect(EffectInspectionMixin, Serializable):
                 f"got {type(result).__name__}")
         return result
 
+    def __eq__(self, other: object) -> bool:
+        if self is other:
+            return True
+        if self.__class__ is not other.__class__:
+            return False
+        assert isinstance(other, MutationEffect)
+        if getattr(self, "variant", None) != getattr(other, "variant", None):
+            return False
+        left = self.to_dict()
+        right = other.to_dict()
+        if left == right:
+            return True
+        if "nodes" in left and "nodes" in right:
+            from ..genome import Genome as VarcodeGenome
+            from ..variant import Variant
+            from .structural_serialization import expand_effect_graph
+
+            def _unwrap_nodes(state: Mapping[str, Any]) -> tuple[dict[str, Any], bool]:
+                nodes = state["nodes"]
+                shared = state.get("shared_values")
+                if shared is not None:
+                    nodes = expand_effect_graph(nodes, shared)
+                changed = False
+                out = []
+                for cls, node_fields, attached in nodes:
+                    if (
+                        isinstance(cls, type)
+                        and issubclass(cls, Variant)
+                        and isinstance(node_fields, Mapping)
+                        and isinstance(node_fields.get("genome"), VarcodeGenome)
+                    ):
+                        updated = dict(node_fields)
+                        updated["genome"] = updated["genome"]._ensembl
+                        out.append((cls, updated, attached))
+                        changed = True
+                    else:
+                        out.append((cls, node_fields, attached))
+                normalized = {
+                    k: v for k, v in state.items() if k not in ("nodes", "shared_values")
+                }
+                normalized["nodes"] = tuple(out)
+                return normalized, changed
+
+            norm_left, left_changed = _unwrap_nodes(left)
+            norm_right, right_changed = _unwrap_nodes(right)
+            if left_changed or right_changed:
+                return norm_left == norm_right
+        return False
+
     def __hash__(self):
         from .structural_serialization import needs_effect_graph_serialization
 

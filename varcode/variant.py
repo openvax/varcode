@@ -31,6 +31,7 @@ from . import circular_origin
 from .contigs import (
     HG19_MITOCHONDRION_NOTE, annotation_contig_name, convert_ucsc_contig_name,
     is_hg19_mitochondrion)
+from .genome import Genome as VarcodeGenome
 from .nucleotides import (
     normalize_nucleotide_string,
     STANDARD_NUCLEOTIDES,
@@ -330,13 +331,19 @@ class Variant(Serializable):
             return NotImplemented
         if self is other:
             return True
-        return (
-            self.contig == other.contig and
-            self.start == other.start and
-            self.end == other.end and
-            self.ref == other.ref and
-            self.alt == other.alt and
-            self.genome == other.genome)
+        if (
+            self.contig != other.contig
+            or self.start != other.start
+            or self.end != other.end
+            or self.ref != other.ref
+            or self.alt != other.alt
+        ):
+            return False
+        if self.genome is other.genome:
+            return True
+        left_genome = self.genome._ensembl if isinstance(self.genome, VarcodeGenome) else self.genome
+        right_genome = other.genome._ensembl if isinstance(other.genome, VarcodeGenome) else other.genome
+        return left_genome == right_genome
 
     def to_dict(self):
         """

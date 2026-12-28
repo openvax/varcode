@@ -240,11 +240,11 @@ class Genome(Serializable):
     bases uniformly. Callers that need the soft-masking signal should
     read the FASTA directly.
 
-    Equality and hashing fall back to ``object`` identity — two
-    ``Genome`` instances wrapping the same pyensembl release compare
-    unequal. This is intentional: a wrapper with an attached FASTA
-    and one without are different objects in any sense that matters
-    for varcode features, even if they share the same ``reference_name``.
+    Matching ``pyensembl.Genome`` and ``pyensembl.EnsemblRelease``,
+    attached reference DNA is a resource rather than annotation identity:
+    two ``Genome`` wrappers compare equal and hash identically whenever
+    they wrap equal annotation genomes (across pickling, copies, and
+    different FASTA paths) without opening lazy FASTA handles.
     """
 
     def __init__(
@@ -298,12 +298,22 @@ class Genome(Serializable):
         # lifetime — no module-level cache to invalidate.
         self._missing_reference_warned = False
 
-    # A DNA wrapper keeps its existing identity semantics, independently of
-    # Serializable's value-based default implementations.
-    def __eq__(self, other):
-        return self is other
+    # Reference DNA is an attached resource, not annotation identity — matching
+    # pyensembl.Genome and pyensembl.EnsemblRelease, wrappers over equal
+    # annotation genomes compare equal across pickling, copies, and FASTAs.
+    def __eq__(self, other: object) -> bool:
+        if self is other:
+            return True
+        if type(self) is not type(other):
+            return NotImplemented
+        assert isinstance(other, Genome)
+        return self._ensembl == other._ensembl
 
-    __hash__ = object.__hash__
+    def __hash__(self) -> int:
+        try:
+            return hash((type(self), self._ensembl))
+        except TypeError:
+            return hash((type(self), getattr(self._ensembl, "reference_name", None)))
 
     def to_dict(self):
         """Archive the exact annotation and an explicit FASTA path, never an open reader.
@@ -318,11 +328,16 @@ class Genome(Serializable):
                         fasta=self._fasta_path,
                         verify=False)
         path = None if fasta is None else getattr(fasta, "filename", None)
-        if fasta is not None and not isinstance(path, (str, bytes, os.PathLike)):
+        path_str = (
+            os.fsdecode(os.fspath(path))
+            if isinstance(path, (str, bytes, os.PathLike))
+            else ""
+        )
+        if fasta is not None and not path_str:
             raise TypeError("Cannot archive a Genome with an in-memory FASTA reader; "
                             "use a filesystem FASTA or a native PyEnsembl DNA source")
         return dict(ensembl_release=self._ensembl,
-                    fasta=None if path is None else os.path.abspath(os.fsdecode(path)),
+                    fasta=None if not path_str else os.path.abspath(path_str),
                     verify=False)
 
     @classmethod
@@ -340,10 +355,12 @@ class Genome(Serializable):
         fasta = kwargs.get("fasta")
         verify = kwargs.get("verify", True)
         if not verify and isinstance(fasta, (str, bytes, os.PathLike)):
-            kwargs["fasta"] = None
-            genome = cls(**kwargs)
-            genome._fasta_path = os.path.abspath(os.fsdecode(fasta))
-            return genome
+            raw_path = os.fsdecode(os.fspath(fasta))
+            if raw_path:
+                kwargs["fasta"] = None
+                genome = cls(**kwargs)
+                genome._fasta_path = os.path.abspath(raw_path)
+                return genome
         return cls(**kwargs)
 
     __str__ = object.__str__
