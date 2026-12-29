@@ -31,8 +31,8 @@ from .variant_args import (
 
 def add_genes_args(parser):
     """Attach ``varcode genes`` options onto ``parser``."""
-    parser.add_argument(
-        "--output-csv", "--output", "-o", dest="output_csv",
+    parser.add_argument_group("Output").add_argument(
+        "--output", "-o", "--output-csv", dest="output_csv", metavar="PATH",
         help="Write contig, start, ref, alt, gene_name, gene_id, reference columns and SV fields "
              "to a CSV file separate from all inputs.",
     )
@@ -41,14 +41,14 @@ def add_genes_args(parser):
 
 def attach_genes_parser(parser):
     """Attach both shared variant options and ``genes`` options onto a subparser."""
-    add_variant_args(parser)
+    add_variant_args(parser, standalone=True)
     return add_genes_args(parser)
 
 
 arg_parser = make_variants_parser(
     prog="varcode genes",
     description="Annotate variants with overlapping gene names",
-    add_version=True,
+    add_version=True, standalone=True,
 )
 add_genes_args(arg_parser)
 

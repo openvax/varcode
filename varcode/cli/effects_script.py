@@ -33,34 +33,15 @@ from .variant_args import (
 
 def add_effects_args(parser):
     """Attach ``varcode effects`` options onto ``parser``."""
-    parser.add_argument(
-        "--output-csv", "--output", "-o", dest="output_csv",
-        help="CSV output: variant coordinates, gene/transcript IDs, effect type and description, plus SV fields",
-    )
-    parser.add_argument(
-        "--translation-start-sites-csv", "--initiation-csv", metavar="PATH",
-        help="Write an additional CSV of competing translation start sites for each retained effect and "
-             "transcript path. Includes mapped start and stop bases, phase and unresolved comparisons.",
-    )
-    parser.add_argument(
-        "--titer", action="store_true",
-        help="Add TITER context scores to --translation-start-sites-csv using ORFDATA_TITER_WEIGHTS_DIR "
-             "or the local ORFdata cache. Requires varcode[titer].",
-    )
-    parser.add_argument(
-        "--titer-weights-dir", metavar="DIR", type=Path,
-        help="Look for verified TITER weights in DIR before the cache. Implies --titer.",
-    )
-    parser.add_argument(
-        "--titer-download", action="store_true",
-        help="Allow ORFdata to download missing pinned TITER weights. Implies --titer.",
-    )
-    add_annotation_args(parser)
-    parser.add_argument(
+    selection = parser.add_argument_group("Annotation and effect selection")
+    starts = parser.add_argument_group("Translation start report")
+    output = parser.add_argument_group("Output")
+    add_annotation_args(parser, annotation_group=selection, output_group=output)
+    selection.add_argument(
         "--ranking-policy", choices=("canonical", "protein"), default="canonical",
         help="Choose representatives by canonical severity or protein change with --one-per-variant.",
     )
-    parser.add_argument(
+    selection.add_argument(
         "--one-per-variant",
         default=False,
         action="store_true",
@@ -69,26 +50,48 @@ def add_effects_args(parser):
             "otherwise all overlapping transcripts are returned."
         ),
     )
-    parser.add_argument(
+    selection.add_argument(
         "--only-coding",
         default=False,
         action="store_true",
         help="Filter silent and non-coding effects",
+    )
+    starts.add_argument(
+        "--translation-start-sites-csv", "--initiation-csv", metavar="PATH",
+        help="Write an additional CSV of competing translation start sites for each retained effect and "
+             "transcript path. Includes mapped start and stop bases, phase and unresolved comparisons.",
+    )
+    starts.add_argument(
+        "--titer", action="store_true",
+        help="Add TITER context scores to --translation-start-sites-csv using ORFDATA_TITER_WEIGHTS_DIR "
+             "or the local ORFdata cache. Requires varcode[titer].",
+    )
+    starts.add_argument(
+        "--titer-weights-dir", metavar="DIR", type=Path,
+        help="Look for verified TITER weights in DIR before the cache. Implies --titer.",
+    )
+    starts.add_argument(
+        "--titer-download", action="store_true",
+        help="Allow ORFdata to download missing pinned TITER weights. Implies --titer.",
+    )
+    output.add_argument(
+        "--output", "-o", "--output-csv", dest="output_csv", metavar="PATH",
+        help="CSV output: variant coordinates, gene/transcript IDs, effect type and description, plus SV fields",
     )
     return parser
 
 
 def attach_effects_parser(parser):
     """Attach both shared variant options and ``effects`` options onto a subparser."""
-    add_variant_args(parser, include_germline=True)
+    add_variant_args(parser, include_germline=True, standalone=True)
     return add_effects_args(parser)
 
 
 arg_parser = make_variants_parser(
     prog="varcode effects",
     description="Annotate variants with overlapping gene names and predicted coding effects",
-    epilog="Other subcommands: varcode genes (see `varcode --help`)",
-    add_version=True,
+    epilog="Run varcode --help for other commands.",
+    add_version=True, standalone=True,
     include_germline=True,
 )
 add_effects_args(arg_parser)

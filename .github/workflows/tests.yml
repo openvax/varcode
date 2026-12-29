@@ -67,12 +67,17 @@ jobs:
       - name: Run default linting script
         run: |
           ./lint.sh
-      # Index compatibility follows the installed index writer. Source URLs
-      # are selected by that PyEnsembl version and the manifest below.
+      # 2.48.7 changed SQLite transaction handling, and 2.48.8 changed the CLI.
+      # Both read the 2.48.6 indexes and use the same release URLs. Keep other
+      # versions isolated until their index and source compatibility is known.
       - name: Identify the Ensembl index writer
         id: index-writer
         run: |
-          echo "version=$(python -c 'from importlib.metadata import version; print(version("pyensembl"))')" >> "$GITHUB_OUTPUT"
+          writer=$(python -c 'from importlib.metadata import version; print(version("pyensembl"))')
+          case "$writer" in
+            2.48.7|2.48.8) writer=2.48.6 ;;
+          esac
+          echo "version=$writer" >> "$GITHUB_OUTPUT"
       - name: Cache pyensembl releases
         uses: actions/cache@v4
         with:

@@ -98,7 +98,7 @@ def add_germline_args(arg_parser):
     return germline_group
 
 
-def add_variant_args(arg_parser, *, include_germline=False):
+def add_variant_args(arg_parser, *, include_germline=False, include_skip_errors=True, standalone=False):
     """
     Extends an ArgumentParser instance with the following commandline arguments:
         --vcf
@@ -116,6 +116,12 @@ def add_variant_args(arg_parser, *, include_germline=False):
         :func:`add_germline_args`. Defaults to ``False`` so existing downstream
         CLIs that still define their own ``--germline-vcf`` option do not hit
         an ``argparse`` conflict until they migrate.
+    include_skip_errors : bool, default True
+        Set to False when a host owns its annotation error policy. The host
+        can use ``dest="skip_errors"`` to share the standard resolver.
+    standalone : bool, default False
+        Split intervals and error handling into a second help section.
+        Embedded parsers keep all options in the existing Variants group.
     """
     variant_arg_group = arg_parser.add_argument_group(
         title="Variants",
@@ -130,21 +136,6 @@ def add_variant_args(arg_parser, *, include_germline=False):
         default=[],
         action="append",
         help="Genomic variants in VCF format, including SVs (repeatable)")
-
-    variant_arg_group.add_argument(
-        "--interval-list", metavar="PATH", help="Picard capture targets with a SAM sequence dictionary")
-    variant_arg_group.add_argument(
-        "--interval-mode", choices=("overlap", "contained"),
-        help="Require any (default) or all affected bases, insertion flanks or breakend anchors")
-    variant_arg_group.add_argument(
-        "--include-filtered", action="store_true", default=not DEFAULT_ONLY_PASSING,
-        help="Include VCF records with FILTER values other than PASS or '.'")
-    variant_arg_group.add_argument(
-        "--skip-errors", action="store_true",
-        help="Continue after annotation errors, retaining Failure rows in the output")
-    variant_arg_group.add_argument(
-        "--skip-unannotated-contigs", action="store_true",
-        help="Warn and skip variants whose primary contig is absent from the annotation")
 
     variant_arg_group.add_argument(
         "--maf",
@@ -194,13 +185,32 @@ def add_variant_args(arg_parser, *, include_germline=False):
         action="append",
         help="Path to a VariantCollection JSON file (repeatable).")
 
+    policy = arg_parser.add_argument_group("Intervals and error handling") if standalone else variant_arg_group
+    policy.add_argument(
+        "--interval-list", metavar="PATH", help="Picard capture targets with a SAM sequence dictionary")
+    policy.add_argument(
+        "--interval-mode", choices=("overlap", "contained"),
+        help="Require any (default) or all affected bases, insertion flanks or breakend anchors")
+    policy.add_argument(
+        "--include-filtered", action="store_true", default=not DEFAULT_ONLY_PASSING,
+        help="Include VCF records with FILTER values other than PASS or '.'")
+    if include_skip_errors:
+        policy.add_argument(
+            "--skip-errors", action="store_true",
+            help="Continue after annotation errors, retaining Failure rows in the output")
+    policy.add_argument(
+        "--skip-unannotated-contigs", action="store_true",
+        help="Warn and skip variants whose primary contig is absent from the annotation")
+
     if include_germline:
         add_germline_args(arg_parser)
 
     return variant_arg_group
 
 
-def make_variants_parser(*, add_version=False, include_germline=False, **kwargs):
+def make_variants_parser(
+    *, add_version=False, include_germline=False, include_skip_errors=True, standalone=False, **kwargs
+):
     """
     Parameters
     ----------
@@ -214,6 +224,10 @@ def make_variants_parser(*, add_version=False, include_germline=False, **kwargs)
         :func:`add_germline_args`. Defaults to ``False`` for backwards
         compatibility with downstream CLIs that still declare ``--germline-vcf``
         independently.
+    include_skip_errors : bool, default True
+        Include the shared annotation error switch.
+    standalone : bool, default False
+        Use separate sections for variants and filtering options.
     **kwargs : dict
         Passed directly to HelpArgumentParser
 
@@ -227,7 +241,10 @@ def make_variants_parser(*, add_version=False, include_germline=False, **kwargs)
             action="version",
             version="varcode %s" % __version__,
         )
-    add_variant_args(parser, include_germline=include_germline)
+    add_variant_args(
+        parser, include_germline=include_germline, include_skip_errors=include_skip_errors,
+        standalone=standalone,
+    )
     return parser
 
 

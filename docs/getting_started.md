@@ -194,18 +194,18 @@ When interpreting them:
 
 The `varcode` command annotates files without writing Python. Its subcommands
 are `effects` (the default when none is given) and `genes` (lists the genes each
-variant overlaps). `-o`/`--output` is a synonym for `--output-csv`.
+variant overlaps). Use `--output` or `-o` for CSV. Existing `--output-csv` commands still work.
 
 ```bash
-varcode effects --genome GRCh38 --vcf variants.vcf --output-csv effects.csv
-varcode genes --genome GRCh38 --variant chr12 25245350 C T --output-csv genes.csv
+varcode effects --genome GRCh38 --vcf variants.vcf --output effects.csv
+varcode genes --genome GRCh38 --variant chr12 25245350 C T --output genes.csv
 ```
 
 For SV/splice analysis with optional noncanonical ORFs:
 
 ```bash
 varcode --genome GRCh38:81 --genome-fasta /data/GRCh38.fa \
-  --vcf variants.vcf --extra-orfs all --output-csv effects.csv
+  --vcf variants.vcf --extra-orfs all --output effects.csv
 ```
 
 Use `--extra-orfs ms` to select ORFs with MS evidence. ORFdata chooses the
@@ -262,3 +262,9 @@ gtfparse 3 support.
 - [Troubleshooting](errors.md): check genome build, alleles, and sample names.
 
 Detailed signatures and options are in the [API reference](api.md).
+
+
+When embedding Varcode, call `add_variant_args(parser, include_skip_errors=False)`
+to supply your own error switch. Set its destination to `skip_errors` to use
+`collection_raise_on_error_from_args`. The separate `--skip-unannotated-contigs`
+option remains available.
