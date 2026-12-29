@@ -1,5 +1,9 @@
 # Change Log
 
+## v15.21.11
+
+- Prevent `varcode genes` from overwriting an input file through `--output-csv`, `--output` or `-o`, including relative paths, symlinks and hard links (#1016).
+
 ## v15.21.10
 
 - Align `varcode.Genome.__eq__` / `__hash__` with `pyensembl.Genome` and `pyensembl.EnsemblRelease` (comparing the wrapped annotation genome rather than object identity, without opening lazy FASTA handles) and unwrap `varcode.Genome` in `Variant.__eq__` and `MutationEffect.__eq__` so `Genome`, `Variant`, `StructuralVariant`, `MutationEffect`, and `VariantCollection` preserve equality and dict/set membership across pickling, `ProcessPoolExecutor`, JSON round-trips, multi-VCF `--genome-fasta` loads, and mixed wrapped/unwrapped genomes (#1013).

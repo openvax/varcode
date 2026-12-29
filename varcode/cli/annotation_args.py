@@ -34,6 +34,22 @@ def add_annotation_args(parser: ArgumentParser) -> ArgumentParser:
     return parser
 
 
+def validate_output_paths_from_args(args: Namespace, variants: "VariantCollection") -> None:
+    """Protect explicit input files and sources retained by the loaded variants."""
+    from ..annotation import validate_annotation_outputs
+
+    inputs = [getattr(args, key, None) for key in ("genome_fasta", "interval_list")]
+    for name in ("vcf", "maf", "germline_vcf", "json_variants"):
+        inputs.extend(getattr(args, name, ()))
+    outputs = {}
+    for name in ("output_csv", "translation_start_sites_csv", "output_effects_json"):
+        path = getattr(args, name, None)
+        if path:
+            check_output_directory(path)
+            outputs["--" + name.replace("_", "-")] = path
+    validate_annotation_outputs(variants, outputs, inputs=inputs)
+
+
 def annotation_kwargs_from_args(args: Namespace, variants: "VariantCollection") -> dict[str, Any]:
     """Resolve shared arguments before annotation, validating output paths.
 
@@ -49,20 +65,9 @@ def annotation_kwargs_from_args(args: Namespace, variants: "VariantCollection") 
     dict
         Keywords for varcode.annotate_variants. Invalid options raise ValueError.
     """
-    from ..annotation import validate_annotation_outputs
     from ..extra_orfs import GenomeExtraORFs, prepare_extra_orfs
 
-    inputs = [getattr(args, key, None) for key in ("genome_fasta", "interval_list")]
-    for name in ("vcf", "maf", "germline_vcf", "json_variants"):
-        inputs.extend(getattr(args, name, ()))
-    outputs = {}
-    for name in ("output_csv", "translation_start_sites_csv", "output_effects_json"):
-        path = getattr(args, name, None)
-        if path:
-            check_output_directory(path)
-            outputs["--" + name.replace("_", "-")] = path
-    validate_annotation_outputs(variants, outputs, inputs=inputs)
-
+    validate_output_paths_from_args(args, variants)
     selection = args.extra_orfs
     if selection and "all" in selection:
         if len(selection) != 1:

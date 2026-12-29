@@ -17,9 +17,9 @@ import sys
 
 import argcomplete
 
+from .annotation_args import validate_output_paths_from_args
 from .variant_args import (
     add_variant_args,
-    check_output_directory,
     collection_raise_on_error_from_args,
     configure_cli_logging,
     exit_on_user_error,
@@ -33,7 +33,8 @@ def add_genes_args(parser):
     """Attach ``varcode genes`` options onto ``parser``."""
     parser.add_argument(
         "--output-csv", "--output", "-o", dest="output_csv",
-        help="CSV output: contig, start, ref, alt, gene_name, gene_id, reference columns, plus SV fields",
+        help="Write contig, start, ref, alt, gene_name, gene_id, reference columns and SV fields "
+             "to a CSV file separate from all inputs.",
     )
     return parser
 
@@ -83,9 +84,9 @@ def main(args_list=None):
     configure_cli_logging()
 
     with exit_on_user_error(arg_parser):
-        if args.output_csv:
-            check_output_directory(args.output_csv)
         variants = variant_collection_from_args(args)
+        if args.output_csv:
+            validate_output_paths_from_args(args, variants)
     variants_dataframe = _normalize_genes_dataframe(
         variants, raise_on_error=collection_raise_on_error_from_args(args)
     )
