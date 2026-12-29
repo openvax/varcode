@@ -65,7 +65,7 @@ Run the same comparison from the command line with a separate site file.
 
 ```bash
 varcode effects --genome GRCh38:81 --variant 13 32316530 A G \
-  --output-csv effects.csv --translation-start-sites-csv sites.csv
+  --output effects.csv --translation-start-sites-csv sites.csv
 ```
 
 - `effect_index` is the zero-based data row in the effects file after any
@@ -98,13 +98,14 @@ files are separate. ORFdata verifies their checksums before loading them.
 
 ```bash
 varcode effects --genome GRCh38:81 --variant 3 36993548 A G \
-  --output-csv effects.csv --translation-start-sites-csv sites.csv --titer
+  --output effects.csv --translation-start-sites-csv sites.csv --titer
 ```
 
 Use `--titer` for the local ORFdata cache or `ORFDATA_TITER_WEIGHTS_DIR`.
-Use `--titer-weights-dir DIR` to choose a directory or `--titer-download`
-to allow ORFdata to fetch missing files into its cache. Either option
-enables scoring. Without a TITER option the site CSV keeps its original columns.
+For new scripts, use `--translation-start-sites-csv` in place of `--initiation-csv`.
+To migrate from `--titer-weights-dir DIR`, set `ORFDATA_TITER_WEIGHTS_DIR=DIR`
+and pass `--titer`. Use `--titer-download`
+to allow ORFdata to fetch missing files into its cache. This also enables scoring. Without a TITER option the site CSV keeps its original columns.
 
 In Python, reuse one scorer across effects. Continuing the BRCA2 example above,
 

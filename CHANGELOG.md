@@ -1,5 +1,9 @@
 # Change Log
 
+## v15.21.13
+
+- Group standalone annotation options and let embedded CLIs own the annotation error flag (#1022).
+
 ## v15.21.12
 
 - Keep relative FASTA paths stable across directory changes so copies read the original file and archive writes cannot overwrite it (#1018).

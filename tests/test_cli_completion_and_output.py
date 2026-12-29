@@ -234,3 +234,40 @@ def test_make_variants_parser_omits_version_by_default_for_downstream_clis(capsy
         varcode_parser.parse_args(["--version"])
     assert exc.value.code == 0
     assert capsys.readouterr().out.strip() == f"varcode {__version__}"
+
+
+def test_host_owns_annotation_errors_without_losing_contig_policy():
+    from varcode.cli import add_variant_args, collection_raise_on_error_from_args
+
+    host = argparse.ArgumentParser()
+    add_variant_args(host, include_skip_errors=False)
+    host.add_argument("--skip-variant-errors", dest="skip_errors", action="store_true")
+    standalone = make_variants_parser()
+    for options, expected in (([], []), (["--skip-variant-errors"], ["--skip-errors"])):
+        args = host.parse_args(options + ["--skip-unannotated-contigs"])
+        assert args.skip_unannotated_contigs
+        assert collection_raise_on_error_from_args(args) == collection_raise_on_error_from_args(
+            standalone.parse_args(expected)
+        )
+    with pytest.raises(SystemExit) as exc:
+        host.parse_args(["--skip-errors"])
+    assert exc.value.code == 2
+
+
+@pytest.mark.parametrize("command", [genes_script, effects_script])
+def test_annotation_help_and_csv_aliases(command):
+    parser = command.arg_parser
+    text = parser.format_help()
+    assert text.index("Variants:") < text.index("Intervals and error handling:") < text.index("Output:")
+    for option in ("--output", "-o", "--output-csv"):
+        assert parser.parse_args([option, "out.csv"]).output_csv == "out.csv"
+    if command is effects_script:
+        assert text.index("Matched germline:") < text.index("Annotation and effect selection:")
+        assert text.index("Translation start report:") < text.index("Output:")
+
+
+@pytest.mark.parametrize("option", ["--titer", "--titer-download"])
+def test_scoring_requires_report_before_loading_weights(option, capsys):
+    with pytest.raises(SystemExit):
+        effects_script.main([option])
+    assert "requires --translation-start-sites-csv" in capsys.readouterr().err

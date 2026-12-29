@@ -1,6 +1,6 @@
 """Shared options for the complete preselection DNA annotation pass."""
 
-from argparse import ArgumentParser, Namespace
+from argparse import ArgumentParser, Namespace, _ArgumentGroup
 from typing import TYPE_CHECKING, Any
 
 from .variant_args import check_output_directory, collection_raise_on_error_from_args, germline_context_from_args
@@ -9,25 +9,30 @@ if TYPE_CHECKING:
     from ..variant_collection import VariantCollection
 
 
-def add_annotation_args(parser: ArgumentParser) -> ArgumentParser:
+def add_annotation_args(
+    parser: ArgumentParser, *, annotation_group: _ArgumentGroup | None = None,
+    output_group: _ArgumentGroup | None = None,
+) -> ArgumentParser:
     """Add DNA annotation and export options to a shared variant parser.
 
     Parameters
     ----------
     parser : ArgumentParser
         Parser already configured with add_variant_args.
+    annotation_group, output_group : argparse argument groups, optional
+        Place the annotation and archive options in the supplied help sections.
 
     Returns
     -------
     ArgumentParser
         The same parser, ready for annotation_kwargs_from_args.
     """
-    parser.add_argument(
+    (annotation_group or parser).add_argument(
         "--extra-orfs", action="append", metavar="EVIDENCE",
         help="Add installed ORFdata consequences and AUG start predictions. "
              "Choose all or repeat ribosome, ms, proteomics or immunopeptidomics for any match.",
     )
-    parser.add_argument(
+    (output_group or parser).add_argument(
         "--output-effects-json", metavar="PATH",
         help="Archive all input DNA effects, failures, alternatives and settings before selection.",
     )
