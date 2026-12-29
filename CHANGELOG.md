@@ -1,5 +1,11 @@
 # Change Log
 
+## v15.21.12
+
+- Keep relative FASTA paths stable across directory changes so copies read the original file and archive writes cannot overwrite it (#1018).
+- Keep a shared FASTA reader open until the last owning `Genome` releases it. Assigning an opened reader back to itself preserves ownership (#1015, #1019).
+- Honor an explicit replacement FASTA path when `Genome.from_dict` wraps another `Genome` (#1020).
+
 ## v15.21.11
 
 - Prevent `varcode genes` from overwriting an input file through `--output-csv`, `--output` or `-o`, including relative paths, symlinks and hard links (#1016).
