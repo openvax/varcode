@@ -31,6 +31,7 @@ Covers:
 """
 
 import copy
+import gc
 import pickle
 import warnings
 
@@ -142,6 +143,93 @@ def test_genome_rewrap_inherits_fasta(ensembl, cftr_position):
     g1 = Genome(ensembl, fasta=fasta, verify=False)
     g2 = Genome(g1)
     assert g2.fasta is fasta
+
+
+@pytest.mark.parametrize("owner", ["temporary", "collected", "closed", "lazy"])
+def test_genome_rewrap_keeps_owned_reader_alive(ensembl, tmp_path, owner):
+    path = tmp_path / "input.fa"
+    path.write_text(">1\nACGT\n")
+    if owner == "temporary":
+        wrapped = Genome(Genome(ensembl, fasta=path, verify=False))
+        reader = wrapped.fasta
+    else:
+        if owner == "lazy":
+            original = Genome.from_dict(dict(ensembl_release=ensembl, fasta=path, verify=False))
+        else:
+            original = Genome(ensembl, fasta=path, verify=False)
+        reader = original.fasta
+        wrapped = Genome(original)
+        if owner == "closed":
+            original.close()
+        del original
+    gc.collect()
+    assert wrapped.fasta is reader
+    assert wrapped.sequence("1", 1, 4) == "ACGT"
+    assert not reader.faidx.file.closed
+    if owner == "collected":
+        del wrapped
+        gc.collect()
+    else:
+        wrapped.close()
+        wrapped.close()
+    assert reader.faidx.file.closed
+
+
+def test_genome_rewrap_keeps_lazy_path_and_reader_self_assignment(ensembl, tmp_path):
+    path = tmp_path / "input.fa"
+    original = Genome.from_dict(dict(ensembl_release=ensembl, fasta=path, verify=False))
+    wrapped = Genome(original)
+    original.fasta = None
+    assert original.fasta is None
+    path.write_text(">1\nACGT\n")
+    reader = wrapped.fasta
+    wrapped.fasta = reader
+    assert wrapped.sequence("1", 1, 4) == "ACGT"
+    wrapped.close()
+    assert reader.faidx.file.closed
+
+
+def test_genome_from_dict_explicit_lazy_path_replaces_inherited_reader(ensembl, tmp_path):
+    path = tmp_path / "replacement.fa"
+    original = Genome(ensembl, fasta={"1": "ACGT"}, verify=False)
+    restored = Genome.from_dict(dict(ensembl_release=original, fasta=path, verify=False))
+    path.write_text(">1\nGGGG\n")
+    try:
+        assert restored.sequence("1", 1, 4) == "GGGG"
+        assert original.sequence("1", 1, 4) == "ACGT"
+    finally:
+        restored.close()
+
+
+@pytest.mark.parametrize("source", ["path", "borrowed", "assigned"])
+def test_genome_relative_fasta_survives_chdir(ensembl, tmp_path, monkeypatch, source):
+    from pyfaidx import Fasta
+
+    monkeypatch.chdir(tmp_path)
+    path = tmp_path / "input.fa"
+    path.write_text(">1\nACGT\n")
+    external = None if source == "path" else Fasta(path.name)
+    if source == "assigned":
+        original = Genome(ensembl)
+        original.fasta = external
+    else:
+        original = Genome(ensembl, fasta=path.name if external is None else external, verify=False)
+    subdir = tmp_path / "other"
+    subdir.mkdir()
+    (subdir / path.name).write_text(">1\nGGGG\n")
+    monkeypatch.chdir(subdir)
+    wrapped = Genome(original)
+    original.close()
+    restored = copy.copy(wrapped)
+    try:
+        assert wrapped.to_dict()["fasta"] == str(path.resolve())
+        assert wrapped.sequence("1", 1, 4) == restored.sequence("1", 1, 4) == "ACGT"
+    finally:
+        restored.close()
+        wrapped.close()
+        if external is not None:
+            assert not external.faidx.file.closed
+            external.close()
 
 
 def test_genome_rewrap_overrides_fasta(ensembl, cftr_position):

@@ -175,11 +175,16 @@ Lookups behave as follows:
 - Coordinates are 1-based inclusive, and returned bases are uppercase on the
   genomic plus strand.
 
+When you pass a file path to `Genome`, wrappers that inherit the open reader
+share ownership. You can close the original or let it go out of scope while
+the other wrappers keep reading. The file closes when the last owner closes,
+replaces its reader, or is collected. Varcode records relative paths when
+you attach the file, so changing directories leaves copies and archive
+output checks pointing to the same input.
+
 The native PyEnsembl genome owns its reader. Calling `genome.close()` leaves
-native DNA and caller-provided reader objects open; it closes only readers
-that this wrapper opened from an explicit `fasta=` path. Rewrapping borrows an
-explicit reader, so its owning wrapper must stay open. Close the native genome
-or a caller-provided reader only after all its borrowers have finished.
+native and caller-provided readers open. Close those readers after all
+wrappers that use them have finished.
 
 The command-line equivalent is:
 

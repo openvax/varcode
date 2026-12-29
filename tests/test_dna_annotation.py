@@ -194,6 +194,36 @@ def test_archive_writer_protects_all_known_sources(tmp_path, source, alias):
             genome.close()
 
 
+@pytest.mark.parametrize("alias", ["direct", "hardlink", "symlink"])
+def test_archive_protects_relative_fasta_after_chdir(tmp_path, monkeypatch, alias):
+    from varcode import Genome, Variant, VariantCollection
+
+    monkeypatch.chdir(tmp_path)
+    path = tmp_path / "input.fa"
+    path.write_text(">1\nACGT\n")
+    genome = Genome(81, fasta=path.name, verify=False)
+    calls = VariantCollection([Variant("1", 2, "C", "A", genome)])
+    work = tmp_path / "other"
+    work.mkdir()
+    monkeypatch.chdir(work)
+    other = work / path.name
+    other.write_text(">1\nGGGG\n")
+    before = path.read_bytes(), other.read_bytes()
+    output = work / "archive.json"
+    if alias == "direct":
+        output = path
+    elif alias == "symlink":
+        output.symlink_to(path)
+    else:
+        output.hardlink_to(path)
+    try:
+        with pytest.raises(ValueError, match="separate path"):
+            annotate_variants(calls, output_effects_json=output)
+        assert (path.read_bytes(), other.read_bytes()) == before
+    finally:
+        genome.close()
+
+
 def test_archive_writer_allows_independent_destination(tmp_path):
     import gzip
     from varcode import VariantCollection
