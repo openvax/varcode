@@ -1,7 +1,7 @@
 """Shared options for the complete preselection DNA annotation pass."""
 
-from argparse import ArgumentParser, Namespace, _ArgumentGroup
-from typing import TYPE_CHECKING, Any
+from argparse import ArgumentParser, Namespace
+from typing import TYPE_CHECKING, Any, Protocol
 
 from .variant_args import check_output_directory, collection_raise_on_error_from_args, germline_context_from_args
 
@@ -9,9 +9,17 @@ if TYPE_CHECKING:
     from ..variant_collection import VariantCollection
 
 
+class _ArgumentTarget(Protocol):
+    """Public interface shared by argparse parsers and their help groups."""
+
+    def add_argument(self, *args: str, **kwargs: Any) -> object: ...
+
+
 def add_annotation_args(
-    parser: ArgumentParser, *, annotation_group: _ArgumentGroup | None = None,
-    output_group: _ArgumentGroup | None = None,
+    parser: ArgumentParser,
+    *,
+    annotation_group: _ArgumentTarget | None = None,
+    output_group: _ArgumentTarget | None = None,
 ) -> ArgumentParser:
     """Add DNA annotation and export options to a shared variant parser.
 
