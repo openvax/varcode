@@ -4,7 +4,7 @@ import pandas as pd
 import pytest
 from pathlib import Path
 
-from varcode import EffectCollection, Variant
+from varcode import EffectCollection, Variant, VariantCollection
 from varcode.cli.effects_script import main as effects_main
 from varcode.cli.genes_script import main as genes_main
 from varcode.cli.variant_args import make_variants_parser, variant_collection_from_args
@@ -43,6 +43,44 @@ def test_genome_argument_can_choose_an_ensembl_release(mixed_vcf):
     with pytest.warns(UserWarning, match="Skipped 1 VCF record"):
         variants = variant_collection_from_args(parser.parse_args(args))
     assert {v.genome.release for v in variants} == {93}
+
+
+@pytest.mark.parametrize("alias", ["direct", "relative", "symlink", "hardlink"])
+def test_genes_protects_input_vcf(tmp_path, monkeypatch, capsys, alias):
+    monkeypatch.chdir(tmp_path)
+    source = tmp_path / "input.vcf"
+    original = b"##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
+    source.write_bytes(original)
+    output = tmp_path / "genes.csv"
+    if alias == "direct":
+        output = source
+    elif alias == "relative":
+        output = Path(source.name)
+    elif alias == "symlink":
+        output.symlink_to(source)
+    else:
+        output.hardlink_to(source)
+
+    with pytest.raises(SystemExit) as error:
+        genes_main(["--genome", "GRCh38", "--vcf", str(source), "--output-csv", str(output)])
+    assert error.value.code == 1
+    assert "--output-csv requires a separate path" in capsys.readouterr().err
+    assert source.read_bytes() == original
+
+
+def test_genes_protects_json_input_and_allows_separate_csv(tmp_path, capsys):
+    source = tmp_path / "variants.json"
+    original = VariantCollection([]).to_json().encode()
+    source.write_bytes(original)
+    args = ["--json-variants", str(source)]
+    with pytest.raises(SystemExit) as error:
+        genes_main([*args, "-o", str(source)])
+    assert error.value.code == 1
+    assert "separate path" in capsys.readouterr().err
+    output = tmp_path / "genes.csv"
+    genes_main([*args, "--output", str(output)])
+    assert "gene_id" in pd.read_csv(output).columns
+    assert source.read_bytes() == original
 
 
 @pytest.mark.parametrize("main", [effects_main, genes_main])
