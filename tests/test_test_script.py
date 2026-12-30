@@ -85,9 +85,9 @@ def test_test_script_uses_one_interpreter(tmp_path, has_xdist):
         tmp_path, "-k", "a or b", probe_status=0 if has_xdist else 1, pytest_status=17)
     assert result.returncode == 17, result.stderr
     assert args[:2] == ["-m", "pytest"]
-    assert ("-n" in args) is has_xdist
-    assert ("--dist=worksteal" in args) is has_xdist
-    assert ("--max-worker-restart=0" in args) is has_xdist
+    assert "-n" not in args
+    assert "--dist=worksteal" not in args
+    assert "--max-worker-restart=0" not in args
     assert args[-2:] == ["-k", "a or b"]
 
 
@@ -150,7 +150,7 @@ def test_a_chosen_basetemp_is_used_instead(tmp_path, arguments, environment):
 ])
 def test_explicit_xdist_distribution_is_not_overridden(tmp_path, arguments, environment):
     result, args, _, _ = run_test_script(
-        tmp_path, *arguments, probe_status=0, **environment)
+        tmp_path, *arguments, probe_status=0, TEST_SH_MIN="2", TEST_SH_MAX="2", **environment)
     assert result.returncode == 0, result.stderr
     assert "-n" in args
     assert "--dist=worksteal" not in args
@@ -168,3 +168,11 @@ def test_coverage_core_defaults_to_sysmon_on_python_312_plus(
         tmp_path, sysmon_status=sysmon_status, **environment)
     assert result.returncode == 0, result.stderr
     assert coverage_core == expected
+
+
+def test_two_slots_enable_bounded_parallelism(tmp_path):
+    result, args, _, _ = run_test_script(tmp_path, probe_status=0, TEST_SH_MIN="2", TEST_SH_MAX="2")
+    assert result.returncode == 0, result.stderr
+    assert args[args.index("-n") + 1] == "2"
+    assert "--dist=worksteal" in args
+    assert "--max-worker-restart=0" in args

@@ -55,3 +55,28 @@ def annotator_scope(request):
             yield
     else:
         yield
+
+
+def pytest_configure(config):
+    """Refresh installed indexes once before collection and xdist worker startup."""
+    import os
+
+    if hasattr(config, "workerinput") or config.option.collectonly or "PYTEST_CURRENT_TEST" in os.environ:
+        return
+
+    from pathlib import Path
+
+    from pyensembl import EnsemblRelease
+
+    manifest = Path(__file__).resolve().parents[1] / ".github" / "ensembl-releases.txt"
+    releases = (line.split() for line in manifest.read_text().splitlines()
+                if line.strip() and not line.lstrip().startswith("#"))
+    for species, release in releases:
+        with EnsemblRelease(int(release) if release.isdigit() else release, species=species) as genome:
+            # Missing or read-only installations may be intentional. Never download here.
+            state = genome.inspect_data()
+            if not state["installed"]:
+                continue
+            database = state["files"]["gtf_index"].path
+            if os.access(database, os.W_OK) and os.access(os.path.dirname(database), os.W_OK):
+                genome.upgrade_index()
