@@ -6,6 +6,7 @@ import argparse
 import io
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 
@@ -62,6 +63,10 @@ def test_cli_and_package_import_avoid_heavy_dependencies(module_name):
     "entry_module,comp_line,expected_items",
     [
         ("varcode.cli.main", "varcode ", {"effects", "genes"}),
+        ("varcode.cli.main", "varcode --vc", {"--vcf"}),
+        ("varcode.cli.main", "varcode --v", {"--vcf", "--variant", "--version"}),
+        ("varcode.cli.main", "varcode --vcf a --", {"--output", "--one-per-variant"}),
+        ("varcode.cli.main", "varcode --vcf genes --one-per", {"--one-per-variant"}),
         ("varcode.cli.main", "varcode effects --out", {"--output-csv", "--output"}),
         ("varcode.cli.main", "varcode genes --v", {"--vcf", "--variant", "--version"}),
         ("varcode.cli.main", "varcode genes --out", {"--output-csv", "--output"}),
@@ -87,6 +92,7 @@ def test_argcomplete_returns_expected_completions(
         check=False,
     )
     assert result.returncode == 0, result.stdout + result.stderr
+    assert not result.stdout and not result.stderr
     completions = {
         line.strip()
         for line in out_file.read_text(encoding="utf-8").splitlines()
@@ -134,6 +140,10 @@ def test_help_styling_plain_in_format_help_and_cyan_only_on_tty(monkeypatch):
     assert "\033[36m--vcf\033[0m" in styled
     assert "\033[1;36m" in styled
     assert style_table_header("contig  start\n7       100\n", tty).startswith("\033[1;36m")
+    for ending in ("", "\n"):
+        for style, text in ((style_help, "Options:"), (style_table_header, "Name  Value")):
+            rendered = style(text + ending, tty)
+            assert re.sub(r"\033\[[0-9;]*m", "", rendered) == text + ending
 
     monkeypatch.setenv("NO_COLOR", "1")
     assert not color_enabled(tty)
@@ -142,6 +152,20 @@ def test_help_styling_plain_in_format_help_and_cyan_only_on_tty(monkeypatch):
     monkeypatch.delenv("NO_COLOR", raising=False)
     monkeypatch.setenv("TERM", "dumb")
     assert not color_enabled(tty)
+
+
+def test_bare_command_shows_index_and_explicit_effects_requires_input(capsys):
+    assert cli_main.main([]) == 0
+    index = capsys.readouterr()
+    assert not index.err
+    assert all(name in index.out for name in cli_main.SUBCOMMANDS)
+    command = Path(sys.executable).with_name("varcode.exe" if os.name == "nt" else "varcode")
+    result = subprocess.run([command], env=_clean_env(), capture_output=True, text=True, check=True)
+    assert result.stdout == index.out
+    assert not result.stderr
+    missing = subprocess.run([command, "effects"], env=_clean_env(), capture_output=True, text=True)
+    assert missing.returncode != 0
+    assert not missing.stdout and "No variants loaded" in missing.stderr
 
 
 def test_help_and_version_do_not_print_legacy_banner(capsys):

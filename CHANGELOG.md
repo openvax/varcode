@@ -1,5 +1,10 @@
 # Change Log
 
+## v15.21.15
+
+- Show the command index on bare `varcode` and complete options with or without an explicit `effects` command (#1026).
+- Use DataCache’s shared help formatter so terminal styling preserves line endings (#1027).
+
 ## v15.21.13
 
 - Group standalone annotation options and let embedded CLIs own the annotation error flag (#1022).
