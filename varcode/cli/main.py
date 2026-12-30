@@ -42,7 +42,7 @@ def build_parser(*, attach_subcommands=False):
     )
     effects_parser = subparsers.add_parser(
         "effects",
-        help="annotate variants with overlapping genes and predicted coding effects (default when no subcommand is given)",
+        help="annotate variants with overlapping genes and predicted coding effects (default when options come first)",
     )
     genes_parser = subparsers.add_parser(
         "genes",
@@ -107,6 +107,21 @@ def run_subcommand(name, args):
     return subcommand_main(args)
 
 
+def completion_parser():
+    """Use the effects parser if the first argument is a flag, even a partial one."""
+    line = os.environ["COMP_LINE"]
+    point = int(os.environ.get("COMP_POINT", len(line)))
+    _, prefix, _, words, _ = argcomplete.split_line(line, point)
+    # argcomplete counts leading words through the command name, including wrappers.
+    args = words[int(os.environ["_ARGCOMPLETE"]):]
+    first = args[0] if args else prefix
+    if first.startswith("-"):
+        from .effects_script import arg_parser
+
+        return arg_parser
+    return build_parser(attach_subcommands=bool(args))
+
+
 def main(argv=None):
     """
     Run the ``varcode`` command.
@@ -122,15 +137,15 @@ def main(argv=None):
         Exit status; ``None`` means success.
     """
     if argv is None and "_ARGCOMPLETE" in os.environ:
-        parser = build_parser(attach_subcommands=True)
-        argcomplete.autocomplete(parser)
+        argcomplete.autocomplete(completion_parser())
+        return 0
     args = list(sys.argv[1:] if argv is None else argv)
-    if args and args[0] in SUBCOMMANDS:
-        return run_subcommand(args[0], args[1:])
-    if args and args[0] in ("-h", "--help"):
+    if not args or args[0] in ("-h", "--help"):
         build_parser().print_help()
         return 0
-    if args and args[0] == "--version":
+    if args[0] in SUBCOMMANDS:
+        return run_subcommand(args[0], args[1:])
+    if args[0] == "--version":
         print("varcode %s" % __version__)
         return 0
     # Legacy form: no subcommand means `varcode effects`.
