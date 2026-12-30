@@ -1,4 +1,5 @@
 include README.md
+include .github/ensembl-releases.txt
 include LICENSE
 include AGENTS.md CHANGELOG.md CONTRIBUTING.md RELEASING.md
 include develop.sh lint.sh test.sh deploy.sh mkdocs.yml .gitignore

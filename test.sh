@@ -48,6 +48,8 @@ export MKL_NUM_THREADS="${MKL_NUM_THREADS:-1}"
 export OPENBLAS_NUM_THREADS="${OPENBLAS_NUM_THREADS:-1}"
 export VECLIB_MAXIMUM_THREADS="${VECLIB_MAXIMUM_THREADS:-1}"
 export NUMEXPR_NUM_THREADS="${NUMEXPR_NUM_THREADS:-1}"
+export POLARS_MAX_THREADS="${POLARS_MAX_THREADS:-1}"
+export RAYON_NUM_THREADS="${RAYON_NUM_THREADS:-1}"
 export LOKY_MAX_CPU_COUNT="${LOKY_MAX_CPU_COUNT:-1}"
 
 case "$(uname -s)" in
@@ -127,6 +129,47 @@ available_bytes() {
     esac
 }
 
+# Acquire machine-wide local serialization lock unless in CI, opted out, or nested.
+acquire_local_lock() {
+    if [[ -n "${CI:-}" || -n "${GITHUB_ACTIONS:-}" || "$TEST_SH_ALLOW_CONCURRENT" == "1" ]]; then
+        return 0
+    fi
+    if [[ -n "${OPENVAX_TEST_LOCK_OWNER:-}" ]] && kill -0 "${OPENVAX_TEST_LOCK_OWNER}" 2>/dev/null; then
+        return 0
+    fi
+    local lock_py="python3"
+    command -v python3 >/dev/null 2>&1 || lock_py="python"
+    exec 9>>"$OPENVAX_TEST_LOCK_FILE"
+    "$lock_py" -c '
+import fcntl, os, sys, time
+lock_path, repo, owner = sys.argv[1], sys.argv[2], sys.argv[3]
+fd = 9
+try:
+    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+except BlockingIOError:
+    try:
+        with open(lock_path, "r", errors="replace") as f:
+            holder = f.read().strip() or "unknown"
+    except OSError:
+        holder = "unknown"
+    sys.stderr.write(f"[test.sh] waiting for active local test run ({holder})...\n")
+    sys.stderr.flush()
+    fcntl.flock(fd, fcntl.LOCK_EX)
+os.ftruncate(fd, 0)
+os.lseek(fd, 0, os.SEEK_SET)
+now = time.strftime("%H:%M:%S")
+os.write(fd, f"pid={owner} repo={repo} started={now}\n".encode())
+' "$OPENVAX_TEST_LOCK_FILE" "varcode" "$$" 2>&1 || {
+        local status=$?
+        log "failed to acquire the shared test lock (status $status)"
+        return "$status"
+    }
+    export OPENVAX_TEST_LOCK_OWNER="$$"
+}
+
+acquire_local_lock
+
+# Memory and load may have changed while waiting for another suite.
 CPUS=$(cpu_count)
 if [[ -n "${CI:-}" || -n "${GITHUB_ACTIONS:-}" ]]; then
     CPU_CAP=$CPUS
@@ -194,46 +237,6 @@ while (( i < ${#parse_args[@]} )); do
     i=$(( i + 1 ))
 done
 
-# Acquire machine-wide local serialization lock unless in CI, opted out, or nested.
-acquire_local_lock() {
-    if [[ -n "${CI:-}" || -n "${GITHUB_ACTIONS:-}" || "$TEST_SH_ALLOW_CONCURRENT" == "1" ]]; then
-        return 0
-    fi
-    if [[ -n "${OPENVAX_TEST_LOCK_OWNER:-}" ]] && kill -0 "${OPENVAX_TEST_LOCK_OWNER}" 2>/dev/null; then
-        return 0
-    fi
-    local lock_py="python3"
-    command -v python3 >/dev/null 2>&1 || lock_py="python"
-    exec 9>>"$OPENVAX_TEST_LOCK_FILE"
-    "$lock_py" -c '
-import fcntl, os, sys, time
-lock_path, repo, owner = sys.argv[1], sys.argv[2], sys.argv[3]
-fd = 9
-try:
-    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-except BlockingIOError:
-    try:
-        with open(lock_path, "r", errors="replace") as f:
-            holder = f.read().strip() or "unknown"
-    except OSError:
-        holder = "unknown"
-    sys.stderr.write(f"[test.sh] waiting for active local test run ({holder})...\n")
-    sys.stderr.flush()
-    fcntl.flock(fd, fcntl.LOCK_EX)
-os.ftruncate(fd, 0)
-os.lseek(fd, 0, os.SEEK_SET)
-now = time.strftime("%H:%M:%S")
-os.write(fd, f"pid={owner} repo={repo} started={now}\n".encode())
-' "$OPENVAX_TEST_LOCK_FILE" "varcode" "$$" 2>&1 || {
-        local status=$?
-        log "failed to acquire the shared test lock (status $status)"
-        return "$status"
-    }
-    export OPENVAX_TEST_LOCK_OWNER="$$"
-}
-
-acquire_local_lock
-
 BASETEMP=""
 BASETEMP_FLAGS=()
 case " $* ${PYTEST_ADDOPTS:-} " in
@@ -259,10 +262,11 @@ esac
 
 XDIST_FLAGS=()
 if python -c "import xdist" 2>/dev/null; then
-    if [[ -z "$CALLER_N" ]]; then
+    # A single slot runs in this interpreter. Honor explicit -n overrides.
+    if [[ -z "$CALLER_N" ]] && (( WORKERS > 1 )); then
         XDIST_FLAGS=(-n "$WORKERS")
     fi
-    if [[ "$CALLER_N" != "0" ]]; then
+    if [[ "$CALLER_N" != "0" && ( -n "$CALLER_N" || "$WORKERS" -gt 1 ) ]]; then
         case " $* ${PYTEST_ADDOPTS:-} " in
             *" --max-worker-restart"*) ;;
             *) XDIST_FLAGS+=(--max-worker-restart=0) ;;
