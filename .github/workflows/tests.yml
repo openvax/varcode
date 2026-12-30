@@ -67,15 +67,15 @@ jobs:
       - name: Run default linting script
         run: |
           ./lint.sh
-      # 2.48.7 changed SQLite transaction handling, and 2.48.8 changed the CLI.
-      # Both read the 2.48.6 indexes and use the same release URLs. Keep other
-      # versions isolated until their index and source compatibility is known.
+      # 2.48.7–2.48.10 changed SQLite transaction handling, the CLI and test
+      # setup. They read the 2.48.6 indexes and use the same release URLs.
+      # Keep unreviewed versions on their own keys.
       - name: Identify the Ensembl index writer
         id: index-writer
         run: |
           writer=$(python -c 'from importlib.metadata import version; print(version("pyensembl"))')
           case "$writer" in
-            2.48.7|2.48.8) writer=2.48.6 ;;
+            2.48.7|2.48.8|2.48.9|2.48.10) writer=2.48.6 ;;
           esac
           echo "version=$writer" >> "$GITHUB_OUTPUT"
       - name: Cache pyensembl releases
