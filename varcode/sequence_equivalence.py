@@ -61,6 +61,20 @@ class SequenceComparison:
         raise TypeError("Check SequenceComparison.status explicitly")
 
 
+def resolved_insertion_sequence(variant: StructuralVariant) -> str:
+    """Return the unambiguous inserted DNA for a precise ``INS`` structural variant."""
+    from .sv_allele_parser import insertion_evidence
+    length, primary, alternate = insertion_evidence(variant.info)
+    assembly = variant.alt_assembly or primary or alternate
+    if not assembly:
+        raise SequenceUnavailable("INS lacks an assembled sequence")
+    if ((length is not None and length != len(assembly))
+            or any(seq and seq.upper() != assembly.upper()
+                   for seq in (variant.alt_assembly, primary, alternate))):
+        raise SequenceUnavailable("Conflicting insertion sequence or length")
+    return assembly
+
+
 def edit_span(variant: Variant) -> tuple[int, int]:
     """Return the inclusive edit span (anchor for INS) or reject an uncertain path."""
     if not isinstance(variant, StructuralVariant):
@@ -82,15 +96,9 @@ def edit_span(variant: Variant) -> tuple[int, int]:
     elif variant.mate_contig is not None or variant.mate_start is not None or variant.mate_orientation:
         raise UnsupportedLayoutEdit("Breakend junctions require an explicit local path")
     if kind == "INS":
-        from .sv_allele_parser import insertion_evidence
         if not (variant.start == variant.end == variant.affected_start == variant.affected_end):
             raise UnsupportedLayoutEdit("INS does not specify a single cut")
-        if not variant.alt_assembly:
-            raise SequenceUnavailable("INS lacks an assembled sequence")
-        length, primary, alternate = insertion_evidence(variant.info)
-        if ((length is not None and length != len(variant.alt_assembly))
-                or any(seq and seq.upper() != variant.alt_assembly.upper() for seq in (primary, alternate))):
-            raise SequenceUnavailable("Conflicting insertion sequence or length")
+        resolved_insertion_sequence(variant)
         return variant.start, variant.start
     if variant.alt_assembly:
         raise UnsupportedLayoutEdit(f"{kind} has additional sequence of unknown placement")
@@ -182,7 +190,7 @@ def local_edit(variant: Variant) -> LocalEdit | None:
         return None
     if variant.sv_type == "DEL":
         return LocalEdit(build, contig, low - 1, high, "") if low <= high else None
-    bases = variant.alt_assembly
+    bases: str | None = resolved_insertion_sequence(variant)
     if not bases or not re.fullmatch("[ACGTacgt]+", bases):
         bases = None
     elif not bases.isupper():

@@ -405,6 +405,11 @@ class StructuralVariant(Variant):
         self.ci_len = tuple(ci_len) if ci_len is not None else None
         self.alt_assembly = alt_assembly
         self.info = dict(info) if info is not None else {}
+        if self.sv_type == "INS" and not self.alt_assembly and self.info:
+            from .sv_allele_parser import insertion_evidence
+            _, primary, alternate = insertion_evidence(self.info)
+            if primary or alternate:
+                self.alt_assembly = primary or alternate
 
         # Preserve the original symbolic ALT string so round-tripping
         # and downstream consumers see what the VCF said.
@@ -772,10 +777,17 @@ class StructuralVariant(Variant):
     @property
     def imprecise(self) -> bool:
         """Whether an explicit flag or a breakpoint/length interval indicates uncertainty."""
-        return bool(self.info.get("imprecise") or self.info.get("IMPRECISE")
-                    or self.ci_start not in (None, (0, 0))
-                    or self.ci_end not in (None, (0, 0))
-                    or self.ci_len not in (None, (0, 0)))
+        if (self.info.get("imprecise") or self.info.get("IMPRECISE")
+                or self.ci_start not in (None, (0, 0))
+                or self.ci_end not in (None, (0, 0))
+                or self.ci_len not in (None, (0, 0))):
+            return True
+        if any(key in self.info for key in ("CIPOS", "CIEND", "CILEN")):
+            from .sv_allele_parser import confidence_interval
+            for key in ("CIPOS", "CIEND", "CILEN"):
+                if key in self.info and confidence_interval(self.info, key) not in (None, (0, 0)):
+                    return True
+        return False
 
     def structural_fields(self) -> tuple[object, ...]:
         """Allele-defining fields beyond the locus, REF, ALT and mate contig.

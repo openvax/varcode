@@ -371,7 +371,7 @@ def _end_info(info: Optional[Mapping[str, Any]]) -> Optional[int]:
     return _int_info(info, 'END')
 
 
-def _confidence_interval(info: Optional[Mapping[str, Any]], key: str) -> Optional[tuple[int, int]]:
+def confidence_interval(info: Optional[Mapping[str, Any]], key: str) -> Optional[tuple[int, int]]:
     """Read one ALT's ordered confidence offsets, retaining signed values."""
     value = _extract_info(info, key)
     if value is None or value == '.':
@@ -532,7 +532,7 @@ def _alt_is_explicitly_precise(info: Mapping[str, Any], index: int, count: int) 
                 else val
             )
             try:
-                parsed = _confidence_interval({key: slice_val}, key)
+                parsed = confidence_interval({key: slice_val}, key)
             except ValueError:
                 return False
             if parsed != (0, 0):
@@ -761,9 +761,9 @@ def parse_symbolic_alt(
             chr2 = _string_info(info, "CHR2")
             if chr2 and normalize_contig_name(chr2) != normalize_contig_name(contig):
                 raise ValueError("A local %s requires CHR2 to match CHROM" % top)
-        ci_start = _confidence_interval(info, "CIPOS")
-        ci_end = _confidence_interval(info, "CIEND")
-        ci_len = _confidence_interval(info, "CILEN")
+        ci_start = confidence_interval(info, "CIPOS")
+        ci_end = confidence_interval(info, "CIEND")
+        ci_len = confidence_interval(info, "CILEN")
 
         # Symbolic inter-chromosomal / breakend calls (e.g. Sniffles2/Delly
         # <TRA> with INFO/CHR2 + POS2 or END) place the mate coordinate in
@@ -905,9 +905,9 @@ def parse_symbolic_alt(
             mate_contig=mate_contig,
             mate_start=mate_pos,
             mate_orientation=orientation,
-            ci_start=_confidence_interval(info, "CIPOS"),
-            ci_end=_confidence_interval(info, "CIEND"),
-            ci_len=_confidence_interval(info, "CILEN"),
+            ci_start=confidence_interval(info, "CIPOS"),
+            ci_end=confidence_interval(info, "CIEND"),
+            ci_len=confidence_interval(info, "CILEN"),
             info=bnd_info,
             genome=genome,
             normalize_contig_names=normalize_contig_names,
@@ -927,9 +927,9 @@ def parse_symbolic_alt(
             sv_type="BND",
             alt=alt,
             ref=ref or "N",
-            ci_start=_confidence_interval(info, "CIPOS"),
-            ci_end=_confidence_interval(info, "CIEND"),
-            ci_len=_confidence_interval(info, "CILEN"),
+            ci_start=confidence_interval(info, "CIPOS"),
+            ci_end=confidence_interval(info, "CIEND"),
+            ci_len=confidence_interval(info, "CILEN"),
             info={**precision, **claim_info, "single_breakend": True,
                   "bnd_anchor": (m.group("joined_before")
                                  or m.group("joined_after")),
