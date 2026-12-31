@@ -240,3 +240,76 @@ def test_unresolved_insertion_never_supplies_literal_bases(info):
         join, = allele_junctions(call)
         assert join.inserted_sequence is None and join.reversed().inserted_sequence is None
     assert allele_key(call) != allele_key(Variant("1", 100, "", "AC", genome=81))
+
+
+def test_direct_structural_ins_recognizes_insseq_and_svinsseq_parity():
+    """#1030: Directly constructed <INS> StructuralVariants with INSSEQ/SVINSSEQ
+    match alt_assembly and literal Variants across allele_key, local_edit,
+    as_literal_variant, allele_junctions, and compare_variant_sequences."""
+    ins_seq = "GCTTGGGAT" * 7
+    lit = Variant("1", 3, "", ins_seq, genome=81)
+    sv_asm = StructuralVariant(
+        "1", 3, "INS", ref="", alt="<INS>", alt_assembly=ins_seq, genome=81,
+    )
+    sv_insseq = StructuralVariant(
+        "1", 3, "INS", ref="", alt="<INS>", info={"INSSEQ": ins_seq}, genome=81,
+    )
+    sv_svinsseq = StructuralVariant(
+        "1", 3, "INS", ref="", alt="<INS>", info={"SVINSSEQ": ins_seq}, genome=81,
+    )
+    sv_list = StructuralVariant(
+        "1", 3, "INS", ref="", alt="<INS>", info={"INSSEQ": [ins_seq.lower()]}, genome=81,
+    )
+    sv_zero_ci = StructuralVariant(
+        "1", 3, "INS", ref="", alt="<INS>",
+        info={"INSSEQ": ins_seq, "SVLEN": len(ins_seq), "CIPOS": [0, 0]},
+        genome=81,
+    )
+    sv_parsed = parse_symbolic_alt(
+        "1", 3, "G", "<INS>", {"INSSEQ": ins_seq}, genome=81,
+    )
+    assert sv_parsed is not None
+
+    for candidate in (sv_asm, sv_insseq, sv_svinsseq, sv_list, sv_zero_ci, sv_parsed):
+        assert candidate.alt_assembly is not None
+        assert candidate.alt_assembly.upper() == ins_seq
+        assert local_edit(candidate) == local_edit(lit)
+        assert allele_key(candidate) == allele_key(lit)
+        assert as_literal_variant(candidate, max_ref_bases=0) == lit
+        assert allele_junctions(candidate) == allele_junctions(lit)
+        assert compare_variant_sequences(
+            candidate, lit, sequence_provider=reference
+        ).status == "equivalent"
+
+    # Non-INS SVs must continue to ignore INFO/INSSEQ.
+    sv_del = StructuralVariant(
+        "1", 2, "DEL", end=5, ref="N", alt="<DEL>", info={"INSSEQ": "ACGT"}, genome=81,
+    )
+    assert sv_del.alt_assembly is None
+
+
+@pytest.mark.parametrize("kwargs", [
+    {"info": {"INSSEQ": "AC", "IMPRECISE": True}},
+    {"info": {"INSSEQ": "AC", "imprecise": True}},
+    {"info": {"INSSEQ": "AC"}, "ci_start": (-1, 1)},
+    {"info": {"INSSEQ": "AC"}, "ci_end": (0, 2)},
+    {"info": {"INSSEQ": "AC"}, "ci_len": (-1, 1)},
+    {"info": {"INSSEQ": "AC", "CIPOS": [-1, 1]}},
+    {"info": {"INSSEQ": "AC", "CIEND": [0, 2]}},
+    {"info": {"INSSEQ": "AC", "CILEN": [-1, 1]}},
+    {"info": {"INSSEQ": "AG", "SVINSSEQ": "AC"}},
+    {"alt_assembly": "AG", "info": {"INSSEQ": "AC"}},
+    {"info": {"INSSEQ": "AC", "SVLEN": 3}},
+    {"info": {"INSSEQ": "GNA"}},
+    {"info": {"SVLEN": 2}},
+])
+def test_direct_structural_ins_imprecise_or_conflicting_stays_non_equivalent(kwargs):
+    """#1030: Imprecise, CI-bounded, ambiguous, or conflicting direct <INS>
+    StructuralVariants must never match a literal insertion."""
+    lit = Variant("1", 3, "", "AC", genome=81)
+    sv = StructuralVariant("1", 3, "INS", ref="", alt="<INS>", genome=81, **kwargs)
+    assert allele_key(sv) != allele_key(lit)
+    assert as_literal_variant(sv, max_ref_bases=1000) is None
+    assert compare_variant_sequences(
+        sv, lit, sequence_provider=reference
+    ).status == "unresolved"

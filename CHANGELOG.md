@@ -1,5 +1,9 @@
 # Change Log
 
+## v15.21.16
+
+- Recognize exact `INSSEQ` / `SVINSSEQ` on directly constructed symbolic `<INS>` `StructuralVariant`s in `StructuralVariant`, `local_edit`, `allele_key`, `as_literal_variant`, and `compare_variant_sequences` identically to `alt_assembly`, while preserving imprecise, CI-bounded, ambiguous, and conflicting-sequence guards (#1030).
+
 ## v15.21.15
 
 - Show the command index on bare `varcode` and complete options with or without an explicit `effects` command (#1026).
