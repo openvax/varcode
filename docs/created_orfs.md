@@ -110,7 +110,7 @@ to allow ORFdata to fetch missing files into its cache. This also enables scorin
 In Python, reuse one scorer across effects. Continuing the BRCA2 example above,
 
 ```python
-from orfdata.models import titer_site_scorer
+from orfdata.translation_initiation import titer_site_scorer
 
 scorers = (titer_site_scorer(),)  # Local only. Use download=True to fetch missing weights.
 paired = compare_translation_start_sites(skip.baseline, skip.mutant, extra_scorers=scorers)

@@ -64,8 +64,11 @@ def cdkn2a():
 
 
 def test_published_cdkn2a_start_gain_has_independent_refseq_peptide(cdkn2a):
-    from orfdata.models import CoordinateMap, TranscriptInput
-    from orfdata.models import compare_initiation as compare_sequences
+    from orfdata.translation_initiation import (
+        CoordinateMap,
+        TranscriptInput,
+        compare_start_sites as compare_sequences,
+    )
     from varcode import compare_translation_start_sites
 
     fixture, transcript, variant = cdkn2a

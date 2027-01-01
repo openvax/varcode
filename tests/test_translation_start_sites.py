@@ -325,7 +325,7 @@ def test_translation_start_sites_csv_links_each_retained_effect_and_preserves_de
 
 def test_titer_csv_preserves_paired_units_missing_scores_and_model_conflicts(tmp_path, monkeypatch):
     import csv
-    from orfdata import models
+    from orfdata import translation_initiation
     from varcode.cli.effects_script import main
 
     # Replay MLH1 scores from the 505e01a ensemble without distributing weights.
@@ -336,15 +336,17 @@ def test_titer_csv_preserves_paired_units_missing_scores_and_model_conflicts(tmp
 
         def score(sequence, offset, codon, translation_table):
             if offset == 216 and codon == "GTG":
-                return models.SiteScore("titer_context", None, "titer_context_score",
-                                        applicable=False, unavailable_reason="non_aug_codon")
+                return translation_initiation.SiteScore(
+                    "titer_context", None, "titer_context_score",
+                    applicable=False, unavailable_reason="non_aug_codon",
+                )
             values = {216: 0.899072, 304: 0.595583 if sequence[216] == "G" else 0.455943, 318: 0.271155}
             if offset in values and codon == "ATG":
-                return models.SiteScore("titer_context", values[offset], "titer_context_score")
+                return translation_initiation.SiteScore("titer_context", values[offset], "titer_context_score")
 
         return score
 
-    monkeypatch.setattr(models, "titer_site_scorer", load_scorer)
+    monkeypatch.setattr(translation_initiation, "titer_site_scorer", load_scorer)
     sites = tmp_path / "sites.csv"
     main(["--genome", "GRCh38:81", "--variant", "3", "36993548", "A", "G",
           "--translation-start-sites-csv", str(sites), "--output-csv", str(tmp_path / "effects.csv"),
@@ -380,7 +382,7 @@ def test_titer_requires_site_output_and_verifies_weights_before_writing(tmp_path
 
 
 def test_local_titer_ensemble_brca2_unchanged_context_and_changed_route():
-    from orfdata.models import titer_site_scorer
+    from orfdata.translation_initiation import titer_site_scorer
 
     pytest.importorskip("h5py")
     try:
@@ -409,6 +411,36 @@ def test_unsupported_genetic_code_does_not_silently_use_standard():
     p = product(host(seq, table=4), seq)
     with pytest.raises(ValueError, match="unsupported_genetic_code"):
         compare_translation_start_sites(p, p)
+
+
+def test_translation_starts_imports_without_orfdata_deprecation_warning():
+    import os
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    repo_root = str(Path(__file__).resolve().parents[1])
+    env = dict(os.environ)
+    env["PYTHONPATH"] = (
+        f"{repo_root}{os.pathsep}{env['PYTHONPATH']}" if env.get("PYTHONPATH") else repo_root
+    )
+    code = (
+        "import warnings\n"
+        "with warnings.catch_warnings(record=True) as caught:\n"
+        "    warnings.simplefilter('always', DeprecationWarning)\n"
+        "    import varcode.translation_starts\n"
+        "    import varcode.cli.effects_script\n"
+        "bad = [str(w.message) for w in caught if 'orfdata.models' in str(w.message)]\n"
+        "assert not bad, bad\n"
+    )
+    proc = subprocess.run(
+        [sys.executable, "-c", code],
+        capture_output=True,
+        text=True,
+        env=env,
+        check=False,
+    )
+    assert proc.returncode == 0, proc.stderr
 
 
 def test_loss_of_all_exons_has_an_empty_product_instead_of_a_missing_sequence():
