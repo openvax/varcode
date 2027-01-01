@@ -6,8 +6,24 @@ from collections.abc import Iterator, Sequence
 from typing import NamedTuple
 
 from orfdata import genetic_code
-from orfdata.models import CoordinateMap, InitiationComparison, ScoreDelta, SiteScorer, TranscriptInput
-from orfdata.models import compare_initiation as compare_sequences
+try:
+    from orfdata.translation_initiation import (
+        CoordinateMap,
+        InitiationComparison,
+        ScoreDelta,
+        SiteScorer,
+        TranscriptInput,
+        compare_start_sites as compare_sequences,
+    )
+except ImportError:  # orfdata < 0.89
+    from orfdata.models import (
+        CoordinateMap,
+        InitiationComparison,
+        ScoreDelta,
+        SiteScorer,
+        TranscriptInput,
+        compare_initiation as compare_sequences,
+    )
 
 from .effect_hypotheses import RealizedTranscriptProduct
 from .effects.codon_tables import codon_table_for_transcript
@@ -64,14 +80,14 @@ def compare_translation_start_sites(
         Use the patient's normal copy when known. The baseline supplies
         the coding annotation. The alternate supplies its entire cDNA,
         including the leader and sequence beyond a premature stop.
-    extra_scorers : sequence of orfdata.models.SiteScorer, optional
+    extra_scorers : sequence of orfdata.translation_initiation.SiteScorer, optional
         Additional models for both products. For TITER, pass a reusable
-        `(orfdata.models.titer_site_scorer(),)`. ORFdata batches sites on
+        `(orfdata.translation_initiation.titer_site_scorer(),)`. ORFdata batches sites on
         each product and reports model conflicts in `leading_initiation`.
 
     Returns
     -------
-    orfdata.models.InitiationComparison
+    orfdata.translation_initiation.InitiationComparison
         ORFdata's paired sites, leading start, frame-preserving
         selection and predicted canonical output. Start and stop offsets
         are zero-based on each product. No protein is selected for the
@@ -155,7 +171,7 @@ class TranslationStartSite(NamedTuple):
 
         Returns
         -------
-        orfdata.models.ScoreDelta or None
+        orfdata.translation_initiation.ScoreDelta or None
             None when the model has no record for this pair. A record
             with an unavailable delta retains any observed allele score.
         """
@@ -178,7 +194,7 @@ def translation_start_sites(
     ----------
     effect : MutationEffect
         One annotated effect, including any phase, splice or fusion alternatives.
-    extra_scorers : sequence of orfdata.models.SiteScorer, optional
+    extra_scorers : sequence of orfdata.translation_initiation.SiteScorer, optional
         Additional models to reuse for all paths, as in `compare_translation_start_sites`.
 
     Yields

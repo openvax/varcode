@@ -1,5 +1,9 @@
 # Change Log
 
+## v15.21.17
+
+- Import translation-initiation types, `compare_start_sites`, and `titer_site_scorer` from `orfdata.translation_initiation` (with fallback to `orfdata.models` for `orfdata<0.89`) to eliminate `DeprecationWarning` on `orfdata>=0.89` (#1024).
+
 ## v15.21.16
 
 - Recognize exact `INSSEQ` / `SVINSSEQ` on directly constructed symbolic `<INS>` `StructuralVariant`s in `StructuralVariant`, `local_edit`, `allele_key`, `as_literal_variant`, and `compare_variant_sequences` identically to `alt_assembly`, while preserving imprecise, CI-bounded, ambiguous, and conflicting-sequence guards (#1030).

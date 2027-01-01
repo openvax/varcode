@@ -153,7 +153,10 @@ def main(args_list=None):
         if args.titer or args.titer_weights_dir is not None or args.titer_download:
             if not args.translation_start_sites_csv:
                 raise ValueError("TITER scoring requires --translation-start-sites-csv")
-            from orfdata.models import titer_site_scorer
+            try:
+                from orfdata.translation_initiation import titer_site_scorer
+            except ImportError:  # orfdata < 0.89
+                from orfdata.models import titer_site_scorer
 
             directory = args.titer_weights_dir
             if directory is not None and not directory.expanduser().is_dir():

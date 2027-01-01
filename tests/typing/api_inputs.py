@@ -7,7 +7,7 @@ from types import NotImplementedType
 from typing import Any, assert_type
 
 from orfdata import InitiationEfficiency, ORFRecord, TranscriptORF
-from orfdata.models import InitiationComparison, ScoreDelta, titer_site_scorer
+from orfdata.translation_initiation import InitiationComparison, ScoreDelta, titer_site_scorer
 from pyensembl import Exon, Transcript
 
 from varcode import (
